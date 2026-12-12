@@ -54,6 +54,17 @@ function rawBroadcastText(broadcast) {
   return String(broadcast?.callSign || broadcast?.name || '').trim();
 }
 
+/** Primary feed name before a streaming companion, e.g. "FS1 / FOX ONE" → "fs1". */
+function primaryBroadcastText(text) {
+  return String(text ?? '').split('/')[0].trim().toLowerCase();
+}
+
+function isEnglishBroadcast(broadcast) {
+  const lang = String(broadcast?.language ?? '').trim().toLowerCase();
+  if (!lang) return true;
+  return lang === 'en' || lang === 'eng' || lang.startsWith('en-');
+}
+
 /**
  * Resolve a Stats API broadcast entry to a known national network id, if any.
  */
@@ -63,20 +74,19 @@ export function resolveNationalBroadcastId(broadcast) {
 
   const normalized = rawBroadcastText(broadcast).toLowerCase();
   if (!normalized) return null;
+  const primary = primaryBroadcastText(normalized);
 
   for (const [netId, net] of Object.entries(NATIONAL_BROADCAST_NETWORKS)) {
     for (const token of net.match) {
       if (token === 'fox') {
-        // Avoid matching FS1 / Fox Sports regional as plain FOX
-        if (normalized === 'fox' || normalized.includes(' fox') || normalized.startsWith('fox ')) {
-          return Number(netId);
-        }
+        // "FOX / FOX ONE" is FOX. "FS1 / FOX ONE" and "Fox Deportes" are not.
+        if (primary === 'fox') return Number(netId);
         continue;
       }
       if (token === 'nbc') {
         // Avoid Peacock / NBCSN regional false-positives already handled by other entries
         if (
-          (normalized === 'nbc' || normalized.includes(' nbc') || normalized.startsWith('nbc '))
+          primary === 'nbc'
           && !normalized.includes('peacock')
           && !normalized.includes('nbcsn')
           && !normalized.includes('nbcs')
@@ -85,7 +95,7 @@ export function resolveNationalBroadcastId(broadcast) {
         }
         continue;
       }
-      if (normalized.includes(token) || normalized === token) {
+      if (primary === token || normalized.includes(token) || normalized === token) {
         return Number(netId);
       }
     }
@@ -102,9 +112,10 @@ export function normalizeBroadcastLabel(broadcast) {
   const raw = rawBroadcastText(broadcast);
   const normalized = raw.toLowerCase();
   if (!raw) return null;
+  const primary = primaryBroadcastText(normalized);
   if (normalized.includes('apple')) return 'Apple TV';
-  if (normalized === 'fox' || normalized.includes(' fox')) return 'FOX';
-  if (normalized === 'fs1') return 'FS1';
+  if (primary === 'fox') return 'FOX';
+  if (primary === 'fs1' || normalized === 'fs1') return 'FS1';
   if (normalized.includes('espn')) return 'ESPN';
   if (normalized.includes('tbs')) return 'TBS';
   if (normalized.includes('roku')) return 'Roku';
@@ -120,20 +131,14 @@ export function broadcastLogoUrl(networkId, { preferDark = true } = {}) {
   return `https://www.mlbstatic.com/team-logos/${variant}/${id}.svg`;
 }
 
-/**
- * National TV networks for a game (deduped by network id / label).
- * @returns {{ id: number|null, label: string }[]}
- */
-export function getNationalTvBroadcasts(gameOrBroadcasts) {
-  const broadcasts = Array.isArray(gameOrBroadcasts)
-    ? gameOrBroadcasts
-    : gameOrBroadcasts?.broadcasts;
+function collectNationalTvBroadcasts(broadcasts, { englishOnly } = {}) {
   const items = [];
   const seen = new Set();
 
   for (const broadcast of broadcasts ?? []) {
     const isTv = String(broadcast?.type ?? '').toUpperCase() === 'TV';
     if (!isTv) continue;
+    if (englishOnly && !isEnglishBroadcast(broadcast)) continue;
 
     const networkId = resolveNationalBroadcastId(broadcast);
     const isKnownNational = networkId != null;
@@ -150,6 +155,20 @@ export function getNationalTvBroadcasts(gameOrBroadcasts) {
   }
 
   return items;
+}
+
+/**
+ * National TV networks for a game (deduped by network id / label).
+ * Prefers English feeds so Spanish companions (Fox Deportes) do not add a second FOX icon.
+ * @returns {{ id: number|null, label: string }[]}
+ */
+export function getNationalTvBroadcasts(gameOrBroadcasts) {
+  const broadcasts = Array.isArray(gameOrBroadcasts)
+    ? gameOrBroadcasts
+    : gameOrBroadcasts?.broadcasts;
+  const english = collectNationalTvBroadcasts(broadcasts, { englishOnly: true });
+  if (english.length) return english;
+  return collectNationalTvBroadcasts(broadcasts, { englishOnly: false });
 }
 
 export function getNationalTvBroadcastLabels(gameOrBroadcasts) {
