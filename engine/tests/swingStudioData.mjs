@@ -1,3 +1,5 @@
+import { RIG_TRACKS, isRigTrack, validateRig, validateLocks } from '../../src/features/simulation/rigData.mjs';
+
 export const TRACKS = {
   "hips": {
     "label": "Pelvis position",
@@ -313,6 +315,9 @@ export const TRACKS = {
   }
 };
 
+export const ALL_TRACKS = {...TRACKS,...RIG_TRACKS};
+export function trackRows(m,track){return isRigTrack(track)?m.rig?.[track]??[]:m[track];}
+
 export function copyMotion(m){return JSON.parse(JSON.stringify(m));}
 
 export function keyTime(t){return Math.round(t*1e6)/1e6;}
@@ -321,6 +326,7 @@ export function keyIndex(keys,t){return keys.findIndex(k=>Math.abs(k[0]-t)<0.000
 
 export function canEdit(m,track,t){
  if(!Number.isFinite(t)||t < -1||t>1)return false;
+ if(isRigTrack(track))return true;
  if(track==="gather")return t<=m.gather.at(-1)[0];
  if(track==="launch")return t>m.gather.at(-1)[0]&&t<0;
  if(track==="follow")return t>0;
@@ -333,13 +339,14 @@ export function canEdit(m,track,t){
 export function upsertKey(m,track,t,values){
  t=keyTime(t);
  if(!canEdit(m,track,t)||values.length!==3||!values.every(Number.isFinite))throw Error("This track cannot be edited at this time.");
- const keys=m[track], i=keyIndex(keys,t);
+ const keys=isRigTrack(track)?((m.rig??={})[track]??=[]):m[track], i=keyIndex(keys,t);
  if(i>=0)keys[i]=[keys[i][0],...values];else {keys.push([t,...values]);keys.sort((a,b)=>a[0]-b[0]);}
 }
 
 export function deleteKey(m,track,t){
- const keys=m[track],i=keyIndex(keys,t);
- if(i<0||keys.length<=1||!canEdit(m,track,t))return false;
+ const keys=trackRows(m,track),i=keyIndex(keys,t);
+ if(i<0||(!isRigTrack(track)&&keys.length<=1)||!canEdit(m,track,t))return false;
+ if(isRigTrack(track)){keys.splice(i,1);if(!keys.length)delete m.rig[track];return true;}
  // The gather endpoint is also the launch boundary; preserve it.
  if(track==="gather"&&i===keys.length-1)return false;
  if(track==="leadFoot"&&i===keys.length-1)return false;
@@ -361,10 +368,11 @@ export function validateMotion(m){
  if(m.launch[0][0]<=m.gather.at(-1)[0]||m.launch.at(-1)[0]>=0||m.follow[0][0]<=0||m.leadPivot[0][0]!==0||m.leadFoot.at(-1)[0]>=0)throw Error("Invalid swing phase boundaries.");
  const contact=m.barrel.find(k=>k[0]===0);
  if(!contact||contact.slice(1).some(x=>x!==0))throw Error("Keep the barrel contact key fixed at zero.");
- return copyMotion({name:m.name,hand:m.hand,height:m.height,rearToe:m.rearToe,...Object.fromEntries(Object.keys(TRACKS).map(name=>[name,m[name]]))});
+ const rig=validateRig(m.rig),rigLocks=validateLocks(m.rigLocks);
+ return copyMotion({name:m.name,hand:m.hand,height:m.height,rearToe:m.rearToe,...Object.fromEntries(Object.keys(TRACKS).map(name=>[name,m[name]])),...(rig&&Object.keys(rig).length?{rig}:{}),...(rigLocks&&Object.keys(rigLocks).length?{rigLocks}:{})});
 }
 
-export function sourceText(m){return "import type { BattingMotion } from '../batting.ts';\n\n// Canonical right-handed coordinates; reflected by batterPose for left-handed swings.\nexport const seager: BattingMotion = "+JSON.stringify(validateMotion(m),null,2)+";\n";}
+export function sourceText(m){return "import type { BattingMotion } from '../batting.ts';\n\n// Procedural tracks are canonical right-handed; rig corrections use the reference player’s local joint frames.\nexport const seager: BattingMotion = "+JSON.stringify(validateMotion(m),null,2)+";\n";}
 
 export function displayValue(value,unit){return unit==="rad"?value*180/Math.PI:unit==="fraction"?value*100:value;}
 
