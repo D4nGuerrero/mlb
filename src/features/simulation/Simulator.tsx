@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlaskConical,
+  LayoutGrid,
   ChevronDown,
   Pause,
   Play,
@@ -8,6 +9,7 @@ import {
   SlidersHorizontal,
   StepForward,
 } from 'lucide-react';
+import { RailTarget, useSimulatorDisplay } from './display';
 import TeamLogoImg from '../../components/TeamLogoImg.jsx';
 import { BoxScore, Results } from './Results';
 import PitchScene, { clipRate, type Clip } from './PitchScene';
@@ -19,6 +21,15 @@ import { previewMatchup, testPlays } from './preview';
 import Tracking from './Tracking';
 import type { BatInput, Game, Report, Request, Settings, Team } from './types';
 import { Button, Card, Tabs, TabsContent, TabsList, TabsTrigger, cn } from './ui';
+
+const views = [
+  ['game', 'Game'],
+  ['hitter', 'Hitter'],
+  ['pitcher', 'Pitcher'],
+  ['box', 'Box score'],
+  ['season', 'Season'],
+  ['benchmark', 'Benchmark'],
+] as const;
 
 function freshSeed(previous?: number) {
   const [seed] = crypto.getRandomValues(new Uint32Array(1));
@@ -485,6 +496,13 @@ export default function Simulator() {
     if (tab === 'box') setTab('game');
     send({ mode: 'game', settings: next, steps: 0 });
   }
+  function switchView(v: string) {
+    skipClip();
+    setTab(v);
+    setLive(false);
+  }
+  const display = useSimulatorDisplay(tab, setup);
+  const [rail, setRail] = useState<HTMLDivElement | null>(null);
   const clubs = settings.teams.map((i) => teams[i]);
   const venue = teams[settings.park ?? settings.teams[1]];
   const seasonParks =
@@ -492,9 +510,25 @@ export default function Simulator() {
       ? 'Each team hosts at its own park.'
       : `Every game is played at ${venue.venue}.`;
   const disabled = busy || (clip?.game ?? game)?.done || live;
+  const pitchButton = game && (
+    <Button
+      disabled={disabled || !!clip}
+      onClick={() => send({ mode: 'game', settings, steps: game.steps + 1 })}
+    >
+      <StepForward size={16} />
+      Pitch
+    </Button>
+  );
   return (
-    <main className="mx-auto max-w-6xl space-y-4 px-3 py-5 tabular-nums sm:px-6 sm:py-7">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+    <main
+      ref={display.root}
+      data-expanded={display.expanded}
+      className="sim-main mx-auto max-w-6xl px-3 py-4 tabular-nums sm:px-6 sm:py-6"
+    >
+      <header
+        data-ready={!!game}
+        className="sim-heading mb-2 flex items-center justify-between gap-3"
+      >
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
             Baseball Simulator
@@ -504,19 +538,7 @@ export default function Simulator() {
             wind
           </p>
         </div>
-        <Button
-          variant="outline"
-          disabled={busy || !game}
-          onClick={() => {
-            skipClip();
-            setLive(false);
-            setSetup(!setup);
-          }}
-          aria-expanded={setup}
-        >
-          <SlidersHorizontal size={16} />
-          Game setup <ChevronDown size={14} />
-        </Button>
+        {!game && display.button}
       </header>
       {error && (
         <p role="alert" className="text-red-500">
@@ -525,33 +547,76 @@ export default function Simulator() {
       )}
       {!game && !error && <p role="status">Loading the simulation engine…</p>}
       {game && (
-        <>
-          {setup && (
-            <Setup
-              teams={teams}
-              settings={settings}
-              apply={restart}
-              cancel={() => setSetup(false)}
-            />
-          )}
-          <Tabs
-            value={tab}
-            onValueChange={(v) => {
-              skipClip();
-              setTab(v);
-              setLive(false);
-            }}
-          >
-            <TabsList aria-label="Simulation views" className="mb-4">
-              <TabsTrigger value="game">Game</TabsTrigger>
-              <TabsTrigger value="hitter" disabled={busy}>
-                Hitter
-              </TabsTrigger>
-              <TabsTrigger value="pitcher">Pitcher</TabsTrigger>
-              <TabsTrigger value="box">Box score</TabsTrigger>
-              <TabsTrigger value="season">Season</TabsTrigger>
-              <TabsTrigger value="benchmark">Benchmark</TabsTrigger>
-            </TabsList>
+        <RailTarget.Provider value={setup ? null : rail}>
+          <Tabs className="sim-tabs" value={tab} onValueChange={switchView}>
+            <div className="sim-rail flex items-center border-b border-slate-200 dark:border-slate-800">
+              <TabsList aria-label="Simulation views" className="min-w-0 flex-1 border-0">
+                {views.map(([value, label]) => (
+                  <TabsTrigger value={value} key={value} disabled={busy && value === 'hitter'}>
+                    {label}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+              <label
+                className="sim-mode relative hidden size-10 shrink-0 place-items-center rounded-lg hover:bg-white/10 focus-within:ring-2 focus-within:ring-emerald-400"
+                title="Switch view"
+              >
+                <LayoutGrid size={18} />
+                <select
+                  aria-label="Switch simulation view"
+                  className="absolute inset-0 size-full cursor-pointer opacity-0"
+                  value={tab}
+                  onChange={(e) => switchView(e.target.value)}
+                >
+                  {views.map(([value, label]) => (
+                    <option key={value} disabled={busy && value === 'hitter'} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="flex shrink-0 items-center gap-0.5 pl-1">
+                <Button
+                  variant="ghost"
+                  className="size-10 shrink-0 px-0 sm:w-auto sm:px-2"
+                  title="Game setup"
+                  aria-label="Game setup"
+                  disabled={busy || !game}
+                  onClick={() => {
+                    skipClip();
+                    setLive(false);
+                    setSetup(!setup);
+                  }}
+                  aria-expanded={setup}
+                >
+                  <SlidersHorizontal size={16} />
+                  <span className="hidden sm:inline">Game setup</span>
+                  <ChevronDown className="hidden sm:block" size={14} />
+                </Button>
+                {display.button}
+                <div
+                  className="sim-shortcuts"
+                  role="group"
+                  aria-label="Playback and camera"
+                  ref={setRail}
+                  onClick={() => {
+                    // The rail is also reachable while reading stats below the field.
+                    if (display.root.current) display.root.current.scrollTop = 0;
+                  }}
+                />
+              </div>
+            </div>
+            {setup && (
+              <div className="sim-setup">
+                <Setup
+                  teams={teams}
+                  settings={settings}
+                  apply={restart}
+                  cancel={() => setSetup(false)}
+                />
+              </div>
+            )}
+
             <TabsContent value="hitter">
               {!setup && !busy && (
                 <HitterView
@@ -565,16 +630,10 @@ export default function Simulator() {
                 />
               )}
             </TabsContent>
-            <TabsContent value="game" className="space-y-3">
+            <TabsContent value="game" className="sim-game space-y-3">
               <Scoreboard game={game} clubs={clubs} />
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  disabled={disabled || !!clip}
-                  onClick={() => send({ mode: 'game', settings, steps: game.steps + 1 })}
-                >
-                  <StepForward size={16} />
-                  Pitch
-                </Button>
+              <div className="sim-game-actions flex flex-wrap items-center gap-2">
+                {!display.expanded && pitchButton}
                 <Button
                   disabled={disabled || !!clip}
                   variant="outline"
@@ -674,8 +733,9 @@ export default function Simulator() {
                   </div>
                 </section>
               )}
-              <div className="grid items-start gap-3 lg:grid-cols-[2.05fr_1fr]">
+              <div className="sim-game-scene grid items-start gap-3 lg:grid-cols-[2.05fr_1fr]">
                 <PitchScene
+                  action={display.expanded ? pitchButton : null}
                   game={game}
                   clubs={clubs}
                   venue={venue}
@@ -743,7 +803,7 @@ export default function Simulator() {
               </TabsContent>
             ))}
           </Tabs>
-        </>
+        </RailTarget.Provider>
       )}
     </main>
   );

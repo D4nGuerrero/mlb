@@ -26,15 +26,7 @@ pub fn flight(ev: f64, angle: f64, spray: f64, park: &Team, cfg: &Settings, trac
 }
 
 pub fn from_contact(hit: &crate::contact::Impact, park: &Team, cfg: &Settings) -> Flight {
-    integrate(
-        hit.ev,
-        hit.angle,
-        hit.spray,
-        park,
-        cfg,
-        true,
-        Some(hit.point),
-    )
+    integrate(hit.ev, hit.angle, hit.spray, park, cfg, true, Some(hit))
 }
 
 fn integrate(
@@ -44,8 +36,9 @@ fn integrate(
     park: &Team,
     cfg: &Settings,
     trace: bool,
-    point: Option<[f64; 3]>,
+    contact: Option<&crate::contact::Impact>,
 ) -> Flight {
+    let point = contact.map(|hit| hit.point);
     let direction = spray.to_radians();
     let offset = point.map_or(0., |p| p[0] * direction.sin() - p[2] * direction.cos());
     let fence = interpolate(&park.park, spray) - offset;
@@ -63,7 +56,12 @@ fn integrate(
         * (293.15 / (273.15 + (cfg.temperature - 32.) / 1.8))
         * (-park.elevation / 28000.).exp();
     let k = 0.5 * density * 0.0042 / 0.145;
-    let lift = (0.12 + angle * 0.0017).clamp(0., 0.22);
+    // Signed backspin projected perpendicular to this flight plane.
+    let surface_speed = contact.map(|hit| {
+        (hit.rpm[0] * direction.cos() + hit.rpm[2] * direction.sin()) * std::f64::consts::PI / 30.
+            * 0.03688
+    });
+    let empirical_lift = (0.12 + angle * 0.0017).clamp(0., 0.22);
     let (mut x, mut y) = (0., point.map_or(0.9, |p| p[1].max(0.121) * 0.3048));
     let mut vx = ev * 0.44704 * theta.cos();
     let mut vy = ev * 0.44704 * theta.sin();
@@ -73,7 +71,11 @@ fn integrate(
     for step in 1..=300 {
         let dt = 0.04;
         let u = vx - wind;
-        let scale = k * (u * u + vy * vy).sqrt();
+        let airspeed = (u * u + vy * vy).sqrt();
+        let scale = k * airspeed;
+        let lift = surface_speed.map_or(empirical_lift, |surface| {
+            (0.75 * surface / airspeed.max(1.)).clamp(-0.28, 0.28)
+        });
         let ax = -scale * (cfg.tuning.drag * u + lift * vy);
         let ay = scale * (lift * u - cfg.tuning.drag * vy) - 9.80665;
         let dx = (vx + ax * dt / 2.) * dt;

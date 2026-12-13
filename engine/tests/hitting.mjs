@@ -10,9 +10,16 @@ import {
   aimAt,
   project,
 } from '../../src/features/simulation/hitting.ts';
+import {
+  newSwing,
+  recordStick,
+  sampleStick,
+  swingVerdict,
+} from '../../src/features/simulation/stick.ts';
+import { ballRotation } from '../../src/features/simulation/ballSpin.ts';
 import { motionFor } from '../../src/features/simulation/pitching.ts';
 import { batterPose, pitchPoint, battedPoint } from '../../src/features/simulation/play3d.ts';
-import { arrival, flightTime, release } from '../../src/features/simulation/motion.ts';
+import { arrival, flightTime, release, pocketTime } from '../../src/features/simulation/motion.ts';
 import { v } from '../../src/features/simulation/diamond3d.ts';
 
 const {
@@ -185,3 +192,103 @@ assert(resume([{ step: 1, swing: { ...log[0].swing, frames: [] } }], 1).error);
 console.log(
   'Verified 24 controlled steps, deterministic handoff through the final out and invalid input rejection.',
 );
+
+const types = [
+  'Four-seam',
+  'Sinker',
+  'Cutter',
+  'Slider',
+  'Sweeper',
+  'Curveball',
+  'Changeup',
+  'Splitter',
+];
+const first = (cmd) => resume([{ step: 1, pad: true, ...cmd }], 1).events[0].pitch;
+for (const [family, name] of types.entries()) assert.equal(first({ family }).kind, name);
+assert(resume([{ step: 1, family: 8 }], 1).error);
+const idle = newSwing(1);
+recordStick(idle, -1, [0, 0, 0, 0]);
+recordStick(idle, -0.3, [0, 0, 0, -1]);
+assert(!idle.loaded && idle.aim.track.at(-1)[1] < -0.8);
+assert.equal(swingVerdict({ offset: -0.1 }, false), 'Too early');
+assert.equal(swingVerdict({ offset: 0.08 }, false), 'Too late');
+
+const family = types.findIndex((_, i) => {
+  const p = first({ family: i });
+  return Math.abs(p.x) < 1.1 && Math.abs(p.z - 2.5) < 1.2;
+});
+assert(family >= 0);
+const p = first({ family });
+const motion = motionFor();
+const raw = (x) => Math.sign(x) * 0.11 + x * 0.89;
+function analog(speed, rate = 1, tilt = 0) {
+  const s = newSwing(rate);
+  for (let i = -900; i <= Math.floor(12 / rate); i += 2) {
+    const t = i / 1000;
+    const f = t < -0.42 ? -1 : speed === 0 ? 0 : Math.max(0, Math.min(1, 0.68 + t * speed));
+    recordStick(s, t, [raw(p.x / 1.43), raw((2.5 - p.z) / 1.72), tilt, -raw(f)]);
+  }
+  const cmd = { family, ...swingInput(1, p, s.aim, false, false, motion) };
+  const hit = first(cmd);
+  assert.deepEqual(hit, first(cmd));
+  assert.equal(hit.kind, p.kind);
+  assert.equal(hit.mph, p.mph);
+  return hit;
+}
+const checked = analog(0);
+assert(checked.aim.checked);
+assert.equal(checked.call, p.call);
+assert(!checked.impact);
+assert.equal(sampleStick(checked.aim.track, -0.13)[1], sampleStick(checked.aim.track, -0.01)[1]);
+for (const rate of [1, 0.5, 0.3, 0.2]) {
+  const slow = analog(6, rate),
+    fast = analog(14, rate);
+  assert(!slow.aim.checked && !fast.aim.checked);
+  assert(fast.impact.bat_mph > slow.impact.bat_mph + 10);
+  assert(fast.impact.ev > slow.impact.ev);
+  assert(fast.impact.rpm.every(Number.isFinite));
+  const a = batterPose(fast, arrival(fast), false, false);
+  const b = batterPose(analog(14, rate, 0.5), arrival(fast), false, false);
+  assert(a.axis.angleTo(b.axis) > 0.06);
+  if (rate === 1)
+    console.log(
+      'Slow and fast flicks (bat mph, exit mph)',
+      [slow, fast].map((p) => [p.impact.bat_mph, p.impact.ev].map((n) => n.toFixed(1))),
+    );
+}
+const struck = analog(14);
+const rotation = (t, plan, pitch = struck) =>
+  ballRotation(pitch, arrival(pitch) + t, false, motion, plan);
+const plan = { pickup: 0.61, release: 1, caught: 1.53 };
+assert(rotation(0.64, plan).angleTo(rotation(0.91, plan)) < 1e-6);
+assert(rotation(1.003, plan).angleTo(rotation(1.01, plan)) > 0.05);
+assert(rotation(1.54, plan).angleTo(rotation(1.8, plan)) < 1e-6);
+assert(rotation(0.64, plan).angleTo(rotation(1.4, { ...plan, solo: true })) < 1e-6);
+const caught = pocketTime(p);
+assert(rotation(caught - 0.002, undefined, p).angleTo(rotation(caught, undefined, p)) > 0.05);
+assert(rotation(caught, undefined, p).angleTo(rotation(0.5, undefined, p)) < 1e-6);
+assert(rotation(caught, plan, p).angleTo(rotation(0.99, plan, p)) < 1e-6);
+console.log(
+  'Verified eight pitch types, controller loading, check, plane, speed and glove possession.',
+);
+for (const hz of [30, 60, 120, 240]) {
+  const flick = newSwing(1);
+  for (let frame = -hz; frame <= 0; frame++) {
+    const time = frame / hz;
+    recordStick(flick, time, [0, 0, 0, time < -0.25 ? 1 : time < -0.19 ? -1 : 0]);
+  }
+  assert(flick.crossed && !flick.aim.checked, 'spring return canceled flick at ' + hz + 'Hz');
+  const early = first({ family, ...swingInput(1, p, flick.aim, false, false, motion) });
+  assert.equal(early.call, 'Swinging strike');
+  assert.equal(swingVerdict(early.aim, false), 'Too early');
+}
+for (const team of teams) {
+  for (const arm of team.arms) {
+    assert.deepEqual(
+      arm.pitches.map((p) => p.kind),
+      types,
+    );
+    assert(arm.pitches.some((p) => p.native));
+    assert(arm.pitches.every((p) => p.mph > 30 && p.spin > 0));
+  }
+}

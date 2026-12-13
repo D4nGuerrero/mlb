@@ -50,8 +50,7 @@ fn game_invariants_over_many_seeds() {
             seed as u64,
             false,
             false,
-            u32::MAX,
-            u32::MAX,
+            (u32::MAX, u32::MAX),
             &[],
         );
         if g.inning > 9 {

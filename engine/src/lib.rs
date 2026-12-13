@@ -45,8 +45,12 @@ fn roster(team: &Team) -> serde_json::Value {
         .arms
         .iter()
         .map(|a| {
+            let pitches: Vec<_> = pitch::NAMES.iter().enumerate().map(|(family,kind)|{
+                let (p,native)=pitch::offering(a,family);
+                serde_json::json!({"kind":kind,"mph":p.speed,"spin":p.spin,"dx":p.dx,"dz":p.dz,"native":native})
+            }).collect();
             serde_json::json!({
-                "name":a.name,"hand":if a.left {"L"} else {"R"},"id":a.id
+                "name":a.name,"hand":if a.left {"L"} else {"R"},"id":a.id,"pitches":pitches
             })
         })
         .collect();
@@ -102,8 +106,10 @@ pub fn run(input: &[u8]) -> Result<Vec<u8>, String> {
             cfg.seed as u64,
             false,
             true,
-            request.steps.unwrap_or(u32::MAX),
-            request.pa.unwrap_or(u32::MAX),
+            (
+                request.steps.unwrap_or(u32::MAX),
+                request.pa.unwrap_or(u32::MAX),
+            ),
             &request.inputs,
         )),
         "season" | "benchmark" => {

@@ -1,9 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { ArrowLeft, ArrowRight, Minus, Plus, RotateCcw, Play, Pause, Repeat2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Minus,
+  Plus,
+  RotateCcw,
+  Play,
+  Pause,
+  Repeat2,
+  StepBack,
+  StepForward,
+  Crosshair,
+} from 'lucide-react';
 import { createBroadcast, initialOrbit, type Orbit } from './broadcast';
-import { clamp } from './motion';
+import { clamp, release } from './motion';
 import { motionFor, motionTime } from './pitching';
 import type { Game, Team } from './types';
+import { MobileTools, RailButton, RailControls } from './display';
 import { Button, Card } from './ui';
 
 export function usePitchOrbit(
@@ -11,11 +24,34 @@ export function usePitchOrbit(
   active: boolean,
   home: Orbit = initialOrbit,
   keyboard = true,
+  focus?: () => Orbit['center'],
 ) {
   const [orbit, set] = useState(home);
   const homeOrbit = useRef(home);
   homeOrbit.current = home;
-  const zoom = (factor: number) => set((p) => ({ ...p, zoom: clamp(p.zoom * factor, 0.65, 2.6) }));
+  const getFocus = useRef(focus);
+  getFocus.current = focus;
+  function pan(dx: number, dy: number, forward: number) {
+    const point = getFocus.current?.();
+    set((p) => {
+      const [x, y, z] = p.center ?? point ?? [0, 2.5, 0];
+      const a = (p.azimuth * Math.PI) / 180;
+      return {
+        ...p,
+        followBall: false,
+        center: [
+          clamp(x + dx * Math.cos(a) - forward * Math.sin(a), -380, 380),
+          clamp(y + dy, 0.12, 180),
+          clamp(z - dx * Math.sin(a) - forward * Math.cos(a), -500, 85),
+        ],
+      };
+    });
+  }
+  function follow() {
+    const point = getFocus.current?.();
+    set((p) => ({ ...p, center: p.followBall ? point : undefined, followBall: !p.followBall }));
+  }
+  const zoom = (factor: number) => set((p) => ({ ...p, zoom: clamp(p.zoom * factor, 0.1, 10) }));
   const move = (dx: number, dy: number) =>
     set((p) => ({
       ...p,
@@ -31,7 +67,8 @@ export function usePitchOrbit(
       return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
     };
     function down(e: PointerEvent) {
-      if (e.button !== 0) return;
+      if (e.button !== 0 && !(homeOrbit.current.free && e.button === 2)) return;
+      el!.focus({ preventScroll: true });
       el!.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, e);
     }
@@ -40,8 +77,17 @@ export function usePitchOrbit(
       if (!prev) return;
       const before = pointers.size === 2 ? span() : 0;
       pointers.set(e.pointerId, e);
-      if (before > 0) zoom(span() / before);
-      else if (pointers.size === 1)
+      if (before > 0) {
+        zoom(span() / before);
+        // Each finger accounts for half the change in the gesture center.
+        if (homeOrbit.current.free) {
+          const scale = 2.5 / el!.clientHeight;
+          pan((prev.clientX - e.clientX) * scale, 0, (e.clientY - prev.clientY) * scale);
+        }
+      } else if (homeOrbit.current.free && (e.buttons === 2 || e.shiftKey)) {
+        const scale = 5 / el!.clientHeight;
+        pan((prev.clientX - e.clientX) * scale, 0, (e.clientY - prev.clientY) * scale);
+      } else if (pointers.size === 1)
         move(
           ((prev.clientX - e.clientX) * 270) / el!.clientWidth,
           ((e.clientY - prev.clientY) * 125) / el!.clientHeight,
@@ -83,12 +129,65 @@ export function usePitchOrbit(
       }
       e.preventDefault();
     }
+    const pressed = new Set<string>();
+    let id = 0,
+      last = 0;
+    function walk(now: number) {
+      const dt = clamp((now - last) / 1000, 0, 0.06);
+      last = now;
+      const axis = (a: string, b: string) => Number(pressed.has(a)) - Number(pressed.has(b));
+      const speed = (pressed.has('ShiftLeft') || pressed.has('ShiftRight') ? 90 : 11) * dt;
+      const x = axis('KeyD', 'KeyA'),
+        y = axis('KeyE', 'KeyQ'),
+        z = axis('KeyW', 'KeyS');
+      if (x || y || z) pan(x * speed, y * speed, z * speed);
+      id = pressed.size ? requestAnimationFrame(walk) : 0;
+    }
+    function keyDown(e: KeyboardEvent) {
+      if (
+        !homeOrbit.current.free ||
+        e.altKey ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.target instanceof HTMLSelectElement ||
+        (e.target instanceof HTMLInputElement && e.target.type !== 'range')
+      )
+        return;
+      if (e.code === 'KeyF' && !e.repeat) {
+        follow();
+        return;
+      }
+      if (!/^(Key[WASDQE]|ShiftLeft|ShiftRight)$/.test(e.code)) return;
+      pressed.add(e.code);
+      if (!id) {
+        last = performance.now();
+        id = requestAnimationFrame(walk);
+      }
+    }
+    function keyUp(e: KeyboardEvent) {
+      pressed.delete(e.code);
+    }
+    function blur() {
+      pressed.clear();
+    }
+    function context(e: MouseEvent) {
+      if (homeOrbit.current.free) e.preventDefault();
+    }
+    el.addEventListener('contextmenu', context);
+    window.addEventListener('keydown', keyDown);
+    window.addEventListener('keyup', keyUp);
+    window.addEventListener('blur', blur);
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointermove', drag);
     el.addEventListener('lostpointercapture', end);
     el.addEventListener('wheel', wheel, { passive: false });
     if (keyboard) el.addEventListener('keydown', keys);
     return () => {
+      cancelAnimationFrame(id);
+      el.removeEventListener('contextmenu', context);
+      window.removeEventListener('keydown', keyDown);
+      window.removeEventListener('keyup', keyUp);
+      window.removeEventListener('blur', blur);
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', drag);
       el.removeEventListener('lostpointercapture', end);
@@ -96,7 +195,7 @@ export function usePitchOrbit(
       el.removeEventListener('keydown', keys);
     };
   }, [active, canvas, keyboard]);
-  return { orbit, set, move, zoom };
+  return { orbit, set, move, zoom, follow };
 }
 
 export function OrbitButtons({
@@ -113,6 +212,16 @@ export function OrbitButtons({
       aria-label="Camera controls"
       className="flex items-center rounded-lg bg-slate-950/85 text-white shadow"
     >
+      {home.free && (
+        <button
+          className="rounded-lg px-2 py-2 text-[11px] font-bold aria-pressed:bg-teal-600"
+          aria-pressed={!!controls.orbit.followBall}
+          onClick={controls.follow}
+          title="Follow ball (F)"
+        >
+          Follow ball
+        </button>
+      )}
       {(
         [
           ['Rotate left', ArrowLeft, () => move(-15, 0)],
@@ -165,6 +274,8 @@ export default function PitcherView({
     arm = club.arms[index],
     left = arm.hand === 'L';
   const motion = motionFor(arm.id);
+  const [family, setFamily] = useState(0);
+  const offering = arm.pitches[family];
   const canvas = useRef<HTMLCanvasElement>(null);
   const [away, home] = clubs;
   const renderer = useRef<ReturnType<typeof createBroadcast>>(null);
@@ -184,6 +295,10 @@ export default function PitcherView({
     setPlaying(false);
     go(t);
   }
+  function toggleDelivery() {
+    if (!playing && (time >= end || time === motionTime(motion.peakFrame, motion))) go(0);
+    setPlaying(!playing);
+  }
   useLayoutEffect(() => {
     const engine = createBroadcast(canvas.current!, venue, [away, home]);
     renderer.current = engine;
@@ -194,17 +309,11 @@ export default function PitcherView({
     };
   }, [venue, away, home]);
   useLayoutEffect(() => {
-    renderer.current?.draw(
-      1 - teamIndex,
-      left,
-      false,
-      undefined,
-      time,
-      'Pitcher only',
-      motion,
-      controls.orbit,
-    );
-  }, [controls.orbit, time, left, teamIndex, motion, venue, away, home]);
+    renderer.current?.draw(1 - teamIndex, left, false, undefined, time, 'Pitcher only', motion, {
+      ...controls.orbit,
+      preview: { ...offering, x: 0, z: 2.5, call: 'Called strike', flight: null },
+    });
+  }, [controls.orbit, offering, time, left, teamIndex, motion, venue, away, home]);
   useEffect(() => {
     if (!playing) return;
     let start = performance.now(),
@@ -227,12 +336,43 @@ export default function PitcherView({
   const active =
     phases.filter(([, frame]) => motionTime(frame, motion) <= time + 0.0001).at(-1)?.[0] ?? 'Set';
   return (
-    <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_17rem]">
+    <div className="sim-layout grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_17rem]">
       <section
         aria-label="Pitcher only"
-        className="overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-white"
+        className="sim-player sim-pitcher min-w-0 overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-white"
       >
-        <div className="relative">
+        {!failed && (
+          <RailControls>
+            <RailButton
+              label={playing ? 'Pause' : 'Play delivery'}
+              icon={playing ? Pause : Play}
+              onClick={toggleDelivery}
+              primary
+            />
+            <RailButton
+              label="Restart delivery"
+              icon={RotateCcw}
+              onClick={() => {
+                go(0);
+                setPlaying(true);
+              }}
+            />
+            <RailButton
+              label="Back 1 ms"
+              icon={StepBack}
+              disabled={time <= 0}
+              onClick={() => freeze(Math.max(0, now.current - 0.001))}
+            />
+            <RailButton label="Jump to release" icon={Crosshair} onClick={() => freeze(release)} />
+            <RailButton
+              label="Forward 1 ms"
+              icon={StepForward}
+              disabled={time >= end}
+              onClick={() => freeze(Math.min(end, now.current + 0.001))}
+            />
+          </RailControls>
+        )}
+        <div className="sim-viewport relative">
           <canvas
             ref={canvas}
             className="block aspect-video w-full touch-none cursor-grab active:cursor-grabbing"
@@ -248,17 +388,17 @@ export default function PitcherView({
               <div className="absolute left-2 top-2 rounded-lg bg-slate-950/85 px-3 py-1.5 text-xs font-bold">
                 {active}
               </div>
-              <div className="absolute right-2 top-2">
+              <div className="sim-desktop absolute right-2 top-2">
                 <OrbitButtons controls={controls} />
               </div>
-              <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-slate-950/80 px-2 py-1 font-mono text-xs">
+              <div className="sim-desktop pointer-events-none absolute bottom-2 left-2 rounded-md bg-slate-950/80 px-2 py-1 font-mono text-xs">
                 {Math.round((controls.orbit.azimuth + 360) % 360)}° ·{' '}
                 {controls.orbit.zoom.toFixed(1)}×
               </div>
             </>
           )}
         </div>
-        <div className="space-y-2 p-3">
+        <div className="sim-pitcher-controls space-y-2 p-3">
           <input
             type="range"
             className="block w-full cursor-pointer accent-emerald-400"
@@ -269,17 +409,15 @@ export default function PitcherView({
             step={0.001}
             onChange={(e) => freeze(e.target.valueAsNumber)}
           />
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 sm:gap-2">
             <Button
+              className="sim-inline-playback"
               disabled={failed}
-              onClick={() => {
-                if (!playing && (time >= end || time === motionTime(motion.peakFrame, motion)))
-                  go(0);
-                setPlaying(!playing);
-              }}
+              aria-label={playing ? 'Pause' : 'Play delivery'}
+              onClick={toggleDelivery}
             >
               {playing ? <Pause size={16} /> : <Play size={16} />}
-              {playing ? 'Pause' : 'Play delivery'}
+              <span className="sim-delivery-label">{playing ? 'Pause' : 'Play delivery'}</span>
             </Button>
             <button
               title="Repeat delivery"
@@ -302,7 +440,16 @@ export default function PitcherView({
                 </option>
               ))}
             </select>
-            <span className="ml-auto text-xs tabular-nums text-slate-300">{time.toFixed(3)} s</span>
+            <span className="sim-desktop ml-auto text-xs tabular-nums text-slate-300">
+              {time.toFixed(3)} s
+            </span>
+            <MobileTools label="Pitcher camera options">
+              <OrbitButtons controls={controls} />
+              <p className="mt-1 text-center">
+                {time.toFixed(3)} s · {Math.round((controls.orbit.azimuth + 360) % 360)}° ·{' '}
+                {controls.orbit.zoom.toFixed(1)}×
+              </p>
+            </MobileTools>
           </div>
         </div>
       </section>
@@ -324,6 +471,25 @@ export default function PitcherView({
               </optgroup>
             ))}
           </select>
+        </label>
+        <label className="block text-xs font-semibold">
+          Pitch type
+          <select
+            aria-label="Pitch type"
+            className="mt-1 block w-full rounded-lg border border-slate-300 bg-white p-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            value={family}
+            onChange={(e) => setFamily(+e.target.value)}
+          >
+            {arm.pitches.map((p, i) => (
+              <option key={p.kind} value={i}>
+                {p.kind} · {Math.round(p.mph)} mph
+              </option>
+            ))}
+          </select>
+          <span className="mt-1 block font-normal text-slate-500 dark:text-slate-400">
+            {Math.round(offering.spin)} rpm ·{' '}
+            {offering.native ? 'Pitcher average' : 'League average'}
+          </span>
         </label>
         <div className="grid grid-cols-2 gap-1.5">
           {(
@@ -349,9 +515,22 @@ export default function PitcherView({
           variant={controls.orbit.followHand ? 'default' : 'outline'}
           aria-pressed={controls.orbit.followHand}
           disabled={failed}
-          onClick={() => controls.set((o) => ({ ...o, followHand: !o.followHand }))}
+          onClick={() =>
+            controls.set((o) => ({ ...o, followBall: false, followHand: !o.followHand }))
+          }
         >
           Follow throwing hand
+        </Button>
+        <Button
+          className="w-full min-h-8 text-xs"
+          variant={controls.orbit.followBall ? 'default' : 'outline'}
+          aria-pressed={!!controls.orbit.followBall}
+          disabled={failed}
+          onClick={() =>
+            controls.set((o) => ({ ...o, followHand: false, followBall: !o.followBall }))
+          }
+        >
+          Follow ball to plate
         </Button>
         <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
           Drag to rotate. Scroll or pinch to zoom. Pitcher selection only affects this view.

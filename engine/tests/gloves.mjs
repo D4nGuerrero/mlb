@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { armJoints } from '../../src/features/simulation/athlete.ts';
+import { armJoints, armLength, headCenter } from '../../src/features/simulation/athlete.ts';
 import { fieldingGlove, fitGlove, gripBat } from '../../src/features/simulation/glove.ts';
 import { models, v } from '../../src/features/simulation/diamond3d.ts';
 import { delivery, motionTime } from '../../src/features/simulation/pitching.ts';
-import { batterPose, receive } from '../../src/features/simulation/play3d.ts';
+import { batterPose, pocketTarget, receive } from '../../src/features/simulation/play3d.ts';
+import { box, plateWidth } from '../../src/features/simulation/homePlate.ts';
 import { arrival, pocketTime } from '../../src/features/simulation/motion.ts';
 import { Group } from 'three';
 
@@ -66,13 +67,38 @@ export function checkClearance(p, glove = infielder) {
     assert(point.y >= 0, 'glove under the field by ' + -point.y + ' ft');
   }
 }
+assert.equal(box.width, 4);
+assert.equal(box.back - box.front, 6);
+assert(Math.abs(box.inside - plateWidth / 2 - 0.5) < 1e-8);
+assert(pocketTime({ mph: 75 }) > pocketTime({ mph: 99 }));
+for (const batsLeft of [false, true]) {
+  const ump = receive(null, 0, batsLeft, true, false);
+  assert.equal(Math.sign(headCenter(ump).x), batsLeft ? 1 : -1);
+  for (const southpaw of [false, true]) {
+    for (const x of [-2.4, -0.7, 0, 0.7, 1.4, 2.4]) {
+      for (const z of [0.35, 1.5, 2.5, 3.5, 4.8]) {
+        const pitch = { x, z, mph: 94, dx: -0.7, dz: 1.33, call: 'Swinging strike' };
+        const pocket = pocketTarget(pitch, southpaw);
+        const time = arrival(pitch) + pocketTime(pitch);
+        const receiver = receive(pitch, time, batsLeft, false, false, pocket);
+        assert(pocket.z > box.back + 0.75 && pocket.z < box.back + 1.25);
+        assert(receiver.hands[1].distanceTo(pocket) < 1e-8);
+        assert(Math.abs(receiver.hip.distanceTo(receiver.shoulders) - 1.68) < 1e-8);
+        assert(headCenter(ump).z > headCenter(receiver).z + 1.8);
+        assert(receiver.feet.every((foot) => foot.z > box.back + 2));
+        for (const joint of armJoints(receiver))
+          assert(joint.shoulder.distanceTo(joint.hand) < 2 * armLength);
+      }
+    }
+  }
+}
 for (const z of [0.18, 0.56, 0.8, 1.2, 1.5, 2.36, 4.7]) {
   const p = { mph: 94, z, x: 0.12, call: 'Called strike' };
   const catchAt = (dt, missed = false) => receive(p, arrival(p) + dt, false, false, missed);
-  assert(catchAt(pocketTime).gloveClose < 1e-8);
+  assert(catchAt(pocketTime(p)).gloveClose < 1e-8);
   assert.equal(catchAt(0.12).gloveClose, 1);
   assert.equal(catchAt(0.12, true).gloveClose, 0);
-  for (const dt of [-0.06, 0.018, 0.056, 0.12]) checkClearance(catchAt(dt), catcher);
+  for (const dt of [-0.06, pocketTime(p), 0.056, 0.12]) checkClearance(catchAt(dt), catcher);
   for (const call of ['Hit by pitch', 'Foul'])
     assert.equal(receive({ ...p, call }, arrival(p) + 0.13, false, false, false).gloveClose, 0);
   for (const left of [false, true]) {

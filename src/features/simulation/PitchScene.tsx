@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { RotateCcw, Video } from 'lucide-react';
-import { cameras, createBroadcast, type Camera } from './broadcast';
+import { RotateCcw, Video, SkipForward, Focus } from 'lucide-react';
+import { cameras, createBroadcast, initialOrbit, inspectOrbit, type Camera } from './broadcast';
 import type { Game, Pitch, Play, Team } from './types';
 import {
   arrival,
@@ -11,6 +11,7 @@ import {
   pitchPosition,
   plate,
   plateScale,
+  pocketTime,
   release,
   target,
   type Point,
@@ -23,6 +24,7 @@ import { drawHomeRun } from './celebration';
 import { animated, basePlan, baseCaption } from './baserunning';
 import { clipTiming, fieldCaption, groundPlay } from './infield';
 import { drawInfield } from './infield2d';
+import { MobileTools, RailButton, RailControls } from './display';
 import { usePitchOrbit, OrbitButtons } from './PitcherView';
 import { motionFor, releasePoint, type PitchingMotion } from './pitching';
 
@@ -68,7 +70,7 @@ function movingBall(
   const u = (time - release) / flightTime(p);
   const hit = p.flight || p.call === 'Foul';
   const deflect = uncaught || p.call === 'Hit by pitch';
-  if (!hit && !deflect && t > 0.05) return;
+  if (!hit && !deflect && t >= pocketTime(p)) return;
   const point = (offset: number): Point => {
     if (t <= offset) return pitchPosition(p, start, clamp(u - offset / flightTime(p)));
     if (hit) return ballAfterContact(p, t - offset, batsLeft);
@@ -165,6 +167,7 @@ function ScoreBug({ game, clubs }: { game: Game; clubs: Team[] }) {
 }
 
 export default function PitchScene({
+  action,
   game,
   clubs,
   venue,
@@ -173,6 +176,7 @@ export default function PitchScene({
   skip,
   disabled,
 }: {
+  action: React.ReactNode;
   game: Game;
   clubs: Team[];
   venue: Team;
@@ -186,19 +190,33 @@ export default function PitchScene({
   const callText = useRef<HTMLDivElement>(null);
   const renderer = useRef<ReturnType<typeof createBroadcast>>(null);
   const [camera, setCamera] = useState<Camera>('Broadcast');
+  useLayoutEffect(() => {
+    if (clip)
+      canvas.current?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [clip]);
   const isolated = camera === 'Pitcher only';
-  const controls = usePitchOrbit(canvas, isolated);
+  const free = camera === 'Free camera';
   const [fallback, setFallback] = useState(false);
   const [away, home] = clubs;
   const background = useRef<HTMLCanvasElement | null>(null);
   const last = game.events.at(-1);
   const event = clip?.event ?? (game.done ? last : undefined);
   const { side, pitcher, pitcherIndex, batter, southpaw, batsLeft } = matchup(clubs, game, event);
+  const cameraHome = free ? inspectOrbit(batsLeft) : initialOrbit;
+  const controls = usePitchOrbit(canvas, isolated || free, cameraHome, true, () =>
+    renderer.current?.focus.toArray(),
+  );
   const motion = motionFor(pitcher.id);
   const fielding = clubs[1 - side],
     batting = clubs[side];
   const result = clip ? (clip.game === game ? clip.event : undefined) : last;
   const canReplay = game.events.some(animated);
+  function switchCamera(angle: Camera) {
+    setCamera(angle);
+    controls.set(angle === 'Free camera' ? inspectOrbit(batsLeft) : initialOrbit);
+    canvas.current?.focus({ preventScroll: true });
+  }
+  const stopLabel = clip?.preview ? 'End test' : clip?.replay ? 'End replay' : 'Skip';
   useLayoutEffect(() => {
     if (!canvas.current) return;
     const broadcast = createBroadcast(canvas.current, venue, [away, home]);
@@ -279,18 +297,48 @@ export default function PitchScene({
   return (
     <section
       aria-label="Pitch view"
-      className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-950 shadow-sm dark:border-slate-800"
+      className="sim-player sim-live min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-950 shadow-sm dark:border-slate-800"
     >
-      <div className="relative">
+      <RailControls>
+        {clip ? (
+          <RailButton label={stopLabel} icon={SkipForward} onClick={skip} />
+        ) : (
+          <RailButton
+            label="Replay last play at half speed"
+            icon={RotateCcw}
+            disabled={!canReplay || disabled}
+            onClick={replay}
+          />
+        )}
+        {!fallback && (
+          <>
+            <RailButton
+              label="Free camera"
+              icon={Video}
+              pressed={free}
+              onClick={() => switchCamera(free ? 'Broadcast' : 'Free camera')}
+            />
+            {free && (
+              <RailButton
+                label="Follow ball"
+                icon={Focus}
+                pressed={!!controls.orbit.followBall}
+                onClick={controls.follow}
+              />
+            )}
+          </>
+        )}
+      </RailControls>
+      <div className="sim-viewport relative">
         <canvas
           ref={canvas}
           width={width * 1.5}
           height={height * 1.5}
           className={
             'block h-auto w-full' +
-            (isolated ? ' touch-none cursor-grab active:cursor-grabbing' : '')
+            (isolated || free ? ' touch-none cursor-grab active:cursor-grabbing' : '')
           }
-          tabIndex={isolated ? 0 : undefined}
+          tabIndex={isolated || free ? 0 : undefined}
           role="img"
           aria-label={
             isolated
@@ -298,9 +346,14 @@ export default function PitchScene({
               : `${southpaw ? 'Left' : 'Right'}-handed pitcher, ${batsLeft ? 'left' : 'right'}-handed batter and catcher at ${venue.venue}. ${fallback ? 'Center field' : camera} view.`
           }
         />
-        {isolated && (
-          <div className="absolute right-2 top-12 sm:right-3">
-            <OrbitButtons controls={controls} />
+        {(isolated || free) && (
+          <div className="sim-desktop absolute right-2 top-12 sm:right-3">
+            <OrbitButtons controls={controls} home={cameraHome} />
+            {free && (
+              <div className="mt-1 rounded-md bg-slate-950/80 p-1 text-center text-[10px] text-white">
+                WASD move · Q/E height · F follow
+              </div>
+            )}
           </div>
         )}
         {!isolated && (groundPlay(clip?.event) || basePlan(clip?.event)?.focus) && (
@@ -340,7 +393,7 @@ export default function PitchScene({
                 aria-label="Camera angle"
                 className="cursor-pointer bg-transparent py-1.5"
                 value={camera}
-                onChange={(e) => setCamera(e.target.value as Camera)}
+                onChange={(e) => switchCamera(e.target.value as Camera)}
               >
                 {cameras.map((angle) => (
                   <option className="bg-slate-900" key={angle}>
@@ -354,9 +407,9 @@ export default function PitchScene({
             <button
               type="button"
               onClick={skip}
-              className="rounded-md bg-slate-950/85 px-2.5 py-1.5 font-semibold hover:bg-slate-800"
+              className="sim-inline-playback rounded-md bg-slate-950/85 px-2.5 py-1.5 font-semibold hover:bg-slate-800"
             >
-              {clip.preview ? 'End test' : clip.replay ? 'End replay' : 'Skip'}
+              {stopLabel}
             </button>
           ) : (
             canReplay && (
@@ -365,7 +418,7 @@ export default function PitchScene({
                 disabled={disabled}
                 onClick={replay}
                 aria-label="Replay last play at half speed"
-                className="flex shrink-0 items-center gap-1.5 rounded-md bg-slate-950/85 px-2.5 py-1.5 font-semibold hover:bg-slate-800 disabled:opacity-50"
+                className="sim-inline-playback flex shrink-0 items-center gap-1.5 rounded-md bg-slate-950/85 px-2.5 py-1.5 font-semibold hover:bg-slate-800 disabled:opacity-50"
               >
                 <RotateCcw size={13} /> Replay
               </button>
@@ -401,7 +454,16 @@ export default function PitchScene({
           <ScoreBug game={game} clubs={clubs} />
         </div>
       </div>
-      <div className="grid grid-cols-2 gap-2 border-t border-slate-800 bg-slate-900 px-3 py-2.5 text-sm font-semibold text-white sm:px-4">
+      <div className="sim-lineup flex flex-wrap items-center gap-2 border-t border-slate-800 bg-slate-900 px-3 py-2.5 text-sm font-semibold text-white sm:px-4">
+        {action}
+        {!fallback && (isolated || free) && (
+          <MobileTools label="Camera options">
+            <OrbitButtons controls={controls} home={cameraHome} />
+            <p className="mt-1 text-center">
+              Drag to rotate · Pinch to zoom{free ? ' · Two fingers to pan' : ''}
+            </p>
+          </MobileTools>
+        )}
         <div>
           <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
             Pitching · {southpaw ? 'LHP' : 'RHP'} ·{' '}
@@ -409,7 +471,7 @@ export default function PitchScene({
           </div>
           {pitcher.name}
         </div>
-        <div className="text-right">
+        <div className="ml-auto text-right">
           <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
             At bat · {batsLeft ? 'LHB' : 'RHB'} · {batting.code}
           </div>

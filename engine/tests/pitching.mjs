@@ -7,6 +7,7 @@ import {
   motionTime,
   delivery,
   referenceView,
+  pitchRotation,
   pitcherPose,
   releasePoint,
 } from '../../src/features/simulation/pitching.ts';
@@ -102,4 +103,27 @@ for (let frame = 0; frame <= 660; frame += 0.25) {
 for (const left of [false, true]) {
   const hand = pitcherPose(release, left).hand;
   assert.deepEqual(releasePoint(left), [mound[0] + hand[0], mound[1] + hand[1]]);
+}
+for (const left of [false, true]) {
+  for (const frame of [0, 203, 332, 364, 375]) {
+    const time = motionTime(frame);
+    const wrist = delivery(time, left).pitchGrip.rotation;
+    assert(wrist.angleTo(pitchRotation(time, 3100, left)) < 1e-6);
+    assert(wrist.angleTo(pitchRotation(time, 0, left)) < 1e-6);
+  }
+  assert(
+    Math.abs(
+      pitchRotation(release, 1800, left).angleTo(pitchRotation(release + 1 / 120, 1800, left)) -
+        Math.PI / 2,
+    ) < 1e-6,
+  );
+  for (const [frame, min, max] of [
+    [332, 99, 125],
+    [364, 78, 103],
+    [375, 4, 26],
+  ]) {
+    const { shoulder, elbow, hand } = armJoints(delivery(motionTime(frame), left))[left ? 1 : 0];
+    const angle = (elbow.clone().sub(shoulder).angleTo(hand.clone().sub(elbow)) * 180) / Math.PI;
+    assert(angle >= min && angle <= max, frame + ' ' + angle);
+  }
 }

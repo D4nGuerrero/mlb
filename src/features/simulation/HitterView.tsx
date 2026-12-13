@@ -1,5 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Crosshair, Play, RotateCcw, SkipForward } from 'lucide-react';
+import {
+  Camera,
+  Crosshair,
+  Pause,
+  X,
+  Play,
+  RotateCcw,
+  SkipForward,
+  StepBack,
+  StepForward,
+} from 'lucide-react';
 import { createBroadcast, inspectOrbit } from './broadcast';
 import { arrival, release, matchup, clamp } from './motion';
 import { clipTiming } from './infield';
@@ -16,11 +26,21 @@ import {
   type Target,
 } from './hitting';
 import { drawHomeRun } from './celebration';
-import type { Game, Team, Settings, Play as Event, BatInput, Request } from './types';
+import type { Game, Team, Settings, Play as Event, BatInput, Request, Pitch } from './types';
 import { OrbitButtons, usePitchOrbit } from './PitcherView';
+import { newSwing, recordStick, sticks, swingVerdict, type StickSwing } from './stick';
+import { MobileTools, RailButton, RailControls } from './display';
+import { SwingCard } from './SwingCard';
+import { useGamepad } from './useGamepad';
 import { Button, Card, cn } from './ui';
 
+function replayStart(pitch: Pitch) {
+  return Math.max(0, Math.min(release - 0.15, arrival(pitch) + (pitch.aim?.offset ?? 0) - 0.16));
+}
+
 interface Turn {
+  stick?: StickSwing;
+  stamp?: number;
   before: Game;
   next: Game;
   input: BatInput;
@@ -67,17 +87,19 @@ function Feedback({ event, sample }: { event?: Event; sample?: boolean }) {
           </div>
           {p?.controlled && (
             <div className="text-xs">
-              {p.aim
-                ? timing(p.aim.offset) +
-                  (hit
-                    ? ' · ' +
-                      (Math.abs(hit.barrel - 2.05) < 0.22
-                        ? 'Sweet spot'
-                        : hit.barrel > 2.05
-                          ? 'Off the end'
-                          : 'Inside the barrel')
-                    : ' · Miss')
-                : 'Taken'}
+              {p.aim?.checked && !hit
+                ? swingVerdict(p.aim, false)
+                : p.aim
+                  ? timing(p.aim.offset) +
+                    (hit
+                      ? ' · ' +
+                        (Math.abs(hit.barrel - 2.05) < 0.22
+                          ? 'Sweet spot'
+                          : hit.barrel > 2.05
+                            ? 'Off the end'
+                            : 'Inside the barrel')
+                      : ' · Miss')
+                  : 'Taken'}
             </div>
           )}
           {hit && (
@@ -86,6 +108,7 @@ function Feedback({ event, sample }: { event?: Event; sample?: boolean }) {
                 ['Exit velocity', hit.ev.toFixed(1) + ' mph'],
                 ['Launch angle', hit.angle.toFixed(1) + '°'],
                 ['Bat speed', hit.bat_mph.toFixed(1) + ' mph'],
+                ...(hit.rpm ? [['Est. spin', Math.round(Math.hypot(...hit.rpm)) + ' rpm']] : []),
                 ['Spray', hit.spray.toFixed(1) + '°'],
                 ...(p?.flight ? [['Carry', Math.round(p.flight.distance) + ' ft']] : []),
                 ['From bat tip', ((2.582 - hit.barrel) * 12).toFixed(1) + ' in'],
@@ -110,6 +133,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
   const [away, home] = clubs;
   const [speed, setSpeed] = useState(0.3);
   const [camera, setCamera] = useState<'Behind plate' | '1st person' | 'Catcher'>('Behind plate');
+  const [family, setFamily] = useState('');
   const [assist, setAssist] = useState(true);
   const [failure, setFailure] = useState('');
   const [noGL, setNoGL] = useState(false);
@@ -132,7 +156,23 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
   const latest = game.events.at(-1);
   const locked = phase !== 'ready';
   const canSkip = phase === 'finish' || phase === 'replay';
-  const inspecting = turn?.inspection !== undefined;
+  const inspecting = !!turn?.replay;
+  const pad = useGamepad(() => {
+    if (!pad.active) return;
+    if (canSkip) stop();
+    else if (!locked) game.done ? reset() : start();
+  });
+  // Replay and pitch buttons can sit below the fold on a phone. Bring the
+  // field and playback row back into view without moving a visible field.
+  const showingPlay = !!turn;
+  useLayoutEffect(() => {
+    if (showingPlay)
+      field.current?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [showingPlay]);
+  const usingPad = turn ? !!turn.input.pad : pad.active;
+  const feedback = turn ? (turn.scored ? active : undefined) : latest;
+  const replaySlider = useRef<HTMLInputElement>(null);
+  const impactTime = active?.pitch ? arrival(active.pitch) + (active.pitch.impact?.time ?? 0) : 0;
   const behindPlate = camera === 'Behind plate';
   const hitterLens = camera === '1st person' ? 'eyes' : camera === 'Catcher' ? 'catcher' : 'plate';
   const controls = usePitchOrbit(
@@ -140,6 +180,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
     inspecting && !noGL && behindPlate,
     inspectOrbit(batsLeft),
     false,
+    () => renderer.current?.focus.toArray(),
   );
 
   useLayoutEffect(() => {
@@ -248,14 +289,27 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
     hud.current?.focus({ preventScroll: true });
     phaseSet('loading');
     setFailure('');
-    const input = { step: game.steps + 1 };
+    const input: BatInput = {
+      step: game.steps + 1,
+      family: family === '' ? undefined : Number(family),
+      pad: pad.active,
+    };
     simulate(input, (next) => {
       if (!next.events.at(-1)?.pitch) {
         commit(next, input);
         phaseSet('ready');
         return;
       }
-      setTurn({ before: game, next, input, time: 0, pending: false, scored: false, replay: false });
+      setTurn({
+        before: game,
+        next,
+        input,
+        stick: input.pad ? newSwing(speed) : undefined,
+        time: 0,
+        pending: false,
+        scored: false,
+        replay: false,
+      });
       phaseSet('pitch');
     });
   }
@@ -265,6 +319,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
       !turn ||
       !p ||
       phase !== 'pitch' ||
+      turn.stick ||
       turn.pending ||
       turn.input.swing ||
       turn.scored ||
@@ -272,11 +327,15 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
     )
       return;
     const aim = {
-      ...target.current,
+      x: target.current.x,
+      y: target.current.y,
       rate: speed,
       offset: swingClock(p, turn.time, speed) + loadTime - arrival(p),
     };
-    const input = swingInput(turn.input.step, p, aim, southpaw, batsLeft, motion);
+    const input = {
+      ...turn.input,
+      ...swingInput(turn.input.step, p, aim, southpaw, batsLeft, motion),
+    };
     turn.input = input;
     turn.pending = true;
     phaseSet('swing');
@@ -291,27 +350,59 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
   }
   function replay(inspect = false) {
     if (locked || !latest?.pitch || noGL) return;
-    if (inspect) {
-      controls.set(inspectOrbit(matchup(clubs, game, latest).batsLeft));
-      hud.current?.focus({ preventScroll: true });
-    }
+    controls.set(inspectOrbit(matchup(clubs, game, latest).batsLeft));
+    hud.current?.focus({ preventScroll: true });
     setTurn({
       before: game,
       next: game,
       input: { step: game.steps },
       inspection: inspect ? 0 : undefined,
-      time: Math.max(
-        0,
-        Math.min(release - 0.15, arrival(latest.pitch) + (latest.pitch.aim?.offset ?? 0) - 0.16),
-      ),
+      time: replayStart(latest.pitch),
       pending: false,
       scored: true,
       replay: true,
     });
     phaseSet('replay');
   }
+  const paused = turn?.inspection !== undefined;
+  const firstMs = -Math.floor(impactTime * 1000);
+  const lastMs =
+    inspecting && active ? Math.floor((clipTiming(active).end - impactTime) * 1000) : 0;
+  function seekReplay(ms: number) {
+    if (!turn?.replay) return;
+    setTurn({ ...turn, stamp: undefined, inspection: clamp(ms, firstMs, lastMs) });
+  }
+  function stepReplay(delta: number) {
+    if (!turn?.replay) return;
+    seekReplay((turn.inspection ?? Math.round((turn.time - impactTime) * 1000)) + delta);
+  }
+  function toggleReplay() {
+    if (!turn?.replay) return;
+    if (!paused) stepReplay(0);
+    else setTurn({ ...turn, stamp: undefined, inspection: undefined });
+  }
+  function restartReplay() {
+    if (turn?.replay && active?.pitch)
+      setTurn({
+        ...turn,
+        time: replayStart(active.pitch),
+        inspection: undefined,
+        stamp: undefined,
+      });
+  }
+  function inspectLatest() {
+    if (latest?.pitch?.controlled || latest?.pitch?.aim) replay(true);
+    else sampleHit();
+  }
+  const inspectLabel = latest?.pitch?.aim ? 'Inspect swing' : latest?.pitch?.controlled ? 'Inspect pitch' : 'Inspect sample hit';
+  const sideView = behindPlate && !!controls.orbit.sideView;
+  function switchAngle() {
+    setCamera('Behind plate');
+    const home = inspectOrbit(batsLeft);
+    controls.set(sideView ? home : { ...home, sideView: true, azimuth: batsLeft ? -114 : 114, elevation: 12 });
+  }
   function move(pos: Target) {
-    if (turn && (turn.scored || turn.input.swing)) return;
+    if (usingPad || (turn && (turn.scored || turn.input.swing))) return;
     target.current = pos;
     redraw.current();
   }
@@ -330,7 +421,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
       )
         return;
       if (e.code === 'Space' || e.code === 'Enter') {
-        if (e.code === 'Enter' && e.target instanceof HTMLButtonElement) return;
+        if ((e.code === 'Enter' || turn?.replay) && e.target instanceof HTMLButtonElement) return;
         e.preventDefault();
         if (e.repeat) return;
         if (!locked) start();
@@ -338,7 +429,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
         else swing();
         return;
       }
-      if (turn?.inspection !== undefined && behindPlate) {
+      if (turn?.replay && behindPlate) {
         if (e.code === 'Home') {
           e.preventDefault();
           controls.set(inspectOrbit(batsLeft));
@@ -364,8 +455,9 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
       if (dx || dy) {
         if (e.target instanceof HTMLElement && e.target.getAttribute('role') === 'tab') return;
         e.preventDefault();
-        if (turn?.inspection !== undefined) {
+        if (turn?.replay) {
           if (!behindPlate) return;
+          if (e.code.startsWith('Key')) return;
           const fine = e.shiftKey;
           controls.move(dx * (fine ? 4 : 10), dy * (fine ? 2 : 6));
           return;
@@ -382,55 +474,102 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
     const engine = renderer.current,
       c = hud.current?.getContext('2d');
     if (!engine || !c) return;
-    let id = 0,
-      stamp = 0;
+    let id = 0;
     const inspect = turn?.inspection !== undefined;
     function draw(now: number) {
       // Do not skip the entire contact window on a slow device or while the
       // tab is suspended. Input is measured against the last displayed frame.
+      const stamp = turn?.stamp;
       const dt = stamp ? clamp((now - stamp) / 1000, 0, 0.05) : 0;
-      stamp = now;
-      const event = turn?.next.events.at(-1);
-      const p = event?.pitch ?? null;
+      if (turn) turn.stamp = now;
+      let event = turn?.next.events.at(-1);
+      let p = event?.pitch ?? null;
+      const axes = pad.device.current?.axes;
+      if (usingPad && axes) target.current = sticks(axes);
       if (turn && p) {
         const plate = arrival(p),
           impact = plate + (p.impact?.time ?? 0);
         if (inspect) turn.time = impact + turn.inspection! / 1000;
         else if (turn.replay) {
-          const rate = turn.time < release - 0.06 || turn.time > plate + 0.16 ? 1 : 0.14;
+          const rate =
+            turn.time < release - 0.06 || turn.time > plate + 0.16
+              ? 1
+              : 0.14 * (p.aim?.track && turn.time < impact ? (p.aim.rate ?? 1) : 1);
           const next = turn.time + dt * rate;
           turn.time = p.impact && turn.time < impact && next >= impact ? impact : next;
-        } else if (!turn.pending) turn.time = advancePitch(p, turn.time, dt, speed);
-        if (!turn.scored && turn.time >= impact) {
+          if (replaySlider.current)
+            replaySlider.current.value = String(Math.round((turn.time - impact) * 1000));
+        } else if (turn.stick && !turn.scored && !turn.input.swing) {
+          const stick = turn.stick;
+          const end = plate + 0.012;
+          turn.time = Math.min(
+            end,
+            turn.time >= release ? turn.time + dt * speed : advancePitch(p, turn.time, dt, speed),
+          );
+          const clock =
+            turn.time < release
+              ? swingClock(p, turn.time, speed) - plate
+              : (turn.time - plate) / speed;
+          recordStick(stick, clock, axes ?? [0, 0, 0, stick.loaded ? 1 : 0]);
+          const key = stick.aim.track.at(-1)!;
+          target.current = { x: key[2], y: key[3], tilt: key[4] };
+          if (turn.time >= end && stick.loaded) {
+            const input = {
+              ...turn.input,
+              ...swingInput(turn.input.step, p, stick.aim, southpaw, batsLeft, motion),
+            };
+            turn.pending = true;
+            turn.input = input;
+            phaseSet('swing');
+            simulate(input, (next) => {
+              turn.next = next;
+              turn.pending = false;
+              turn.time = plate + (next.events.at(-1)?.pitch?.impact?.time ?? 0.012);
+            });
+          }
+        } else if (!turn.pending && !(turn.stick && !turn.scored))
+          turn.time = advancePitch(p, turn.time, dt, speed);
+        if (turn.stick && !turn.scored && (!turn.input.swing || turn.pending)) {
+          p = { ...p, aim: turn.stick.aim };
+          event = { ...event!, pitch: p };
+        }
+        if (
+          !turn.scored &&
+          !turn.pending &&
+          turn.time >= (turn.stick && !turn.input.swing ? plate + 0.012 : impact)
+        ) {
           turn.scored = true;
           commit(turn.next, turn.input);
           phaseSet('finish');
         }
-        if (turn.time >= clipTiming(event!).end) {
+        if (!inspect && turn.time >= clipTiming(event!).end) {
           stop();
           return;
         }
       }
-      const t = turn?.time ?? 0;
-      engine!.draw(
-        side,
-        southpaw,
-        batsLeft,
-        event,
-        t,
-        'Broadcast',
-        motion,
-        inspect ? controls.orbit : undefined,
-        (turn?.before ?? game).bases,
-        inspect ? 'inspect' : turn?.replay ? 'replay' : true,
-        speed,
-        hitterLens,
-      );
-      if (inspect) c!.clearRect(0, 0, 1440, 810);
+      const t =
+        turn?.stick && turn.pending && p ? Math.min(turn.time, arrival(p)) : (turn?.time ?? 0);
+      if (turn || !id)
+        engine!.draw(
+          side,
+          southpaw,
+          batsLeft,
+          event,
+          t,
+          'Broadcast',
+          motion,
+          turn?.replay && behindPlate ? controls.orbit : undefined,
+          (turn?.before ?? game).bases,
+          turn?.replay ? (behindPlate ? 'inspect' : 'replay') : true,
+          speed,
+          hitterLens,
+          usingPad,
+        );
+      if (turn?.replay) c!.clearRect(0, 0, 1440, 810);
       else
         guide(
           c!,
-          p?.aim ?? target.current,
+          p?.aim?.track ? target.current : (p?.aim ?? target.current),
           batsLeft,
           p,
           t,
@@ -440,7 +579,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
         );
       if (!inspect && p?.flight?.homer && t > arrival(p))
         drawHomeRun(c!, p, t, window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-      if (turn && !inspect) id = requestAnimationFrame(draw);
+      if ((turn && !inspect) || (!turn && usingPad)) id = requestAnimationFrame(draw);
     }
     redraw.current = () => {
       if (!turn) guide(c, target.current, batsLeft, null, 0, assist);
@@ -450,7 +589,25 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
       cancelAnimationFrame(id);
       redraw.current = () => {};
     };
-  }, [turn, game, side, southpaw, batsLeft, away, home, venue, motion, speed, assist, commit, controls.orbit, hitterLens]);
+  }, [
+    turn,
+    game,
+    side,
+    southpaw,
+    batsLeft,
+    away,
+    home,
+    venue,
+    motion,
+    speed,
+    assist,
+    commit,
+    controls.orbit,
+    hitterLens,
+    usingPad,
+    behindPlate,
+    pad.device,
+  ]);
 
   const label =
     phase === 'loading'
@@ -458,7 +615,9 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
       : phase === 'swing'
         ? 'Swinging…'
         : phase === 'pitch'
-          ? 'Swing'
+          ? usingPad
+            ? 'Right stick to swing'
+            : 'Swing'
           : canSkip
             ? turn?.replay
               ? 'End replay'
@@ -468,13 +627,88 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
               : game.steps
                 ? 'Next pitch'
                 : 'Start pitch';
+  const actionDisabled =
+    noGL || phase === 'loading' || phase === 'swing' || (phase === 'pitch' && usingPad);
+  function action() {
+    if (canSkip) stop();
+    else if (phase === 'pitch') swing();
+    else if (game.done) reset();
+    else start();
+  }
+  const cameraPicker = (
+    <div className="sim-lenses flex gap-1" role="group" aria-label="Camera">
+      {(['Behind plate', '1st person', 'Catcher'] as const).map((name) => (
+        <Button
+          key={name}
+          aria-pressed={camera === name}
+          className="min-h-8 flex-1 px-1 text-xs"
+          variant={camera === name ? 'default' : 'outline'}
+          onClick={() => setCamera(name)}
+        >
+          {name}
+        </Button>
+      ))}
+    </div>
+  );
   return (
-    <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_17rem]">
+    <div className="sim-layout grid items-start gap-3 lg:grid-cols-[minmax(0,1fr)_17rem]">
       <section
-        className="min-w-0 overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-white"
+        className="sim-player sim-hitter min-w-0 overflow-hidden rounded-xl border border-slate-700 bg-slate-900 text-white"
+        data-replay={inspecting}
         aria-label="Hitter view"
       >
-        <div className="relative">
+        <RailControls>
+          {inspecting ? (
+            <>
+              <RailButton
+                label={paused ? 'Play' : 'Pause'}
+                icon={paused ? Play : Pause}
+                primary
+                onClick={toggleReplay}
+              />
+              <RailButton label="Restart replay" icon={RotateCcw} onClick={restartReplay} />
+              <RailButton
+                label="Back 1 ms"
+                icon={StepBack}
+                onClick={() => stepReplay(-1)}
+                disabled={turn?.inspection === firstMs}
+              />
+              <RailButton
+                label={active?.pitch?.impact ? 'Jump to contact' : 'Jump to plate'}
+                icon={Crosshair}
+                onClick={() => seekReplay(0)}
+              />
+              <RailButton
+                label="Forward 1 ms"
+                icon={StepForward}
+                onClick={() => stepReplay(1)}
+                disabled={turn?.inspection === lastMs}
+              />
+              <RailButton
+                label="Side view"
+                icon={Camera}
+                onClick={switchAngle}
+                pressed={sideView}
+              />
+            </>
+          ) : (
+            <>
+              <RailButton
+                label="Slow replay of last pitch"
+                icon={RotateCcw}
+                disabled={!latest?.pitch || locked || noGL}
+                onClick={() => replay()}
+              />
+              <RailButton
+                label={inspectLabel}
+                icon={Crosshair}
+                disabled={locked || noGL}
+                onClick={inspectLatest}
+              />
+            </>
+          )}
+        </RailControls>
+        <div className="sim-viewport relative">
           <canvas
             ref={field}
             className="block aspect-video w-full"
@@ -492,7 +726,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
             height={810}
             aria-label={
               inspecting && behindPlate
-                ? 'Swing inspection. Drag or use arrow keys to rotate. Scroll, pinch, or press plus and minus to zoom. Home resets the camera.'
+                ? 'Free replay camera. Drag to rotate, right-drag to pan, scroll to zoom. WASD moves, Q and E change height, F follows the ball. Home resets.'
                 : inspecting && camera === 'Catcher'
                   ? 'Swing inspection from the catcher. Drag the timeline to move through contact.'
                   : inspecting
@@ -535,7 +769,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
               Hitter mode requires WebGL 2.
             </div>
           )}
-          <div className="pointer-events-none absolute inset-x-2 top-2 flex items-start justify-between text-[10px] font-bold sm:inset-x-3 sm:top-3 sm:text-xs">
+          <div className="sim-score pointer-events-none absolute inset-x-2 top-2 flex items-start justify-between text-[10px] font-bold sm:inset-x-3 sm:top-3 sm:text-xs">
             <div className="flex items-center gap-2 rounded-md bg-slate-950/85 px-2.5 py-1.5">
               {clubs.map((club, i) => (
                 <span key={club.id}>
@@ -567,15 +801,16 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
             )}
           </div>
           {inspecting && behindPlate && (
-            <div className="absolute right-2 top-14 z-10 flex flex-col items-end gap-1 sm:right-3">
+            <div className="sim-desktop absolute right-2 top-14 z-10 flex flex-col items-end gap-1 sm:right-3">
               <OrbitButtons controls={controls} home={inspectOrbit(batsLeft)} />
               <span className="pointer-events-none rounded-md bg-slate-950/85 px-2 py-1 font-mono text-[10px]">
-                {Math.round((controls.orbit.azimuth + 360) % 360)}° · {controls.orbit.zoom.toFixed(1)}×
+                {Math.round((controls.orbit.azimuth + 360) % 360)}° ·{' '}
+                {controls.orbit.zoom.toFixed(1)}×
               </span>
             </div>
           )}
           {turn?.inspection !== undefined && (
-            <span className="pointer-events-none absolute bottom-2 right-2 rounded-md bg-slate-950/85 px-3 py-1.5 text-xs font-bold text-yellow-300">
+            <span className="sim-time pointer-events-none absolute bottom-2 right-2 rounded-md bg-slate-950/85 px-3 py-1.5 text-xs font-bold text-yellow-300">
               {turn.inspection === 0
                 ? active?.pitch?.impact
                   ? 'Contact'
@@ -583,38 +818,102 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
                 : (turn.inspection > 0 ? '+' : '') + turn.inspection + ' ms'}
             </span>
           )}
+          {feedback?.pitch?.aim && (
+            <SwingCard pitch={feedback.pitch} left={matchup(clubs, game, feedback).batsLeft} />
+          )}
           {canSkip && (
-            <div className="pointer-events-none absolute bottom-2 left-2 rounded-md bg-slate-950/85 px-3 py-1.5 text-xs font-bold">
+            <div className="sim-result pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-md bg-slate-950/85 px-3 py-1.5 text-xs font-bold">
               {turn?.sample ? 'Demo · ' : turn?.replay ? 'Replay · ' : ''}
               {active?.result}
               {active?.pitch?.impact ? ' · ' + Math.round(active.pitch.impact.ev) + ' mph' : ''}
             </div>
           )}
         </div>
-        {turn?.inspection !== undefined && (
-          <div className="flex items-center gap-2 bg-slate-950 px-3 py-2">
-            <button
-              className="p-2 text-xs font-bold"
-              onClick={() => setTurn({ ...turn, inspection: 0 })}
-            >
-              {active?.pitch?.impact ? 'Contact' : 'Plate'}
-            </button>
-            <input
-              aria-label="Milliseconds from impact or plate crossing"
-              type="range"
-              className="w-full accent-yellow-300"
-              min={-20}
-              max={16}
-              step={1}
-              value={turn.inspection}
-              onChange={(e) => setTurn({ ...turn, inspection: e.target.valueAsNumber })}
-            />
-            <button className="p-2 text-xs font-bold" onClick={stop}>
-              Close
-            </button>
-          </div>
+        {turn?.replay && active && (
+          <>
+            <div className="sim-replay-bar flex flex-wrap items-center gap-1 bg-slate-950 px-2 py-1 sm:gap-2 sm:px-3">
+              <button
+                className="sim-inline-playback grid size-10 shrink-0 place-items-center rounded-lg bg-emerald-400 text-slate-950"
+                aria-label={paused ? 'Play' : 'Pause'}
+                title={paused ? 'Play' : 'Pause'}
+                onClick={toggleReplay}
+              >
+                {turn.inspection === undefined ? (
+                  <Pause size={17} fill="currentColor" />
+                ) : (
+                  <Play size={17} fill="currentColor" />
+                )}
+              </button>
+              <button
+                className="sim-inline-playback min-h-10 px-1.5 text-xs font-bold"
+                onClick={() => seekReplay(0)}
+              >
+                {active?.pitch?.impact ? 'Contact' : 'Plate'}
+              </button>
+              <input
+                aria-label="Milliseconds from impact or plate crossing"
+                type="range"
+                className="mx-1 h-10 min-w-0 flex-1 accent-yellow-300"
+                ref={replaySlider}
+                min={firstMs}
+                max={lastMs}
+                step={1}
+                value={turn.inspection ?? Math.round((turn.time - impactTime) * 1000)}
+                onChange={(e) => seekReplay(e.target.valueAsNumber)}
+              />
+              <MobileTools label="Replay options">
+                {cameraPicker}
+                {behindPlate && <OrbitButtons controls={controls} home={inspectOrbit(batsLeft)} />}
+                <div className="sim-menu-details mt-2 flex items-center justify-center gap-4 px-2">
+                  {active.pitch?.aim && <SwingCard inline pitch={active.pitch} left={batsLeft} />}
+                  <div className="max-w-[15rem] space-y-1.5">
+                    <p className="font-semibold">
+                      {clubs[0].code} {game.sides[0].score} · {clubs[1].code} {game.sides[1].score}
+                    </p>
+                    <p>
+                      {active.pitch?.kind} · {Math.round(active.pitch?.mph ?? 0)} mph
+                    </p>
+                    {behindPlate && (
+                      <>
+                        <p className="font-mono">
+                          {Math.round((controls.orbit.azimuth + 360) % 360)}° ·{' '}
+                          {controls.orbit.zoom.toFixed(1)}×
+                        </p>
+                        <p className="leading-5 text-white/70">
+                          Drag to orbit. Pinch to zoom or slide two fingers to pan.
+                        </p>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </MobileTools>
+              <button
+                aria-label="Close replay"
+                title="Close replay"
+                className="grid size-10 shrink-0 place-items-center rounded-lg hover:bg-white/10"
+                onClick={stop}
+              >
+                <X size={17} />
+              </button>
+            </div>
+            {behindPlate && (
+              <div className="sim-desktop bg-slate-950 px-3 pb-2 text-center text-[11px] text-slate-300">
+                Drag to orbit · Right-drag to pan · Scroll to zoom · WASD move · Q/E height · Shift
+                sprint · F follow
+              </div>
+            )}
+          </>
         )}
-        <div className="flex items-center justify-between gap-2 border-t border-slate-700 px-3 py-3 text-sm font-semibold">
+        <div className="sim-lineup flex items-center justify-between gap-2 border-t border-slate-700 px-3 py-3 text-sm font-semibold">
+          {!inspecting && (
+            <Button
+              disabled={actionDisabled}
+              onClick={action}
+              className="sim-primary hidden shrink-0 px-2 text-xs"
+            >
+              {label}
+            </Button>
+          )}
           <div>
             <div className="mb-0.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
               Pitching · {southpaw ? 'LHP' : 'RHP'}
@@ -630,51 +929,80 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
         </div>
       </section>
       <aside className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
-        <Card className="space-y-3">
+        <Card className="sim-hitter-controls space-y-3">
           <div className="flex items-center gap-2 text-sm font-semibold">
             <Crosshair size={16} /> Hitter controls
           </div>
           <Button
             className={cn(
-              'w-full justify-between px-4',
+              'sim-sidebar-action w-full justify-between px-4',
               phase === 'pitch' &&
                 'bg-yellow-300 text-slate-950 hover:bg-yellow-200 dark:bg-yellow-300 dark:hover:bg-yellow-200',
             )}
-            disabled={noGL || phase === 'loading' || phase === 'swing'}
-            onClick={() => {
-              if (canSkip) stop();
-              else if (phase === 'pitch') swing();
-              else if (game.done) reset();
-              else start();
-            }}
+            disabled={actionDisabled}
+            onClick={action}
           >
             <span className="flex items-center gap-2">
               {canSkip ? <SkipForward size={15} /> : <Play size={15} />}
               {label}
             </span>
             <kbd className="rounded border border-current px-1 text-[10px] max-sm:hidden">
-              Space
+              {usingPad ? (phase === 'pitch' ? 'RS' : 'A') : 'Space'}
             </kbd>
           </Button>
+          <div className="space-y-1.5 text-xs">
+            <label className="flex items-center justify-between gap-1 font-medium">
+              Pitch type
+              <select
+                className="min-w-0 rounded-md border border-slate-300 bg-transparent px-2 py-1.5 dark:border-slate-600 dark:bg-slate-900"
+                value={family}
+                disabled={locked}
+                onChange={(e) => {
+                  setFamily(e.target.value);
+                  e.target.blur();
+                }}
+              >
+                <option value="">Auto mix</option>
+                {pitcher.pitches.map(({ kind }, i) => (
+                  <option key={kind} value={i}>
+                    {kind}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {family !== '' && !pitcher.pitches[+family].native && (
+              <div className="text-slate-500 dark:text-slate-400">
+                Using the league average for this pitch.
+              </div>
+            )}
+            {pad.name ? (
+              <label className="flex items-center gap-2 font-semibold" title={pad.name}>
+                <input
+                  type="checkbox"
+                  disabled={locked}
+                  checked={pad.enabled}
+                  onChange={(e) => pad.enable(e.target.checked)}
+                  className="accent-emerald-500"
+                />{' '}
+                Use controller{' '}
+                <span className="ml-auto text-emerald-600 dark:text-emerald-300">Connected</span>
+              </label>
+            ) : (
+              <div className="text-slate-500 dark:text-slate-400">
+                {usingPad ? 'Controller disconnected' : 'Press a controller button to connect.'}
+              </div>
+            )}
+          </div>
           <div>
             <div className="mb-1.5 text-xs font-medium">Camera</div>
-            <div className="flex gap-1" role="group" aria-label="Camera">
-              {(['Behind plate', '1st person', 'Catcher'] as const).map((name) => (
-                <Button
-                  key={name}
-                  aria-pressed={camera === name}
-                  className="min-h-8 flex-1 px-1 text-xs"
-                  variant={camera === name ? 'default' : 'outline'}
-                  onClick={() => setCamera(name)}
-                >
-                  {name}
-                </Button>
-              ))}
-            </div>
+            {cameraPicker}
           </div>
           <div>
             <div className="mb-1.5 flex justify-between text-xs font-medium">
-              Pitch speed <span className="text-slate-500 dark:text-slate-400">Swing 1×</span>
+              Pitch speed{' '}
+              <span className="text-slate-500 dark:text-slate-400">
+                {usingPad ? 'Analog swing' : 'Swing 1×'}
+              </span>
             </div>
             <div className="flex gap-1" role="group" aria-label="Pitch speed">
               {[0.2, 0.3, 0.5, 1].map((n) => (
@@ -705,18 +1033,16 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
             Show pitch target
           </label>
           <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
-            {turn?.inspection !== undefined
-              ? camera === '1st person'
-                ? "Looking through the batter's eyes. Drag the timeline to move one millisecond at a time. The score stays unchanged."
-                : camera === 'Catcher'
-                  ? 'Looking from the catcher. Drag the timeline to move one millisecond at a time. The score stays unchanged.'
-                  : 'Drag to rotate around the swing. Scroll, pinch, or use the camera buttons to zoom. Arrow keys rotate, and Shift takes smaller steps. Home resets the view. Drag the timeline to move one millisecond at a time. The score stays unchanged.'
-              : 'Move, drag or use arrow keys to aim. Click, tap or press Space to swing when the white dot reaches yellow. Let the pitch pass to take it.'}
+            {turn?.replay
+              ? 'Use the timeline arrow keys for 1 ms steps. Select Behind plate for the free camera.'
+              : usingPad
+                ? 'A or Cross starts a pitch. Aim with the left stick. Pull the right stick down to load, hold halfway to check, then drive it up to swing. Flick faster for more speed. Angle it sideways to tilt the barrel.'
+                : 'Move, drag or use arrow keys to aim. Click, tap or press Space to swing when the white dot reaches yellow. Let the pitch pass to take it.'}
           </p>
           {latest?.pitch?.controlled && (
             <Button
               variant="outline"
-              className="w-full text-xs"
+              className="sim-inline-playback w-full text-xs"
               disabled={noGL || locked}
               onClick={() => replay()}
             >
@@ -725,13 +1051,13 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
             </Button>
           )}
           <Button
-            className="w-full text-xs"
+            className="sim-inline-playback w-full text-xs"
             variant="outline"
             disabled={noGL || locked}
-            onClick={() => (latest?.pitch?.aim ? replay(true) : sampleHit())}
+            onClick={inspectLatest}
           >
             <Crosshair size={14} />
-            {latest?.pitch?.aim ? 'Inspect swing' : 'Inspect sample hit'}
+            {inspectLabel}
           </Button>
           {failure && (
             <p role="alert" className="text-sm text-red-500">

@@ -10,7 +10,9 @@ export interface Team {
   venue: string;
   park: number[];
   bats: Person[];
-  arms: Person[];
+  arms: (Person & {
+    pitches: (Pick<Pitch, 'kind' | 'mph' | 'spin' | 'dx' | 'dz'> & { native: boolean })[];
+  })[];
 }
 export interface Settings {
   seed: number;
@@ -36,17 +38,24 @@ export interface Flight {
   homer: boolean;
 }
 export type Vec3 = [number, number, number];
+export type StickKey = [clock: number, pose: number, x: number, y: number, tilt: number];
 export interface Aim {
+  track?: StickKey[];
+  checked?: boolean;
+  tilt?: number;
   x: number;
   y: number;
   offset: number;
   rate?: number;
 }
 export interface BatInput {
+  pad?: boolean;
+  family?: number;
   step: number;
   swing?: { aim: Aim; release: Vec3; frames: [Vec3, Vec3][] };
 }
 export interface Impact {
+  rpm?: Vec3;
   time: number;
   point: Vec3;
   velocity: Vec3;
@@ -57,6 +66,7 @@ export interface Impact {
   spray: number;
 }
 export interface Pitch {
+  pad?: boolean;
   controlled?: boolean;
   aim?: Aim;
   impact?: Impact;

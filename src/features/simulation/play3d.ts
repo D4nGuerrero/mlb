@@ -1,5 +1,7 @@
+import { batSlope, sampleStick } from './stick.ts';
 import type { Pitch } from './types';
-import { arrival, catchSqueeze, clamp, ease, flightTime, mix } from './motion.ts';
+import { arrival, catchSqueeze, clamp, ease, flightTime, mix, pocketTime } from './motion.ts';
+import { catcherDepth, pocketDepth, umpireDepth } from './homePlate.ts';
 import { v, type V } from './diamond3d.ts';
 import { armLength, shouldersOf, type Pose } from './athlete.ts';
 
@@ -31,9 +33,17 @@ export function target3d(p: Pitch) {
 export function pitchPoint(p: Pitch, left: boolean, u: number, motion = motionFor()) {
   const ball = startPoint(left, motion).lerp(target3d(p), u);
   const bend = u * (1 - u);
-  ball.x -= p.dx * bend;
-  ball.y += (16.087 * flightTime(p) ** 2 - p.dz) * bend;
+  ball.x -= (p.dx ?? 0) * bend;
+  ball.y += (16.087 * flightTime(p) ** 2 - (p.dz ?? 0)) * bend;
   return ball;
+}
+
+// Follow the same pitch past the plate. Release side is independent of
+// batter handedness. Low balls and extreme misses require a block or reach.
+export function pocketTarget(p: Pitch, southpaw: boolean, motion = motionFor()) {
+  const u = 1 + pocketDepth / -startPoint(southpaw, motion).z;
+  const point = pitchPoint(p, southpaw, u, motion);
+  return v(clamp(point.x, -2.26, 2.26), clamp(point.y, 0.4, 4.5), pocketDepth);
 }
 
 // Native trajectories are sampled every 160 ms with a shorter final interval.
@@ -59,14 +69,27 @@ export function battedPoint(p: Pitch, t: number) {
 
 // Trace one right-handed swing in feet, then reflect across the plate. The
 // pitcher is in -Z. Contact is time zero, independent of pitch velocity.
-export function batterPose(p: Pitch | null, time: number, left: boolean, bunt: boolean) {
+export function batterPose(
+  p: Pitch | null,
+  time: number,
+  left: boolean,
+  bunt: boolean,
+  finishStick = true,
+) {
   // User timing shifts the swing relative to the pitch. Keep the load
   // unchanged and accelerate only the bat's passage through the zone.
   const relative = p ? time - arrival(p) - (p.aim?.offset ?? 0) : -2;
-  const t = p?.aim ? relative + 0.25 * clamp(relative, -0.08, 0.08) : relative;
+  const key = p?.aim?.track ? sampleStick(p.aim.track, time - arrival(p), finishStick) : undefined;
+  const t = key
+    ? key[1]
+    : p?.pad
+      ? -0.86
+      : p?.aim
+        ? relative + 0.25 * clamp(relative, -0.08, 0.08)
+        : relative;
   const sign = left ? -1 : 1;
   const swing =
-    p && ['In play', 'Foul', 'Swinging strike', 'Catcher interference'].includes(p.call);
+    !!key || (p && ['In play', 'Foul', 'Swinging strike', 'Catcher interference'].includes(p.call));
   const square = swing && bunt ? ease(-0.54, -0.14, t) : 0;
   const full = swing && !bunt;
   const recoil = p?.call === 'Hit by pitch' ? ease(-0.09, 0.12, t) : 0;
@@ -80,15 +103,15 @@ export function batterPose(p: Pitch | null, time: number, left: boolean, bunt: b
   const reach = full ? ease(-0.16, -0.008, t) - ease(0.016, 0.155, t) : square;
   const watch = full ? ease(0.065, 0.4, t) : 0;
 
-  const outside = clamp((p?.aim?.x ?? p?.x ?? 0) * sign, -1.43, 1.46);
+  const outside = clamp((key?.[2] ?? p?.aim?.x ?? p?.x ?? 0) * sign, -1.43, 1.46);
   const height = clamp(
-    p?.aim?.y ?? (p?.z ?? 2.5) + (p?.call === 'Swinging strike' ? 0.57 : 0),
+    key?.[3] ?? p?.aim?.y ?? (p?.z ?? 2.5) + (p?.call === 'Swinging strike' ? 0.57 : 0),
     0.49,
     4.43,
   );
   const low = clamp(2.5 - height, -1.12, 1.45);
-  const gripHeight = 3.43 - low * 0.49;
-  const slope = Math.asin(clamp((height - gripHeight) / 2.05, -0.79, 0.25));
+  const slope = batSlope(height, key?.[4]);
+  const gripHeight = key ? height - 2.05 * Math.sin(slope) : 3.43 - low * 0.49;
   const impact = v(outside - 2.05 * Math.cos(slope), gripHeight, 0);
 
   // The lower body starts opening at toe touch. The shoulders stay closed
@@ -271,31 +294,42 @@ export function receive(
   left: boolean,
   ump: boolean,
   missed: boolean,
+  target?: V,
 ): Pose {
   const t = p ? time - arrival(p) : -2;
-  const reach = ease(-0.132, 0.024, t) - (p?.flight ? ease(0.05, 0.35, t) : 0);
+  const caught = p ? pocketTime(p) : 0;
+  const reach = ease(-0.18, caught - 0.01, t) - (p?.flight ? ease(0.08, 0.35, t) : 0);
   const call = ump && p?.call === 'Called strike' ? ease(0.1, 0.43, t) : 0;
-  const glove = v(0.43, 1.93, 2.3);
-  if (p)
-    glove.lerp(
-      v(clamp(p.x, -2.26, 2.26), clamp(p.z - 0.18, 0.38, 4.5) + (missed ? 0.72 : 0), 2.28),
-      reach,
-    );
+  const glove = v(-0.15, 1.93, pocketDepth + 0.18);
+  const squeeze = catchSqueeze(p, missed, t);
+  if (p && !ump) {
+    glove.lerp(target ?? pocketTarget(p, false), reach);
+    if (missed) glove.y += 0.72 * reach;
+    glove.z += 0.16 * squeeze;
+  }
   const low = 1 - ease(0.55, 1.74, glove.y);
-  const x = ump ? (left ? 1 : -1) * 0.68 : 0.47 * glove.x;
-  const z = ump ? 6.68 : 4.58;
-  const y = ump ? 2.46 + call * 0.48 : 1.08 + Math.max(0, glove.y - 2.69) * 0.61;
+  const slot = left ? 1 : -1;
+  const x = ump ? slot * 1.04 : 0.5 * glove.x;
+  const z = ump ? umpireDepth : catcherDepth;
+  const y = ump ? 2.39 + call * 0.42 : 1.08 - 0.22 * low + Math.max(0, glove.y - 2.69) * 0.62;
+  // Reach across the body from the glove-side shoulder. Lean down for
+  // blocks and preserve spine length even at the far edge of the zone.
+  const lateral = glove.x - (x - 0.666);
+  const shift = ump ? 0 : clamp((lateral - clamp(lateral, -0.32, 0.32)) * 0.55, -0.8, 0.8);
+  const lean = ump ? 0.89 - 0.42 * call : 0.78 + 0.44 * low + 0.18 * Math.abs(shift) * (1 - low);
+  const shoulders = v(x + shift, y + Math.sqrt(1.68 ** 2 - lean ** 2 - shift ** 2), z - lean);
+  const stance = ump ? slot * 0.8 : 0;
   return {
     hip: v(x, y, z),
-    shoulders: v(x, y + 1.48, z - 0.71),
+    shoulders,
     yaw: pi,
     gloveRoll: 0.31 + 2.67 * low,
     gloveTilt: -0.1 - 0.88 * low,
-    gloveClose: catchSqueeze(p, missed, t),
+    gloveClose: squeeze,
     look: pi,
     tilt: -0.14,
-    feet: [v(1.13, 0.21, z + 0.1), v(-1.13, 0.21, z + 0.1)],
-    knees: [v(1.8, 1.74, z - 1), v(-1.8, 1.74, z - 1)],
+    feet: [v(stance + 1.16, 0.21, z - 0.36), v(stance - 1.16, 0.21, z - 0.12)],
+    knees: [v(stance + 1.72, 1.59, z - 1.25), v(stance - 1.72, 1.59, z - 1.25)],
     hands: [
       v(x + 1 + call, y + 0.31 + 2.01 * call, z - 0.94),
       ump ? v(x - 0.92, y + 0.22, z - 1.17) : glove,

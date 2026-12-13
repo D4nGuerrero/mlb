@@ -4,7 +4,8 @@ import { receive } from './play3d.ts';
 import { armLength, shouldersOf, type Pose } from './athlete.ts';
 import { v, type V } from './diamond3d.ts';
 import { firstStart, groundPoint, throwPoint, umpiresSpot, type GroundPlay } from './infield.ts';
-import { arrival, clamp, ease, mix } from './motion.ts';
+import { arrival, clamp, ease, mix, pocketTime } from './motion.ts';
+import { catcherDepth } from './homePlate.ts';
 import { firstBase } from './runner.ts';
 
 const yaw = (a: V) => Math.atan2(a.x, a.z);
@@ -341,13 +342,15 @@ export function defenseFrame(plan: GroundPlay, t: number) {
 
 // Reconstruct the catcher's transfer and the swipe at second. The runner's
 // recorded outcome determines which side of the footfall the tag lands on.
-function popThrow(pitch: Pitch, left: boolean, release: number, t: number) {
-  const p = receive(pitch, arrival(pitch) + t, left, false, false);
-  const up = ease(0.025, release - 0.12, t);
+function popThrow(pitch: Pitch, left: boolean, release: number, t: number, target?: V) {
+  const p = receive(pitch, arrival(pitch) + t, left, false, false, target);
+  const received = pocketTime(pitch);
+  const up = ease(received, release - 0.12, t);
   const throwArm = ease(release - 0.23, release, t);
   const follow = ease(release, release + 0.28, t);
+  const plant = catcherDepth - 1.28;
   const set = body(
-    v(0.09, 0, 3.3 - 0.56 * throwArm),
+    v(0.09, 0, plant - 0.56 * throwArm),
     v(0, 0, -1),
     2.68 - 0.18 * follow,
     0.29 + 0.68 * follow,
@@ -355,20 +358,20 @@ function popThrow(pitch: Pitch, left: boolean, release: number, t: number) {
   );
   set.feet[1].z -= 0.94 * throwArm;
   set.feet[0].z += 0.53;
-  set.hands[1].set(-0.52, 3.64, 2.22);
+  set.hands[1].set(-0.52, 3.64, plant - 1.08);
   set.hands[0]
-    .set(1.46, 5.55, 4.03)
-    .lerp(v(0.95, 5.85, 1.44), throwArm)
-    .lerp(v(-0.36, 2.74, 1.26), follow);
-  set.elbows[0].set(2.05, 4.67, 3.32 - throwArm);
+    .set(1.46, 5.55, plant + 0.73)
+    .lerp(v(0.95, 5.85, plant - 1.86), throwArm)
+    .lerp(v(-0.36, 2.74, plant - 2.04), follow);
+  set.elbows[0].set(2.05, 4.67, plant + 0.02 - throwArm);
   for (const key of ['hip', 'shoulders'] as const) p[key].lerp(set[key], up);
   for (const key of ['feet', 'knees', 'hands', 'elbows'] as const)
     for (const i of [0, 1]) p[key][i].lerp(set[key][i], up);
   p.gloveClose = (p.gloveClose ?? 0) * (1 - ease(0.17, 0.27, t));
-  const transfer = ease(0.04, 0.21, t) * (1 - ease(0.27, release - 0.12, t));
+  const transfer = ease(received + 0.012, 0.21, t) * (1 - ease(0.27, release - 0.12, t));
   const middle = p.hands[0].clone().lerp(p.hands[1], 0.5).setY(3.16);
   for (const hand of p.hands) hand.lerp(middle, transfer);
-  return t <= 0.025 ? p : limitReach(p);
+  return t <= received ? p : limitReach(p);
 }
 
 const second = v(0, 0, -2 * firstBase.x);
@@ -402,13 +405,13 @@ function cover(caught: number, tag: number, out: boolean, t: number) {
   return limitReach(p);
 }
 
-export function stealFrame(r: Route, pitch: Pitch, left: boolean, t: number) {
+export function stealFrame(r: Route, pitch: Pitch, left: boolean, t: number, target?: V) {
   const tag = r.touch + (r.out ? -0.23 : 0.11);
   const caught = tag - 0.27;
   const release = Math.max(0.56, caught - 1.13);
-  const catcher = popThrow(pitch, left, release, t);
+  const catcher = popThrow(pitch, left, release, t, target);
   const fielder = cover(caught, tag, r.out, t);
-  const from = popThrow(pitch, left, release, release).hands[0];
+  const from = popThrow(pitch, left, release, release, target).hands[0];
   const to = cover(caught, tag, r.out, caught).hands[1];
   const throwAt = (s: number) => throwPoint({ release, caught }, from, to, s);
   const ball =

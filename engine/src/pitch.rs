@@ -1,5 +1,5 @@
 use crate::physics::{flight, Flight};
-use crate::{Batter, League, Pitcher, Rng, Settings, Team};
+use crate::{Batter, League, Pitch, Pitcher, Rng, Settings, Team};
 use serde::Serialize;
 
 pub const NAMES: [&str; 8] = [
@@ -12,6 +12,50 @@ pub const NAMES: [&str; 8] = [
     "Changeup",
     "Splitter",
 ];
+
+// Practice can request a pitch missing from the selected pitcher's sample.
+// Use a same-handed mean from the bundled league without consuming game RNG.
+pub fn offering(arm: &Pitcher, family: usize) -> (&Pitch, bool) {
+    if let Some(p) = arm.arsenal.iter().find(|p| p.family == family) {
+        return (p, true);
+    }
+    static MEANS: std::sync::OnceLock<[[Pitch; 8]; 2]> = std::sync::OnceLock::new();
+    let means = MEANS.get_or_init(|| {
+        std::array::from_fn(|left| {
+            std::array::from_fn(|family| {
+                let mut mean = Pitch {
+                    family,
+                    weight: 0.,
+                    speed: 0.,
+                    spin: 0.,
+                    dx: 0.,
+                    dz: 0.,
+                };
+                for p in crate::league()
+                    .teams
+                    .iter()
+                    .flat_map(|t| &t.arms)
+                    .filter(|a| a.left as usize == left)
+                    .flat_map(|a| &a.arsenal)
+                    .filter(|p| p.family == family)
+                {
+                    mean.weight += 1.;
+                    mean.speed += p.speed;
+                    mean.spin += p.spin;
+                    mean.dx += p.dx;
+                    mean.dz += p.dz;
+                }
+                assert!(mean.weight > 0., "missing practice pitch family");
+                mean.speed /= mean.weight;
+                mean.spin /= mean.weight;
+                mean.dx /= mean.weight;
+                mean.dz /= mean.weight;
+                mean
+            })
+        })
+    });
+    (&means[arm.left as usize][family], false)
+}
 
 #[derive(Clone, Default, Serialize)]
 pub struct Delivery {
@@ -27,6 +71,8 @@ pub struct Delivery {
     pub flight: Option<Flight>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub controlled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pad: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aim: Option<crate::contact::Aim>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -72,6 +118,9 @@ impl Matchup<'_> {
                 roll <= 0.
             })
             .unwrap_or(&arm.arsenal[0]);
+        let p = input
+            .and_then(|cmd| cmd.family)
+            .map_or(p, |family| offering(arm, family).0);
         let samples = &self.league.locations[context * 8 + p.family];
         let [mut x, mut z] = samples[rng.index(samples.len())];
         let scatter =

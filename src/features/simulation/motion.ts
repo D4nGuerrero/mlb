@@ -1,4 +1,5 @@
 import type { Pitch, Team, Game, Play } from './types';
+import { pocketDepth } from './homePlate.ts';
 
 export type Point = [number, number];
 export const mound: Point = [226, 487];
@@ -32,12 +33,14 @@ export function matchup(clubs: Team[], game: Game, event?: Play) {
 export const flightTime = (pitch: Pitch) => 54.5 / (Math.max(40, pitch.mph) * 1.46667 * 0.95);
 export const arrival = (pitch: Pitch) => release + flightTime(pitch);
 // Travel from the plate to the catcher's pocket, in seconds.
-export const pocketTime = 0.018;
+export const pocketTime = (pitch: Pitch) => (flightTime(pitch) * pocketDepth) / 54.5;
 export function reachesMitt(p: Pitch | null, missed: boolean) {
   return !!p && !p.flight && !missed && p.call !== 'Foul' && p.call !== 'Hit by pitch';
 }
 export function catchSqueeze(p: Pitch | null, missed: boolean, t: number) {
-  return reachesMitt(p, missed) ? ease(pocketTime, pocketTime + 0.076, t) : 0;
+  if (!p || !reachesMitt(p, missed)) return 0;
+  const caught = pocketTime(p);
+  return ease(caught, caught + 0.076, t);
 }
 export const flightDuration = (pitch: Pitch) => Math.min(pitch.flight?.hang ?? 0, 3.6);
 export const endTime = (pitch: Pitch) =>

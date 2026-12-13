@@ -137,8 +137,7 @@ pub fn batch(league: &League, cfg: &Settings, games: u32, season: bool, offset: 
                     *seed,
                     season,
                     false,
-                    u32::MAX,
-                    u32::MAX,
+                    (u32::MAX, u32::MAX),
                     &[],
                 )
             })

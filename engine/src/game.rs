@@ -761,8 +761,7 @@ pub fn play(
     seed: u64,
     season: bool,
     trace: bool,
-    steps: u32,
-    pa: u32,
+    (steps, pa): (u32, u32),
     inputs: &[crate::contact::Command],
 ) -> Game {
     let mut rng = Rng(seed);

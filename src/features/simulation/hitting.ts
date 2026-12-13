@@ -1,3 +1,4 @@
+import { batSlope } from './stick.ts';
 import { PerspectiveCamera } from 'three';
 import { v, type V } from './diamond3d.ts';
 import { arrival, clamp, flightTime, release } from './motion.ts';
@@ -28,8 +29,9 @@ export const loadTime = 0.135;
 // Map the pitch clock to real seconds relative to the plate. Only incoming
 // flight runs slowly. Switch back to 1x at impact, even on an early hit.
 export function swingClock(p: Pitch, time: number, rate: number, live = true) {
-  const hit = p.impact?.time ?? 0;
-  const elapsed = live ? clamp(time - arrival(p), -flightTime(p), hit) : hit;
+  const last = p.aim?.track?.at(-1);
+  const hit = p.impact?.time ?? (last ? last[0] * rate : 0);
+  const elapsed = live || p.aim?.track ? clamp(time - arrival(p), -flightTime(p), hit) : hit;
   return time + elapsed * (1 / rate - 1);
 }
 
@@ -44,7 +46,7 @@ export function advancePitch(p: Pitch, time: number, dt: number, rate: number) {
 export function cueTime(p: Pitch, rate: number) {
   return arrival(p) - loadTime * rate;
 }
-export type Target = { x: number; y: number };
+export type Target = { x: number; y: number; tilt?: number };
 export const limitAim = (x: number, y: number) => ({
   x: clamp(x, -1.43, 1.43),
   y: clamp(y, 0.78, 4.28),
@@ -82,6 +84,7 @@ export function swingInput(
       arrival(p) + ((i - half) * 0.04) / (half * rate),
       batsLeft,
       false,
+      false,
     );
     return [grip.toArray(), grip.clone().addScaledVector(axis, 2.47).toArray()];
   });
@@ -90,7 +93,7 @@ export function swingInput(
 
 export function timing(offset: number) {
   const ms = Math.round(offset * 1000);
-  return Math.abs(ms) <= 6 ? 'On time' : Math.abs(ms) + ' ms ' + (ms < 0 ? 'early' : 'late');
+  return Math.abs(ms) <= 12 ? 'On time' : Math.abs(ms) + ' ms ' + (ms < 0 ? 'early' : 'late');
 }
 
 export function guide(
@@ -128,7 +131,7 @@ export function guide(
   c.setLineDash([]);
   if (p && time >= release) {
     const through = clamp((time - release) / flightTime(p));
-    const trigger = (cueTime(p, rate) - release) / flightTime(p);
+    const trigger = (cueTime(p, rate) - release - (p.pad ? 0.033 * rate : 0)) / flightTime(p);
     if (assist && time < arrival(p) - 0.028 * rate) {
       const cross = project(v(p.x, p.z, 0));
       c.beginPath();
@@ -154,63 +157,84 @@ export function guide(
     c.arc(480 + through * 480, 755, 10, 0, 2 * Math.PI);
     c.fill();
   }
-  if (!p?.aim || swingClock(p, time, p.aim.rate ?? 1, live) < arrival(p) + p.aim.offset - 0.05) {
+  const key = p?.aim?.track?.at(-1);
+  if (key) {
+    const phase = key[1];
+    const status =
+      phase < -0.32 ? 'PULL BACK' : phase < -0.16 ? 'LOADED' : phase < -0.026 ? 'CHECK' : 'SWING';
+    c.fillStyle = 'rgba(3,12,23,.84)';
+    c.beginPath();
+    c.roundRect(34, 713, 244, 66, 15);
+    c.fill();
+    c.fillStyle = phase < -0.32 ? '#fff' : '#63f5c5';
+    c.font = 'bold 23px system-ui';
+    c.fillText('R   ' + status, 52, 754);
+    c.fillRect(52, 764, 208 * clamp((phase + 0.265) / 0.36), 4);
+  }
+  if (
+    !p?.aim ||
+    p.aim.track ||
+    swingClock(p, time, p.aim.rate ?? 1, live) < arrival(p) + p.aim.offset - 0.05
+  ) {
     const center = project(v(aim.x, aim.y, 0));
-    const slope = Math.asin(
-      clamp((aim.y - 3.43 + 0.49 * clamp(2.5 - aim.y, -1.12, 1.45)) / 2.05, -0.79, 0.25),
-    );
+    const slope = batSlope(aim.y, aim.tilt);
     c.translate(center.x, center.y);
     c.rotate(left ? slope : -slope);
-    // Local +X points to the end cap. Mirror the entire taper and knob
-    // around the sweet spot when the hitter changes boxes.
-    if (left) c.scale(-1, 1);
-    const fade = c.createLinearGradient(-302, 0, 112, 0);
-    fade.addColorStop(0, '#ffef7aaa');
-    fade.addColorStop(0.35, '#ffe34dbb');
-    fade.addColorStop(0.76, '#fff378');
-    fade.addColorStop(1, '#ffef60');
-    c.shadowBlur = 6;
-    c.shadowColor = '#382701';
-    c.lineWidth = 3.5;
-    c.strokeStyle = fade;
-    c.fillStyle = '#ffdf361c';
-    c.beginPath();
-    c.moveTo(112, -21);
-    c.quadraticCurveTo(112, -37, 96, -37);
-    c.lineTo(-40, -37);
-    c.bezierCurveTo(-123, -37, -142, -12, -219, -12);
-    c.lineTo(-281, -12);
-    c.bezierCurveTo(-288, -12, -285, -23, -292, -23);
-    c.lineTo(-299, -23);
-    c.quadraticCurveTo(-305, -23, -305, -16);
-    c.lineTo(-305, 16);
-    c.quadraticCurveTo(-305, 23, -299, 23);
-    c.lineTo(-292, 23);
-    c.bezierCurveTo(-285, 23, -288, 12, -281, 12);
-    c.lineTo(-219, 12);
-    c.bezierCurveTo(-142, 12, -123, 37, -40, 37);
-    c.lineTo(96, 37);
-    c.quadraticCurveTo(112, 37, 112, 21);
-    c.closePath();
-    c.fill();
-    c.stroke();
-    c.lineWidth = 2;
-    c.strokeStyle = '#fff78580';
-    c.beginPath();
-    for (let x = -277; x < -219; x += 12) {
-      c.moveTo(x, -11);
-      c.lineTo(x + 10, 11);
-    }
-    c.stroke();
-    c.shadowBlur = 13;
-    c.shadowColor = '#ffca00';
-    c.fillStyle = '#ffe431';
-    c.beginPath();
-    c.arc(0, 0, 17, 0, 2 * Math.PI);
-    c.fill();
-    c.lineWidth = 2;
-    c.strokeStyle = '#fff59b';
-    c.stroke();
+    drawBat(c, left);
   }
+  c.restore();
+}
+export function drawBat(c: CanvasRenderingContext2D, left: boolean) {
+  c.save();
+  // Local +X points to the end cap. Mirror the entire taper and knob
+  // around the sweet spot when the hitter changes boxes.
+  if (left) c.scale(-1, 1);
+  const fade = c.createLinearGradient(-302, 0, 112, 0);
+  fade.addColorStop(0, '#ffef7aaa');
+  fade.addColorStop(0.35, '#ffe34dbb');
+  fade.addColorStop(0.76, '#fff378');
+  fade.addColorStop(1, '#ffef60');
+  c.shadowBlur = 6;
+  c.shadowColor = '#382701';
+  c.lineWidth = 3.5;
+  c.strokeStyle = fade;
+  c.fillStyle = '#ffdf361c';
+  c.beginPath();
+  c.moveTo(112, -21);
+  c.quadraticCurveTo(112, -37, 96, -37);
+  c.lineTo(-40, -37);
+  c.bezierCurveTo(-123, -37, -142, -12, -219, -12);
+  c.lineTo(-281, -12);
+  c.bezierCurveTo(-288, -12, -285, -23, -292, -23);
+  c.lineTo(-299, -23);
+  c.quadraticCurveTo(-305, -23, -305, -16);
+  c.lineTo(-305, 16);
+  c.quadraticCurveTo(-305, 23, -299, 23);
+  c.lineTo(-292, 23);
+  c.bezierCurveTo(-285, 23, -288, 12, -281, 12);
+  c.lineTo(-219, 12);
+  c.bezierCurveTo(-142, 12, -123, 37, -40, 37);
+  c.lineTo(96, 37);
+  c.quadraticCurveTo(112, 37, 112, 21);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  c.lineWidth = 2;
+  c.strokeStyle = '#fff78580';
+  c.beginPath();
+  for (let x = -277; x < -219; x += 12) {
+    c.moveTo(x, -11);
+    c.lineTo(x + 10, 11);
+  }
+  c.stroke();
+  c.shadowBlur = 13;
+  c.shadowColor = '#ffca00';
+  c.fillStyle = '#ffe431';
+  c.beginPath();
+  c.arc(0, 0, 17, 0, 2 * Math.PI);
+  c.fill();
+  c.lineWidth = 2;
+  c.strokeStyle = '#fff59b';
+  c.stroke();
   c.restore();
 }

@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { fieldingGlove } from './glove.ts';
+import { box, plateWidth } from './homePlate.ts';
 import { getTeamColorPalette } from '../../utils/teamColors.js';
 import type { Flight, Team } from './types';
 
@@ -187,11 +188,12 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team) {
   mount.receiveShadow = true;
   m.block(scene, cream, v(0, 0.847, -60.5), 2, 0.035, 0.5);
   const home = new T.Shape();
-  home.moveTo(-0.71, 0);
-  home.lineTo(0.71, 0);
-  home.lineTo(0.71, -0.71);
-  home.lineTo(0, -1.42);
-  home.lineTo(-0.71, -0.71);
+  const half = plateWidth / 2;
+  home.moveTo(-half, 0);
+  home.lineTo(half, 0);
+  home.lineTo(half, -half);
+  home.lineTo(0, -plateWidth);
+  home.lineTo(-half, -half);
   home.closePath();
   m.mesh(scene, new T.ShapeGeometry(home), cream, v(0, 0.03, 0)).rotation.x = -Math.PI / 2;
   const bag = 90 / Math.SQRT2;
@@ -208,20 +210,41 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team) {
     }
     disk(bag * d, -bag, 12, 0);
     m.block(scene, cream, v(bag * d, 0.085, -bag), 1.5, 0.16, 1.5).rotation.y = Math.PI / 4;
+    // Lines belong to the box. Keep their outer edges on the dimensions.
+    const chalk = 0.09;
+    const center = box.inside + box.width / 2;
+    const length = box.back - box.front;
     for (const k of [-1, 1]) {
-      m.block(scene, cream, v((3.25 + k * 2) * d, 0.018, 0.72), 0.09, 0.014, 6);
-      m.block(scene, cream, v(3.25 * d, 0.018, 0.72 + k * 3), 4, 0.014, 0.09);
+      m.block(
+        scene,
+        cream,
+        v((center + (k * (box.width - chalk)) / 2) * d, 0.018, half),
+        chalk,
+        0.014,
+        length,
+      );
+      m.block(
+        scene,
+        cream,
+        v(center * d, 0.018, half + (k * (length - chalk)) / 2),
+        box.width,
+        0.014,
+        chalk,
+      );
     }
     const foul = venue.park[d < 0 ? 0 : 4];
     const pole = foul / Math.SQRT2;
+    // Start at the front chalk so the stripe doesn't cut through either box.
+    const start = v(d * (plateWidth - box.front), 0.016, box.front);
+    const end = v(d * pole, 0.016, -pole);
     m.block(
       scene,
       cream,
-      v((d * (pole + 1)) / 2, 0.016, -(pole - 1) / 2),
+      start.clone().lerp(end, 0.5),
       0.16,
       0.02,
-      foul,
-    ).rotation.y = (-d * Math.PI) / 4;
+      start.distanceTo(end),
+    ).rotation.y = Math.atan2(start.x - end.x, start.z - end.z);
     m.span(scene, '#ffcb23', 0.29, v(d * pole, 0, -pole), v(d * pole, 85, -pole));
   }
   disk(0, -bag * 2, 13, 0);

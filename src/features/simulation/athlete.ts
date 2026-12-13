@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {throwingHand,type PitchGrip} from './throwingHand.ts';
+import { throwingHand, type PitchGrip } from './throwingHand.ts';
 import { battingGlove, fieldingGlove, fitGlove, gripBat } from './glove.ts';
 import { getTeamColorPalette } from '../../utils/teamColors.js';
 import type { Team } from './types';
@@ -21,7 +21,7 @@ export interface Pose {
   shoes: number[];
   shoePitch?: number[];
   gripAxis?: V;
-  pitchGrip?:PitchGrip;
+  pitchGrip?: PitchGrip;
   gloveYaw?: number;
   gloveTilt?: number;
   gloveRoll?: number;
@@ -193,7 +193,7 @@ export function athlete(
 
   const glove = !ump && !hitter ? fieldingGlove(m, role, left) : null;
   if (glove) g.add(glove);
-  const throwHand = role==='pitcher'?throwingHand(g,m,skin,left):null;
+  const throwHand = role === 'pitcher' ? throwingHand(g, m, skin, left) : null;
   const limbs = [-1, 1].map((d) => {
     const leadArm = hitter && d === (left ? -1 : 1);
     const shoe = new T.Group();
@@ -284,9 +284,10 @@ export function athlete(
       connect(limb.sleeve, shoulder, shoulder.clone().lerp(elbow, 0.62));
       connect(limb.cuff, shoulder.clone().lerp(elbow, 0.5), shoulder.clone().lerp(elbow, 0.58));
       if (glove && !limb.hand) {
-        const wrist = throwHand && p.pitchGrip && i === (left ? 1 : 0)
-           ? throwHand(hand,p.pitchGrip)
-           : fitGlove(glove, p, elbow, hand);
+        const wrist =
+          throwHand && p.pitchGrip && i === (left ? 1 : 0)
+            ? throwHand(hand, p.pitchGrip)
+            : fitGlove(glove, p, elbow, hand);
         connect(limb.forearm, elbow, wrist);
         connect(limb.wrist, elbow.clone().lerp(wrist, 0.81), wrist);
         return;

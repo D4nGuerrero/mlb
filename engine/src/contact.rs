@@ -12,6 +12,9 @@ const DT: f64 = 0.001;
 #[derive(Deserialize)]
 pub struct Command {
     pub step: u32,
+    pub family: Option<usize>,
+    #[serde(default)]
+    pub pad: bool,
     pub swing: Option<Sweep>,
 }
 
@@ -33,6 +36,8 @@ mod tests {
                 y: height,
                 offset: 0.,
                 rate: 1.,
+                track: None,
+                checked: false,
             },
             release: [0., 2.5, -54.5],
             frames: (-40..=40)
@@ -57,6 +62,20 @@ mod tests {
         assert!(hit.ev > collide(&pitch, &slower).unwrap().ev);
     }
     #[test]
+    fn pitch_rotation_changes_surface_slip_and_carry() {
+        let (mut pitch, s) = fixture(2.45, 100.);
+        let steady = collide(&pitch, &s).unwrap();
+        pitch.spin = 2400.;
+        let hit = collide(&pitch, &s).unwrap();
+        assert!((steady.angle - hit.angle).abs() > 0.1);
+        assert!((steady.rpm[0] - hit.rpm[0]).abs() > 100.);
+        let mut other = hit.clone();
+        other.rpm = [0.; 3];
+        let park = &crate::league().teams[0];
+        let carry = |p| physics::from_contact(p, park, &Settings::default()).distance;
+        assert!((carry(&hit) - carry(&other)).abs() > 0.1);
+    }
+    #[test]
     fn grazing_collision_between_frames_and_clear_miss() {
         let (pitch, mut s) = fixture(2.5 + BALL + 0.111, 100.);
         for row in &mut s.frames {
@@ -72,13 +91,18 @@ mod tests {
         assert!(collide(&pitch, &miss).is_none());
     }
 }
-#[derive(Deserialize, Serialize, Clone, Copy)]
+#[derive(Deserialize, Serialize, Clone)]
 pub struct Aim {
     x: f64,
     y: f64,
     offset: f64,
     #[serde(default = "normal_speed")]
     rate: f64,
+    // Seconds from plate crossing on the swing clock, pose time, PCI x/y, tilt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    track: Option<Vec<[f64; 5]>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    checked: bool,
 }
 fn normal_speed() -> f64 {
     1.
@@ -93,8 +117,15 @@ pub struct Sweep {
 impl Command {
     pub fn valid(&self) -> bool {
         self.step > 0
+            && self.family.is_none_or(|n| n < crate::pitch::NAMES.len())
             && self.swing.as_ref().is_none_or(|s| {
                 (0.2..=1.).contains(&s.aim.rate)
+                    && s.aim.track.as_ref().is_none_or(|track| {
+                        !track.is_empty()
+                            && track.len() <= 2048
+                            && track.windows(2).all(|w| w[1][0] > w[0][0])
+                            && track.iter().flatten().all(|v| v.abs() < 12.)
+                    })
                     && s.frames.len() == 1 + 2 * (40. / s.aim.rate).ceil() as usize
                     && s.release.iter().all(|a| a.abs() < 100.)
                     && s.aim.x.abs() <= 2.
@@ -122,6 +153,7 @@ pub struct Impact {
     pub ev: f64,
     pub angle: f64,
     pub spray: f64,
+    pub rpm: V,
 }
 fn add(a: V, b: V) -> V {
     std::array::from_fn(|i| a[i] + b[i])
@@ -134,6 +166,13 @@ fn scale(a: V, v: f64) -> V {
 }
 fn dot(a: V, b: V) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: V, b: V) -> V {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
 }
 fn len(a: V) -> f64 {
     dot(a, a).sqrt()
@@ -171,7 +210,11 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
     for (i, w) in s.frames.windows(2).enumerate() {
         let start = (i as f64 - half as f64) * pitch_dt;
         let phase = start / s.aim.rate - s.aim.offset;
-        if phase > 0.21 || phase + swing_dt < -0.132 {
+        if let Some(track) = &s.aim.track {
+            if start / s.aim.rate >= track.last()?[0] {
+                break;
+            }
+        } else if phase > 0.21 || phase + swing_dt < -0.132 {
             continue;
         }
         let [a, b] = w[0];
@@ -232,9 +275,22 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
         let effective_mass = 0.46 + 0.23 * quality;
         let restitution = 0.25 + 0.24 * quality;
         let normal = -(1. + restitution) * vn / (1. + 0.145 / effective_mass);
-        let tangent = sub(relative, scale(n, vn));
+        // Infer the transverse spin axis from induced break (+Z incoming).
+        // Include surface slip and angular impulse for a solid sphere I=2mr²/5.
+        let axis = [-d.dz, d.dx, 0.];
+        let omega = scale(
+            axis,
+            d.spin * std::f64::consts::PI / 30. / len(axis).max(1e-9),
+        );
+        let radius = scale(n, -BALL);
+        let tangent = add(sub(relative, scale(n, vn)), cross(omega, radius));
         let friction = (0.23 * normal / len(tangent).max(1e-9)).min(0.16);
         let velocity = sub(add(ball, scale(n, normal)), scale(tangent, friction));
+        let angular = add(
+            omega,
+            scale(cross(radius, tangent), -friction / (0.4 * BALL * BALL)),
+        );
+        let rpm = scale(angular, 30. / std::f64::consts::PI);
         let ev = len(velocity) / MPH;
         let angle = velocity[1]
             .atan2(velocity[0].hypot(velocity[2]))
@@ -249,6 +305,7 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
             ev,
             angle,
             spray,
+            rpm,
         });
     }
     None
@@ -256,17 +313,18 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
 
 pub fn control(d: &mut Delivery, cmd: &Command, park: &Team, cfg: &Settings) {
     d.controlled = true;
-    let Some(s) = &cmd.swing else {
-        d.call = if d.x.abs() <= 0.85 && (1.5..=3.5).contains(&d.z) {
-            "Called strike"
-        } else {
-            "Ball"
-        };
-        return;
+    d.pad = cmd.pad;
+    d.call = if d.x.abs() <= 0.85 && (1.5..=3.5).contains(&d.z) {
+        "Called strike"
+    } else {
+        "Ball"
     };
-    d.aim = Some(s.aim);
+    let Some(s) = &cmd.swing else { return };
+    d.aim = Some(s.aim.clone());
     let Some(hit) = collide(d, s) else {
-        d.call = "Swinging strike";
+        if !s.aim.checked {
+            d.call = "Swinging strike";
+        }
         return;
     };
     if hit.spray.abs() > 45. {

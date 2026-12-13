@@ -1,4 +1,4 @@
-import {Matrix4,Quaternion} from 'three';
+import { Matrix4, Quaternion } from 'three';
 import { shouldersOf, type Pose } from './athlete.ts';
 import { v, type V } from './diamond3d.ts';
 import { eovaldi, referenceCamera, segments } from './eovaldi.ts';
@@ -78,39 +78,60 @@ export function referenceView(t: number, left: boolean, motion = motionFor()) {
 // This is precomputed so a seek or reverse playback gives the same grip.
 const grips = new WeakMap<PitchingMotion, Quaternion[]>();
 function wristKeys(motion: PitchingMotion) {
-  let rotations=grips.get(motion);
-  if(rotations)return rotations;
-  const axes=motion.keys.map(row=>v(row[35],row[36],row[37]).normalize());
-  const index=motion.keys.findIndex(row=>row[0]===motion.releaseFrame);
-  rotations=[];
-  const up=axes[index],across=up.clone().cross(v(0,0,1)).normalize();
-  rotations[index]=new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(across,up,across.clone().cross(up)));
-  for(const step of [-1,1]){
-    for(let j=index+step;j>=0 && j<axes.length;j+=step){
-      rotations[j]=new Quaternion().setFromUnitVectors(axes[j-step],axes[j]).multiply(rotations[j-step]);
+  let rotations = grips.get(motion);
+  if (rotations) return rotations;
+  const axes = motion.keys.map((row) => v(row[35], row[36], row[37]).normalize());
+  const index = motion.keys.findIndex((row) => row[0] === motion.releaseFrame);
+  rotations = [];
+  const up = axes[index],
+    across = up
+      .clone()
+      .cross(v(0, 0, 1))
+      .normalize();
+  rotations[index] = new Quaternion().setFromRotationMatrix(
+    new Matrix4().makeBasis(across, up, across.clone().cross(up)),
+  );
+  for (const step of [-1, 1]) {
+    for (let j = index + step; j >= 0 && j < axes.length; j += step) {
+      rotations[j] = new Quaternion()
+        .setFromUnitVectors(axes[j - step], axes[j])
+        .multiply(rotations[j - step]);
     }
   }
-  grips.set(motion,rotations);
+  grips.set(motion, rotations);
   return rotations;
 }
 
-function wristRotation(frame:number,left:boolean,motion:PitchingMotion){
-  const q=wristKeys(motion);
-  const i=motion.keys.findIndex(row=>row[0]>frame);
-  const rotation=i<1?q[i===0?0:q.length-1].clone():q[i-1].clone().slerp(q[i],
-    (frame-motion.keys[i-1][0])/(motion.keys[i][0]-motion.keys[i-1][0]));
+function wristRotation(frame: number, left: boolean, motion: PitchingMotion) {
+  const q = wristKeys(motion);
+  const i = motion.keys.findIndex((row) => row[0] > frame);
+  const rotation =
+    i < 1
+      ? q[i === 0 ? 0 : q.length - 1].clone()
+      : q[i - 1]
+          .clone()
+          .slerp(
+            q[i],
+            (frame - motion.keys[i - 1][0]) / (motion.keys[i][0] - motion.keys[i - 1][0]),
+          );
   // Pronation after the ball leaves the fingertips.
-  const roll=1.37*ease(motion.releaseFrame,motion.releaseFrame+23,frame);
-  rotation.multiply(new Quaternion().setFromAxisAngle(v(0,1,0),roll));
-  if(left)rotation.set(rotation.x,-rotation.y,-rotation.z,rotation.w);
+  const roll = 1.37 * ease(motion.releaseFrame, motion.releaseFrame + 23, frame);
+  rotation.multiply(new Quaternion().setFromAxisAngle(v(0, 1, 0), roll));
+  if (left) rotation.set(rotation.x, -rotation.y, -rotation.z, rotation.w);
   return rotation;
 }
 
-export const baseballRadius=.121;
-export function pitchRotation(time:number,rpm:number,left:boolean,motion=motionFor()){
-  const elapsed = Math.max(0,time-release);
-  const held = wristRotation(motionFrame(Math.min(time,release),motion),left,motion);
-  return new Quaternion().setFromAxisAngle(v(1,0,0),elapsed*rpm*Math.PI/30).multiply(held);
+export const baseballRadius = 0.121;
+export function pitchRotation(
+  time: number,
+  rpm: number,
+  left: boolean,
+  motion = motionFor(),
+  axis = v(-1, 0, 0),
+) {
+  const elapsed = Math.max(0, time - release);
+  const held = wristRotation(motionFrame(Math.min(time, release), motion), left, motion);
+  return new Quaternion().setFromAxisAngle(axis, (elapsed * rpm * Math.PI) / 30).multiply(held);
 }
 
 export function delivery(t: number, left: boolean, motion = motionFor()): Pose {
@@ -160,8 +181,10 @@ export function delivery(t: number, left: boolean, motion = motionFor()): Pose {
       0.76 * lift - 0.54 * toe + 0.12 * stride,
     ),
     pitchGrip: {
-      rotation:wristRotation(frame,left,motion),
-      open:ease(motion.releaseFrame-1,motion.releaseFrame+5,frame)-.64*ease(motion.releaseFrame+40,motion.releaseFrame+98,frame),
+      rotation: wristRotation(frame, left, motion),
+      open:
+        ease(motion.releaseFrame, motion.releaseFrame + 5, frame) -
+        0.64 * ease(motion.releaseFrame + 40, motion.releaseFrame + 98, frame),
     },
     gloveLift: 0.96 * (1 - separate) + 0.18 * pivot * (1 - follow),
     gloveClose: 0.86 - 0.65 * separate + 0.62 * pivot - 0.51 * recover,
