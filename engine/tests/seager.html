@@ -179,6 +179,7 @@
         }
       }
     </style>
+    <link rel="stylesheet" href="./swingStudio.css" />
   </head>
   <body>
     <header>
@@ -189,6 +190,7 @@
       <select id="angle" aria-label="Camera angle"></select>
       <button id="detail" aria-pressed="true">Enlarge plate</button>
       <button id="compare" aria-pressed="false">Compare angles</button>
+      <button id="edit" aria-pressed="false">Edit swing</button>
       <label class="file"
         >Open 3rd HR.mp4<input
           id="video-file"
@@ -197,6 +199,8 @@
           aria-label="Local reference video"
       /></label>
     </nav>
+    <div id="workspace">
+    <div id="review">
     <div id="shots">
       <main class="detail">
         <video muted playsinline></video>
@@ -221,6 +225,9 @@
       <label><input type="checkbox" id="marks" /> Reference points</label>
       <button id="next-mark" hidden>Next marked frame</button>
     </section>
+    </div>
+    <div id="studio" hidden></div>
+    </div>
     <p id="status" role="status">
       Open your local 3rd HR.mp4 to compare the motion. The clip stays on this device.
     </p>
@@ -233,6 +240,8 @@
     </p>
     <script type="module">
       import * as T from 'three';
+      import { createSwingStudio } from './swingStudio.mjs';
+      import { battingMotionFor } from '../../src/features/simulation/batting.ts';
       import {
         angles,
         cameraFor,
@@ -323,6 +332,7 @@
         raf,
         loaded = false;
       let comparing = false;
+      let studio;
       function crop(view, a, enlarge) {
         view.classList.toggle('detail', enlarge && (a === angles[0] || !!a.crop));
         const [zoom, x, y] = a.crop ?? [2.1, 6, 29];
@@ -348,6 +358,7 @@
           choose.selectedIndex = i;
           switchAngle();
         };
+        clip.addEventListener('seeked', () => { if (comparing && angle && raf === undefined) paint(); });
         const context = overlay.getContext('2d');
         return {
           a,
@@ -392,12 +403,12 @@
           const index = Math.round(a.hit + t * fps * a.rate);
           const available = index >= a.start && index <= a.end;
           const show = available && loaded;
-          tile.disabled = !available;
+          tile.disabled = false;
           caption.textContent = a.name + (available ? ' · ' + index : ' · model only');
           clip.hidden = !show;
           if (show) {
             if (clip.src !== video.src) clip.src = video.src;
-            if (Math.floor(clip.currentTime * fps) !== index)
+            if (Math.abs(clip.currentTime - (index + 0.3) / fps) > 0.45 / fps)
               clip.currentTime = (index + 0.3) / fps;
           }
           render(lens, index);
@@ -406,6 +417,9 @@
           context.drawImage(canvas, 0, 0, 640, 360);
           lines.clearRect(0, 0, 640, 360);
           if (limbs) drawJoints(lines, lens, limbs);
+          const waiting = show && clip.seeking;
+          overlay.style.visibility = lines.canvas.style.visibility = waiting ? 'hidden' : 'visible';
+          if (waiting) caption.textContent += ' · seeking…';
         }
       }
       const toFrame = (t) => Math.round(angle.hit + t * fps * angle.rate);
@@ -418,7 +432,11 @@
       function paint() {
         const n = frame.valueAsNumber,
           t = phase ?? (n - angle.hit) / (fps * angle.rate);
-        const { pose, grip, axis } = referenceSwing(t);
+        const swing = referenceSwing(t, studio?.motion);
+        const { pose, grip, axis } = swing;
+        const available = toFrame(t) >= angle.start && toFrame(t) <= angle.end;
+        video.hidden = !available;
+        if (studio) studio.render(t, swing);
         const limbs = $('#joints').checked ? joints(pose) : null;
         hitter.pose(pose);
         const at = (d) => grip.clone().addScaledVector(axis, d);
@@ -427,10 +445,12 @@
         chalk.visible = $('#chalk').checked;
         if (comparing) comparisons(t, limbs);
         render(camera, n);
-        canvas.style.opacity = loaded ? $('#opacity').value : 1;
+        canvas.style.opacity = loaded && available ? $('#opacity').value : 1;
+        const pending = loaded && available && video.seeking;
+        canvas.style.visibility = dots.style.visibility = pending ? 'hidden' : 'visible';
         $('output').value =
-          'Frame ' + n + ' · ' + (n / fps).toFixed(3) + ' s · ' + Math.round(t * 1000) + ' ms';
-        const matches = points.find(([index]) => index === n);
+          (available ? 'Frame ' + n + ' · ' + (n / fps).toFixed(3) + ' s' : 'Model only') + ' · ' + Math.round(t * 1000) + ' ms' + (pending ? ' · seeking…' : '');
+        const matches = available ? points.find(([index]) => index === n) : undefined;
         $('#next-mark').hidden = !points.length || !$('#marks').checked;
         ctx.clearRect(0, 0, 1280, 720);
         if (limbs) drawJoints(ctx, camera, limbs);
@@ -478,15 +498,26 @@
         const target = toFrame(old);
         // Changing the primary angle keeps subframe pose time. Only its
         // source video rounds to the nearest available frame.
-        if (target < angle.start || target > angle.end) seek(angle.hit);
-        else seek(target, old);
+        seek(Math.max(angle.start, Math.min(angle.end, target)), old);
+      }
+      function seekSwingTime(t) {
+        const available = a => {
+          const n = Math.round(a.hit + t * fps * a.rate);
+          return n >= a.start && n <= a.end;
+        };
+        if (!available(angle)) {
+          const i = angles.findIndex(available);
+          if (i >= 0) { choose.selectedIndex = i; switchAngle(); }
+        }
+        seek(Math.max(angle.start, Math.min(angle.end, toFrame(t))), t);
       }
       $('#play').onclick = async () => {
         if (raf !== undefined) {
           seek(frame.valueAsNumber);
           return;
         }
-        if (frame.valueAsNumber >= angle.end) seek(angle.start);
+        if (frame.valueAsNumber >= angle.end || video.hidden) seek(angle.start);
+        phase = undefined;
         const from = frame.valueAsNumber;
         if (loaded && !comparing) {
           video.playbackRate = 0.5;
@@ -571,8 +602,21 @@
       window.addEventListener('pagehide', () => {
         stop();
         if (video.src) URL.revokeObjectURL(video.src);
+        studio?.dispose();
         renderer.dispose();
       });
+      video.addEventListener('seeked', () => { if (angle && raf === undefined) paint(); });
+      studio = createSwingStudio({
+        root: $('#studio'), initial: battingMotionFor(608369), onChange: paint,
+        seekTime: seekSwingTime, pause: stop,
+      });
+      $('#edit').onclick = () => {
+        stop();
+        const active = document.body.classList.toggle('editing');
+        $('#edit').setAttribute('aria-pressed', String(active));
+        studio.setActive(active);
+        paint();
+      };
       const params = new URLSearchParams(location.search);
       const requested = Number(params.get('frame'));
       const selected = angles.findIndex((a) => requested >= a.start && requested <= a.end);
@@ -580,6 +624,7 @@
       switchAngle();
       if (selected >= 0) seek(requested);
       if (params.has('compare')) $('#compare').click();
+      if (params.has('edit')) $('#edit').click();
     </script>
   </body>
 </html>
