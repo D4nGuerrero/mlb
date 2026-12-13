@@ -113,19 +113,19 @@ export function pixels(camera, p) {
   const q = p.clone().project(camera);
   const x = q.x * 640,
     y = -q.y * 360;
-  const k = camera.isPerspectiveCamera ? 1 + distortion * (x * x + y * y) : 1;
+  const k = camera.isPerspectiveCamera ? 1 + distortion * Math.min(x * x + y * y, 950000) : 1;
   return [640 + x * k, 360 + y * k];
 }
 
 export const referencePitch = { x: 0.03, z: 3.14, mph: 93, call: 'In play' };
-export function referenceSwing(t) {
+export function referenceSwing(t, motion = battingMotionFor(608369)) {
   return batterPose(
     referencePitch,
     arrival(referencePitch) + t,
     true,
     false,
     true,
-    battingMotionFor(608369),
+    motion,
   );
 }
 export function joints(pose) {
@@ -167,6 +167,7 @@ export const batMarks = [
   [1435, [455, 174], null],
 ];
 export function landmarks(angle) {
+  if (!angle.points) return [];
   const rows = angle.points === 'body' ? marks : batMarks;
   return rows.filter(([n]) => n >= angle.start && n <= angle.end);
 }
