@@ -48,7 +48,7 @@ export function validateLocks(locks){
   if(!locks||typeof locks!=='object'||Array.isArray(locks))throw Error('Invalid pose locks.');
   const out={};
   for(const [name,value] of Object.entries(locks)){
-    if(!['hands','rightFoot','leftFoot'].includes(name)||typeof value!=='boolean')throw Error('Invalid pose lock: '+name);
+    if(!['hands','rightFoot','leftFoot','ikTargets'].includes(name)||typeof value!=='boolean')throw Error('Invalid pose lock: '+name);
     if(value)out[name]=true;
   }
   return out;
