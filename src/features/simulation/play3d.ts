@@ -13,7 +13,7 @@ const pi = Math.PI;
 type Key = [number, number, number, number];
 
 // Cubic Hermite curves through time-stamped poses, in feet or unwrapped degrees.
-function sample(t: number, keys: Key[]) {
+export function sample(t: number, keys: Key[]) {
   const i = keys.findIndex((k) => k[0] > t);
   const at = (i: number) => v(keys[i][1], keys[i][2], keys[i][3]);
   if (i < 1) return at(i === 0 ? 0 : keys.length - 1);
