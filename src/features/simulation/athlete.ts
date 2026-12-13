@@ -1,4 +1,5 @@
 import * as T from 'three';
+import type { RigPose } from './poseRig.ts';
 import { throwingHand, type PitchGrip } from './throwingHand.ts';
 import { battingGlove, fieldingGlove, fitGlove, gripBat } from './glove.ts';
 import { getTeamColorPalette } from '../../utils/teamColors.js';
@@ -7,6 +8,7 @@ import { connect, texture, v, type Model, type V } from './diamond3d.ts';
 
 type Role = 'pitcher' | 'hitter' | 'catcher' | 'umpire' | 'infielder' | 'baseUmpire';
 export interface Pose {
+  rig?: RigPose;
   fitted?: boolean; // Fitted deliveries already supply solved elbow and knee positions.
   hip: V;
   shoulders: V;
@@ -34,6 +36,7 @@ export interface Pose {
 export const armLength = 1.066;
 
 export function headCenter(p: Pose) {
+  if (p.rig) return p.rig.frames.head.position.clone();
   return p.shoulders
     .clone()
     .addScaledVector(p.shoulders.clone().sub(p.hip).normalize(), 0.36)
@@ -41,6 +44,7 @@ export function headCenter(p: Pose) {
 }
 
 export function torsoRotation(p: Pose) {
+  if (p.rig) return p.rig.frames.chest.rotation.clone();
   const up = v(0, 1, 0);
   const spine = p.shoulders.clone().sub(p.hip).normalize();
   return new T.Quaternion()
@@ -51,6 +55,7 @@ export function torsoRotation(p: Pose) {
 // Index zero is anatomical right. Both the grip constraint and the mesh use
 // these sockets, so a torso twist cannot detach the hands from the bat.
 export function shouldersOf(p: Pose, rotation = torsoRotation(p)) {
+  if (p.rig) return ['rightShoulder','leftShoulder'].map(n => p.rig!.frames[n].position.clone());
   const offset = v(0.666, 0, 0).applyQuaternion(rotation);
   return [p.shoulders.clone().sub(offset), p.shoulders.clone().add(offset)];
 }
@@ -61,6 +66,24 @@ export function armJoints(p: Pose, sockets = shouldersOf(p)) {
     elbow: p.fitted ? p.elbows[i] : hinge(shoulder, p.hands[i], p.elbows[i], armLength),
     hand: p.hands[i],
   }));
+}
+
+export function hipOf(p: Pose, i: number) {
+  if (p.rig) return p.rig.frames[i ? 'leftHip' : 'rightHip'].position.clone();
+  const rotation = p.pelvisYaw === undefined ? torsoRotation(p) :
+    new T.Quaternion().setFromAxisAngle(v(0,1,0),p.pelvisYaw);
+  return v(i ? 0.294 : -0.294, -0.119, 0).applyQuaternion(rotation).add(p.hip);
+}
+
+// Match the tube to its solved endpoints but preserve the authored twist.
+function orientSegment(mesh: T.Mesh, rotation: T.Quaternion | undefined, a: V, b: V) {
+  connect(mesh,a,b);
+  if (!rotation) return;
+  const delta = b.clone().sub(a);
+  if (delta.lengthSq() > 1e-10) {
+    const y = v(0,1,0).applyQuaternion(rotation);
+    mesh.quaternion.copy(new T.Quaternion().setFromUnitVectors(y,delta.normalize()).multiply(rotation));
+  }
 }
 
 // Share the rendered knee with video review and kinematic checks. The raw
@@ -255,12 +278,18 @@ export function athlete(
     body.position.copy(p.hip);
     body.scale.y = spine.length() / 1.68;
     body.quaternion.copy(torsoRotation(p));
+    if (p.rig) {
+      body.scale.y = p.rig.spineLength / 1.68;
+      body.position.copy(p.shoulders).addScaledVector(v(0,1,0).applyQuaternion(body.quaternion),-p.rig.spineLength);
+    }
     pelvis.position.copy(p.hip);
-    if (p.pelvisYaw === undefined) pelvis.quaternion.copy(body.quaternion);
+    if (p.rig) pelvis.quaternion.copy(p.rig.frames.pelvis.rotation);
+    else if (p.pelvisYaw === undefined) pelvis.quaternion.copy(body.quaternion);
     else pelvis.rotation.set(0, p.pelvisYaw, 0);
     const arms = armJoints(p, shouldersOf(p, body.quaternion));
     head.position.copy(headCenter(p));
-    head.rotation.set(p.tilt, p.look, 0, 'YXZ');
+    if (p.rig) head.quaternion.copy(p.rig.frames.head.rotation);
+    else head.rotation.set(p.tilt, p.look, 0, 'YXZ');
     shadow.position.set(p.hip.x, 0.048, p.hip.z);
     if (role === 'pitcher') {
       shadow.visible = p.hip.z < 3;
@@ -269,14 +298,16 @@ export function athlete(
     limbs.forEach((limb, i) => {
       const { d } = limb;
       const joint = (x: number, y: number) => v(d * x, y, 0).applyQuaternion(pelvis.quaternion);
-      const hip = joint(0.294, -0.119).add(p.hip);
+      const hip = hipOf(p,i);
+      const side = i ? 'left' : 'right';
+      const frame = (part: string) => p.rig?.frames[side + part];
       const { shoulder, elbow, hand } = arms[i];
       const foot = p.feet[i];
       const knee = kneeOf(p, i, hip);
-      connect(limb.thigh, hip, knee);
-      connect(limb.calf, knee, foot);
+      orientSegment(limb.thigh,frame('Hip')?.rotation,hip,knee);
+      orientSegment(limb.calf,frame('Knee')?.rotation,knee,foot);
       limb.knee.position.copy(knee);
-      const stripe = joint(0.274, 0);
+      const stripe = p.rig ? v(0.274*d,0,0).applyQuaternion(limb.thigh.quaternion) : joint(0.274, 0);
       connect(limb.stripe, hip.clone().add(stripe), knee.clone().addScaledVector(stripe, 0.91));
       if (limb.shin) connect(limb.shin, knee, foot);
       limb.shoe.position.copy(foot);
@@ -286,11 +317,12 @@ export function athlete(
         p.shoeRoll?.[i] ?? 0,
         'YXZ',
       );
+      if (p.rig) limb.shoe.quaternion.copy(p.rig.frames[side+'Ankle'].rotation);
       limb.shoulder.position.copy(shoulder);
       limb.elbow.position.copy(elbow);
-      connect(limb.arm, shoulder, elbow);
-      connect(limb.sleeve, shoulder, shoulder.clone().lerp(elbow, 0.62));
-      connect(limb.cuff, shoulder.clone().lerp(elbow, 0.5), shoulder.clone().lerp(elbow, 0.58));
+      orientSegment(limb.arm,frame('Shoulder')?.rotation,shoulder,elbow);
+      orientSegment(limb.sleeve,frame('Shoulder')?.rotation,shoulder,shoulder.clone().lerp(elbow,0.62));
+      orientSegment(limb.cuff,frame('Shoulder')?.rotation,shoulder.clone().lerp(elbow,0.5),shoulder.clone().lerp(elbow,0.58));
       if (glove && !limb.hand) {
         const wrist =
           throwHand && p.pitchGrip && i === (left ? 1 : 0)
@@ -300,13 +332,14 @@ export function athlete(
         connect(limb.wrist, elbow.clone().lerp(wrist, 0.81), wrist);
         return;
       }
-      connect(limb.forearm, elbow, hand);
-      connect(limb.wrist, elbow.clone().lerp(hand, 0.69), elbow.clone().lerp(hand, 0.86));
+      orientSegment(limb.forearm,frame('Elbow')?.rotation,elbow,hand);
+      orientSegment(limb.wrist,frame('Elbow')?.rotation,elbow.clone().lerp(hand,0.69),elbow.clone().lerp(hand,0.86));
       limb.hand?.position.copy(hand);
       if (limb.strap && limb.hand) {
         connect(limb.strap, elbow.clone().lerp(hand, 0.74), elbow.clone().lerp(hand, 0.79));
         const handle = p.gripAxis ?? v(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
-        gripBat(limb.hand, elbow, handle);
+        if (p.rig) limb.hand.quaternion.copy(p.rig.frames[side+'Wrist'].rotation);
+        else gripBat(limb.hand, elbow, handle);
       }
     });
   }
