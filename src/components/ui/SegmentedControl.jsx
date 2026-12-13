@@ -21,14 +21,6 @@ const VARIANTS = {
     active: 'bg-accent-500 text-white shadow-sm',
     inactive: 'bg-slate-800 text-slate-400 hover:text-slate-100 hover:bg-slate-700',
   },
-  simulator: {
-    active: 'bg-slate-700 text-slate-100 shadow',
-    inactive: 'text-slate-500 hover:text-slate-300',
-  },
-  speed: {
-    active: 'bg-accent-600 text-white',
-    inactive: 'text-slate-400 hover:text-slate-100',
-  },
 };
 
 export default function SegmentedControl({

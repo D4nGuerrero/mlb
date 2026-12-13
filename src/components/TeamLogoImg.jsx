@@ -8,9 +8,9 @@ import { teamLogoUrl } from '../utils/mlbHelpers';
 export default function TeamLogoImg({
   teamId,
   className,
-  alt,
-  onError,
-  style,
+  alt = '',
+  onError = undefined,
+  style = undefined,
   forceRegular = false,
 }) {
   const { isDark } = useTheme();

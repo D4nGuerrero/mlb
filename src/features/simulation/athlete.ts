@@ -1,0 +1,305 @@
+import * as T from 'three';
+import {throwingHand,type PitchGrip} from './throwingHand.ts';
+import { battingGlove, fieldingGlove, fitGlove, gripBat } from './glove.ts';
+import { getTeamColorPalette } from '../../utils/teamColors.js';
+import type { Team } from './types';
+import { connect, texture, v, type Model, type V } from './diamond3d.ts';
+
+type Role = 'pitcher' | 'hitter' | 'catcher' | 'umpire' | 'infielder' | 'baseUmpire';
+export interface Pose {
+  fitted?: boolean; // Fitted deliveries already supply solved elbow and knee positions.
+  hip: V;
+  shoulders: V;
+  yaw: number;
+  pelvisYaw?: number;
+  look: number;
+  tilt: number;
+  feet: V[];
+  knees: V[];
+  hands: V[];
+  elbows: V[];
+  shoes: number[];
+  shoePitch?: number[];
+  gripAxis?: V;
+  pitchGrip?:PitchGrip;
+  gloveYaw?: number;
+  gloveTilt?: number;
+  gloveRoll?: number;
+  gloveClose?: number;
+  gloveLift?: number;
+}
+
+export const armLength = 1.066;
+
+export function headCenter(p: Pose) {
+  return p.shoulders
+    .clone()
+    .addScaledVector(p.shoulders.clone().sub(p.hip).normalize(), 0.36)
+    .add(v(0, 0.34, 0));
+}
+
+export function torsoRotation(p: Pose) {
+  const up = v(0, 1, 0);
+  const spine = p.shoulders.clone().sub(p.hip).normalize();
+  return new T.Quaternion()
+    .setFromUnitVectors(up, spine)
+    .multiply(new T.Quaternion().setFromAxisAngle(up, p.yaw));
+}
+
+// Index zero is anatomical right. Both the grip constraint and the mesh use
+// these sockets, so a torso twist cannot detach the hands from the bat.
+export function shouldersOf(p: Pose, rotation = torsoRotation(p)) {
+  const offset = v(0.666, 0, 0).applyQuaternion(rotation);
+  return [p.shoulders.clone().sub(offset), p.shoulders.clone().add(offset)];
+}
+
+export function armJoints(p: Pose, sockets = shouldersOf(p)) {
+  return sockets.map((shoulder, i) => ({
+    shoulder,
+    elbow: p.fitted ? p.elbows[i] : hinge(shoulder, p.hands[i], p.elbows[i], armLength),
+    hand: p.hands[i],
+  }));
+}
+
+// Two-link inverse kinematics. The bend hint picks the side of the limb to flex.
+function hinge(a: V, b: V, hint: V, length: number) {
+  const axis = b.clone().sub(a),
+    distance = axis.length();
+  axis.normalize();
+  const bend = hint.clone().sub(a);
+  bend.addScaledVector(axis, -bend.dot(axis)).normalize();
+  const offset = Math.sqrt(Math.max(0.001, length * length - distance * distance * 0.25));
+  return a.clone().lerp(b, 0.5).addScaledVector(bend, offset);
+}
+
+const dark = '#101827',
+  silver = '#a9b8c7',
+  skin = '#bd7b56';
+
+export function athlete(
+  parent: T.Scene,
+  m: Model,
+  team: Team,
+  away: boolean,
+  role: Role,
+  left = false,
+) {
+  const g = new T.Group();
+  parent.add(g);
+  const mask = role === 'umpire' || role === 'catcher',
+    ump = role === 'umpire' || role === 'baseUmpire',
+    hitter = role === 'hitter';
+  const { primary, secondary } = getTeamColorPalette(team.id);
+  const cap = ump ? dark : primary,
+    pants = ump ? '#424955' : away ? '#cdd4de' : '#fefbf5';
+  const jersey = ump ? '#141c26' : away ? primary : '#fcfaf5';
+  const trim = ump ? silver : away ? '#ffffff' : primary;
+  const body = new T.Group(),
+    pelvis = new T.Group(),
+    head = new T.Group();
+  g.add(body, pelvis, head);
+  // A tailored profile keeps the waist, chest and neck distinct during rotation.
+  const shape = [
+    [0.49, -0.06],
+    [0.59, 0.04],
+    [0.53, 0.19],
+    [0.59, 0.71],
+    [0.77, 1.46],
+    [0.75, 1.68],
+    [0.63, 1.8],
+    [0.32, 1.93],
+  ];
+  const mesh = m.mesh(
+    body,
+    new T.LatheGeometry(
+      shape.map(([x, y]) => new T.Vector2(x, y)),
+      24,
+    ),
+    jersey,
+    v(),
+  );
+  mesh.scale.z = 0.67;
+  m.oval(pelvis, pants, v(0, -0.17, 0), 0.59, 0.39, 0.44);
+  m.oval(pelvis, dark, v(0, 0.035, 0), 0.61, 0.13, 0.446);
+  m.block(pelvis, silver, v(0, 0.043, 0.44), 0.2, 0.12, 0.045);
+  m.oval(body, skin, v(0, 1.92, 0), 0.24, 0.42, 0.24);
+  m.oval(body, cap, v(0, 1.88, 0), 0.37, 0.078, 0.32);
+  if (role === 'baseUmpire') {
+    m.block(body, silver, v(0, 1.68, 0.477), 0.25, 0.055, 0.04);
+    m.block(body, silver, v(0.34, 1.33, 0.446), 0.22, 0.16, 0.034);
+  } else if (!mask) {
+    const label = texture(256, 256, (c) => {
+      c.textAlign = 'center';
+      c.fillStyle = trim;
+      c.font = '900 65px system-ui';
+      c.fillText(team.code, 128, 80, 235);
+      c.beginPath();
+      c.arc(128, 161, 49, 0, Math.PI * 2);
+      c.fill();
+      c.lineWidth = 7;
+      c.strokeStyle = jersey;
+      for (const d of [-1, 1]) {
+        c.beginPath();
+        c.moveTo(128 + d * 30, 121);
+        c.quadraticCurveTo(128 - d * 8, 161, 128 + d * 30, 201);
+        c.stroke();
+      }
+    });
+    for (const d of [-1, 1]) {
+      const mark = m.panel(body, label, v(0, 1.17, d * 0.54), 1.03, 1.12, true);
+      mark.rotation.y = d === 1 ? 0 : Math.PI;
+    }
+  } else if (!ump) {
+    m.oval(body, cap, v(0, 1.1, 0.41), 0.76, 1, 0.23);
+    for (let i = 0; i < 7; i++) m.block(body, dark, v(0, 0.55 + i * 0.17, 0.633), 0.94, 0.06, 0.04);
+    m.block(body, secondary, v(0, 1.26, 0.65), 0.065, 1.18, 0.036);
+  }
+  m.oval(head, skin, v(), 0.35, 0.47, 0.384);
+  m.oval(head, skin, v(0, -0.18, 0.09), 0.31, 0.3, 0.33);
+  m.oval(head, '#422a23', v(0, 0.04, -0.17), 0.368, 0.409, 0.32);
+  m.oval(head, skin, v(0, -0.1, 0.388), 0.076, 0.109, 0.085);
+  m.block(head, '#643d33', v(0, -0.248, 0.41), 0.175, 0.022, 0.012);
+  for (const d of [-1, 1]) {
+    m.oval(head, skin, v(d * 0.345, -0.06, 0), 0.066, 0.107, 0.068);
+    m.oval(head, dark, v(d * 0.14, 0.008, 0.356), 0.046, 0.027, 0.027);
+    m.block(head, '#4d3229', v(d * 0.136, 0.067, 0.355), 0.13, 0.028, 0.026);
+  }
+  m.oval(head, cap, v(0, 0.25, -0.03), 0.405, 0.327, 0.47);
+  m.oval(head, cap, v(0, 0.155, 0.387), 0.391, 0.047, 0.354).rotation.x = 0.09;
+  m.oval(head, cap, v(0, 0.552, -0.04), 0.071, 0.046, 0.062);
+  if (hitter) {
+    m.oval(head, cap, v(0, 0.07, -0.216), 0.416, 0.4, 0.334);
+    const d = left ? -1 : 1;
+    m.oval(head, cap, v(d * 0.368, -0.03, 0.023), 0.078, 0.28, 0.204);
+    m.oval(head, dark, v(d * 0.44, -0.028, 0.035), 0.019, 0.078, 0.068);
+  }
+  if (mask) {
+    m.oval(head, dark, v(0, 0.02, -0.22), 0.408, 0.4, 0.275);
+    m.block(head, cap, v(0, 0.02, -0.484), 0.36, 0.11, 0.032);
+    for (const d of [-1, 1]) {
+      m.span(head, cap, 0.04, v(d * 0.15, 0.02, -0.45), v(d * 0.39, 0.08, -0.18));
+      m.span(head, dark, 0.043, v(d * 0.39, 0.08, -0.18), v(d * 0.38, 0.22, 0.34));
+      m.span(head, silver, 0.013, v(d * 0.385, 0.06, -0.17), v(d * 0.38, 0.16, 0.34));
+    }
+    for (const d of [-1, 1]) {
+      m.span(head, cap, 0.087, v(0.38 * d, 0.22, 0.34), v(0.27 * d, -0.39, 0.418));
+      m.span(head, silver, 0.021, v(0.1 * d, 0.17, 0.57), v(0.098 * d, -0.31, 0.57));
+    }
+    for (const y of [-0.31, -0.18, -0.065, 0.145]) {
+      m.span(head, silver, 0.022, v(-0.33, y, 0.558), v(0.33, y, 0.558));
+    }
+    m.block(head, cap, v(0, -0.43, 0.47), 0.58, 0.16, 0.22);
+  }
+
+  const glove = !ump && !hitter ? fieldingGlove(m, role, left) : null;
+  if (glove) g.add(glove);
+  const throwHand = role==='pitcher'?throwingHand(g,m,skin,left):null;
+  const limbs = [-1, 1].map((d) => {
+    const leadArm = hitter && d === (left ? -1 : 1);
+    const shoe = new T.Group();
+    g.add(shoe);
+    m.oval(shoe, dark, v(0, -0.061, 0.141), 0.186, 0.138, 0.456);
+    m.oval(shoe, '#edeada', v(0, -0.153, 0.16), 0.19, 0.06, 0.463);
+    m.block(shoe, cap, v(0, 0.021, 0.22), 0.28, 0.059, 0.16);
+    return {
+      d,
+      shoe,
+      thigh: m.tube(g, pants, 0.317, 0.244),
+      knee: m.oval(g, pants, v(), 0.25, 0.26, 0.244),
+      calf: m.tube(g, pants, 0.228, 0.152),
+      stripe: m.tube(g, ump ? pants : cap, 0.021),
+      shin: role === 'catcher' ? m.tube(g, cap, 0.253, 0.193) : null,
+      shoulder: m.oval(g, jersey, v(), 0.285, 0.285, 0.285),
+      arm: m.tube(g, ump ? skin : cap, 0.19, 0.158),
+      sleeve: m.tube(g, jersey, 0.294, 0.242),
+      cuff: m.tube(g, trim, 0.248, 0.246),
+      elbow: m.oval(g, ump ? skin : cap, v(), 0.162, 0.166, 0.162),
+      forearm: m.tube(g, role === 'pitcher' || leadArm ? cap : skin, 0.16, 0.105),
+      wrist: m.tube(g, hitter ? trim : cap, 0.129),
+      strap: hitter ? m.tube(g, secondary, 0.134) : null,
+      hand: hitter
+        ? battingGlove(g, m, d)
+        : throwHand || (glove && d === (left ? -1 : 1))
+          ? null
+          : m.oval(g, skin, v(), 0.13, 0.154, 0.156),
+    };
+  });
+  g.traverse((part) => {
+    if (part instanceof T.Mesh && !part.material.transparent) part.castShadow = true;
+  });
+  const shadow = m.panel(
+    g,
+    texture(128, 128, (c) => {
+      const grad = c.createRadialGradient(64, 64, 3, 64, 64, 64);
+      grad.addColorStop(0, '#1f1017a6');
+      grad.addColorStop(1, '#1f101700');
+      c.fillStyle = grad;
+      c.fillRect(0, 0, 128, 128);
+    }),
+    v(),
+    3.55,
+    2.05,
+    true,
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  function pose(p: Pose) {
+    const spine = p.shoulders.clone().sub(p.hip);
+    body.position.copy(p.hip);
+    body.scale.y = spine.length() / 1.68;
+    body.quaternion.copy(torsoRotation(p));
+    pelvis.position.copy(p.hip);
+    if (p.pelvisYaw === undefined) pelvis.quaternion.copy(body.quaternion);
+    else pelvis.rotation.set(0, p.pelvisYaw, 0);
+    const arms = armJoints(p, shouldersOf(p, body.quaternion));
+    head.position.copy(headCenter(p));
+    head.rotation.set(p.tilt, p.look, 0, 'YXZ');
+    shadow.position.set(p.hip.x, 0.048, p.hip.z);
+    if (role === 'pitcher') {
+      shadow.visible = p.hip.z < 3;
+      shadow.position.y = 0.038;
+    }
+    limbs.forEach((limb, i) => {
+      const { d } = limb;
+      const joint = (x: number, y: number) => v(d * x, y, 0).applyQuaternion(pelvis.quaternion);
+      const hip = joint(0.294, -0.119).add(p.hip);
+      const { shoulder, elbow, hand } = arms[i];
+      const foot = p.feet[i];
+      const knee = p.fitted ? p.knees[i] : hinge(hip, foot, p.knees[i], 1.47);
+      connect(limb.thigh, hip, knee);
+      connect(limb.calf, knee, foot);
+      limb.knee.position.copy(knee);
+      const stripe = joint(0.274, 0);
+      connect(limb.stripe, hip.clone().add(stripe), knee.clone().addScaledVector(stripe, 0.91));
+      if (limb.shin) connect(limb.shin, knee, foot);
+      limb.shoe.position.copy(foot);
+      limb.shoe.rotation.set(
+        p.shoePitch?.[i] ?? Math.max(0, Math.min(1.3, foot.y - 0.27)),
+        p.shoes[i],
+        0,
+        'YXZ',
+      );
+      limb.shoulder.position.copy(shoulder);
+      limb.elbow.position.copy(elbow);
+      connect(limb.arm, shoulder, elbow);
+      connect(limb.sleeve, shoulder, shoulder.clone().lerp(elbow, 0.62));
+      connect(limb.cuff, shoulder.clone().lerp(elbow, 0.5), shoulder.clone().lerp(elbow, 0.58));
+      if (glove && !limb.hand) {
+        const wrist = throwHand && p.pitchGrip && i === (left ? 1 : 0)
+           ? throwHand(hand,p.pitchGrip)
+           : fitGlove(glove, p, elbow, hand);
+        connect(limb.forearm, elbow, wrist);
+        connect(limb.wrist, elbow.clone().lerp(wrist, 0.81), wrist);
+        return;
+      }
+      connect(limb.forearm, elbow, hand);
+      connect(limb.wrist, elbow.clone().lerp(hand, 0.69), elbow.clone().lerp(hand, 0.86));
+      limb.hand?.position.copy(hand);
+      if (limb.strap && limb.hand) {
+        connect(limb.strap, elbow.clone().lerp(hand, 0.74), elbow.clone().lerp(hand, 0.79));
+        const handle = p.gripAxis ?? v(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
+        gripBat(limb.hand, elbow, handle);
+      }
+    });
+  }
+  return { g, head, pose };
+}

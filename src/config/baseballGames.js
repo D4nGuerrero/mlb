@@ -7,7 +7,7 @@ export const BASEBALL_GAMES = [
     id: 'simulator',
     to: '/simulator',
     label: 'Simulator',
-    description: 'Play out games, series, and seasons',
+    description: 'Simulate pitches, games and full seasons',
     icon: 'cpu',
   },
   {

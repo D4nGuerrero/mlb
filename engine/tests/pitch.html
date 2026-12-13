@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pitch overlay · Nathan Eovaldi</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        background: #080f20;
+        color: #eef5ff;
+        font: 14px system-ui;
+        margin: 0 auto;
+        padding: 16px;
+        max-width: 1000px;
+      }
+      header,
+      section,
+      label,
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      header {
+        margin-bottom: 14px;
+      }
+      h1 {
+        font-size: 19px;
+        letter-spacing: -0.4px;
+        margin: 2px 0;
+      }
+      a {
+        color: #7deaca;
+      }
+      header a {
+        margin-right: auto;
+      }
+      h1 span {
+        color: #94a3b8;
+        font-weight: 500;
+      }
+      button,
+      input::file-selector-button,
+      select {
+        color: white;
+        background: #1d2c43;
+        border: 1px solid #364861;
+        border-radius: 7px;
+        font: inherit;
+        padding: 7px 10px;
+        cursor: pointer;
+      }
+      button:hover,
+      input::file-selector-button:hover,
+      select:hover {
+        border-color: #59d9b9;
+      }
+      button[aria-current='true'],
+      #play {
+        background: #55e0b5;
+        border-color: transparent;
+        color: #022a28;
+        font-weight: 700;
+      }
+      main {
+        position: relative;
+        background: linear-gradient(170deg, #314865, #132033);
+        aspect-ratio: 16/9;
+        overflow: hidden;
+        border-radius: 10px;
+      }
+      canvas,
+      video {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        inset: 0;
+      }
+      input {
+        accent-color: #52e1b1;
+        max-width: 100%;
+      }
+      input[type='range'] {
+        min-width: 80px;
+        flex: 1;
+      }
+      output {
+        font-variant-numeric: tabular-nums;
+        min-width: 130px;
+        text-align: right;
+      }
+      section,
+      nav {
+        margin-top: 12px;
+      }
+      label {
+        flex-wrap: nowrap;
+      }
+      #mix {
+        flex: 1;
+      }
+      p {
+        color: #a4b5cc;
+        font-size: 13px;
+      }
+      @media (min-width: 900px) and (max-height: 800px) {
+        body {
+          max-width: 835px;
+          padding: 10px;
+        }
+      }
+      @media (max-width: 650px) {
+        nav,
+        section {
+          gap: 6px;
+        }
+        button,
+        select {
+          font-size: 12px;
+        }
+        h1 {
+          font-size: 16px;
+        }
+        output {
+          min-width: 100px;
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Nathan Eovaldi <span> / Pitch overlay</span></h1>
+      <a href="./swing.html">Swing review</a>
+      <input aria-label="Local reference video" type="file" accept="video/*" />
+    </header>
+    <main>
+      <video playsinline muted></video><canvas aria-label="Fitted 3D pitching motion"></canvas>
+    </main>
+    <section>
+      <button id="play">Play</button>
+      <button id="prev" aria-label="Previous frame">−1</button>
+      <input aria-label="Frame" type="range" min="0" max="472" value="0" step="1" id="frame" />
+      <button id="next" aria-label="Next frame">+1</button>
+      <output></output>
+    </section>
+    <nav aria-label="Pitch phases"></nav>
+    <section>
+      <label id="mix"
+        >Model opacity <input id="opacity" type="range" min="0" max="1" step=".01" value=".62"
+      /></label>
+      <label
+        >Speed
+        <select id="rate">
+          <option value="1">Clip speed</option>
+          <option value="0.25">¼ clip speed</option>
+          <option value="game">Game speed</option>
+        </select></label
+      >
+      <label><input type="checkbox" id="markers" /> Landmark check</label>
+    </section>
+    <p role="status">
+      Choose the slow-motion fastball MP4 to compare it locally. Use the arrow keys to step through
+      frames.
+    </p>
+    <script type="module">
+      import * as T from 'three';
+      import { athlete, headCenter } from '../../src/features/simulation/athlete.ts';
+      import { baseball } from '../../src/features/simulation/baseball.ts';
+      import { v, models } from '../../src/features/simulation/diamond3d.ts';
+      import {
+        motionFor,
+        pitchRotation,
+        baseballRadius,
+        motionTime,
+        referenceView,
+        delivery,
+        rubber,
+      } from '../../src/features/simulation/pitching.ts';
+      import { pitchPoint } from '../../src/features/simulation/play3d.ts';
+      import { flightTime, release } from '../../src/features/simulation/motion.ts';
+      import landmarks from '../research/eovaldi.tsv?raw';
+      const $ = (selector) => document.querySelector(selector);
+      const video = $('video'),
+        frame = $('#frame'),
+        play = $('#play'),
+        canvas = $('canvas');
+      const marks = landmarks
+        .trim()
+        .split(/\r?\n/)
+        .slice(2)
+        .map((line) => line.split(/\s+/).map(Number));
+      const motion = motionFor();
+      const maximum = motion.keys.at(-1)[0];
+      frame.max = maximum;
+      const scene = new T.Scene();
+      const context = canvas.getContext('webgl2', { alpha: true, antialias: true });
+      if (!context) {
+        $('p').textContent = 'WebGL 2 is required for the pitch overlay.';
+        throw new Error('WebGL 2 unavailable');
+      }
+      const renderer = new T.WebGLRenderer({ canvas, context, alpha: true, antialias: true });
+      renderer.setSize(1280, 720, false);
+      const { scale } = motion.camera;
+      const camera = new T.OrthographicCamera(
+        -240 / scale,
+        240 / scale,
+        135 / scale,
+        -135 / scale,
+        0.01,
+        120,
+      );
+      scene.add(new T.HemisphereLight(0xffffff, 0xffe5d9, 1.94));
+      const sun = new T.DirectionalLight(0xffffff, 2.18);
+      sun.position.set(-22, 39, 27);
+      scene.add(sun);
+      const m = models();
+      const pitcher = athlete(scene, m, { id: 140, code: 'TEX' }, false, 'pitcher');
+      const { ball, dispose } = baseball(scene,()=>renderer.render(scene,camera));
+      ball.scale.setScalar(baseballRadius);
+      const pitch = { mph: 95, x: 0, z: 2.7, dx: 0, dz: 1.3 };
+      const phases = [
+        ['Set', 0],
+        ['Leg lift', motion.peakFrame],
+        ['Hand break', motion.breakFrame],
+        ['Stride', 270],
+        ['Foot plant', motion.plantFrame],
+        ['Layback',motion.releaseFrame-11],
+        ['Release', motion.releaseFrame],
+        ['Follow-through', 400],
+        ['Kick', 440],
+      ];
+      for (const [name, n] of phases) {
+        const button = document.createElement('button');
+        button.textContent = name;
+        button.dataset.frame = n;
+        button.onclick = () => seek(n);
+        $('nav').append(button);
+      }
+      const check = document.createElement('canvas');
+      check.width = 1280;
+      check.height = 720;
+      check.style.pointerEvents = 'none';
+      $('main').append(check);
+      const ctx = check.getContext('2d');
+      function compare(index, pose) {
+        ctx.setTransform(1280 / 480, 0, 0, 720 / 270, 0, 0);
+        ctx.clearRect(0, 0, 480, 270);
+        if (!$('#markers').checked) return;
+        const row = marks.find((m) => m[0] === index);
+        if (!row) return;
+        const joints = [
+          pose.hip,
+          headCenter(pose),
+          pose.elbows[0],
+          pose.hands[0],
+          pose.elbows[1],
+          pose.hands[1],
+          pose.knees[0],
+          pose.feet[0],
+          pose.knees[1],
+          pose.feet[1],
+        ];
+        joints.forEach((joint, i) => {
+          const p = joint.clone().project(camera);
+          const x = (1 + p.x) * 240,
+            y = (1 - p.y) * 135;
+          const ox = row[3 + 2 * i],
+            oy = row[4 + 2 * i];
+          ctx.strokeStyle = 'white';
+          ctx.lineWidth = 0.6;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(ox, oy);
+          ctx.stroke();
+          for (const [a, b, c] of [
+            [ox, oy, '#ffb329'],
+            [x, y, '#17ebcb'],
+          ]) {
+            ctx.fillStyle = c;
+            ctx.beginPath();
+            ctx.arc(a, b, 1.75, 0, 2 * Math.PI);
+            ctx.fill();
+          }
+        });
+      }
+      function draw(n) {
+        frame.value = n;
+        $('output').textContent = 'Frame ' + n + ' · ' + (n / motion.sourceFps).toFixed(3) + ' s';
+        const t = motionTime(n, motion);
+        const { eye, center } = referenceView(t, false, motion);
+        camera.position.copy(center).addScaledVector(eye, 45);
+        camera.lookAt(center);
+        const pose = delivery(t, false, motion);
+        pitcher.pose(pose);
+        ball.visible = n >= motion.breakFrame;
+        ball.quaternion.copy(pitchRotation(t,2300,false,motion));
+        ball.position.copy(
+          t < release
+            ? pose.hands[0]
+            : pitchPoint(pitch, false, (t - release) / flightTime(pitch), motion).sub(rubber),
+        );
+        renderer.render(scene, camera);
+        compare(n, pose);
+        canvas.style.opacity = video.readyState ? $('#opacity').value : 1;
+        for (const b of $('nav').children)
+          b.setAttribute('aria-current', String(Number(b.dataset.frame) === n));
+      }
+      let raf = 0;
+      function stop() {
+        cancelAnimationFrame(raf);
+        raf = 0;
+        video.pause();
+        play.textContent = 'Play';
+      }
+      function seek(n) {
+        stop();
+        const index = Math.min(maximum, Math.max(0, n));
+        if (video.readyState) video.currentTime = (index + 0.25) / motion.sourceFps;
+        draw(index);
+      }
+      video.onloadeddata = () => {
+        $('p').textContent =
+          'Video stays local. Amber points show manual marks on 51 frames. Green points show projected joints.';
+        seek(frame.valueAsNumber);
+      };
+      video.onerror = () => {
+        $('p').textContent =
+          'This browser could not decode the clip. Choose a WebM copy with the same frame rate.';
+      };
+      const file = $('input[type=file]');
+      file.onchange = () => {
+        const f = file.files[0];
+        if (!f) return;
+        stop();
+        if (video.src) URL.revokeObjectURL(video.src);
+        video.src = URL.createObjectURL(f);
+      };
+      frame.oninput = () => seek(frame.valueAsNumber);
+      $('#opacity').oninput = $('#markers').onchange = () => draw(frame.valueAsNumber);
+      $('#prev').onclick = () => seek(frame.valueAsNumber - 1);
+      $('#next').onclick = () => seek(frame.valueAsNumber + 1);
+      $('#rate').onchange = stop;
+      window.onkeydown = (e) => {
+        if (e.target.matches('#opacity,select')) return;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+          e.preventDefault();
+          seek(frame.valueAsNumber + (e.key === 'ArrowRight' ? 1 : -1));
+        }
+      };
+      play.onclick = async () => {
+        if (raf) {
+          stop();
+          return;
+        }
+        if (frame.valueAsNumber >= maximum) seek(0);
+        const fps =
+          $('#rate').value === 'game'
+            ? motion.framesPerSecond
+            : motion.sourceFps * Number($('#rate').value);
+        const start = frame.valueAsNumber,
+          loaded = !!video.readyState;
+        if (loaded) {
+          video.playbackRate = fps / motion.sourceFps;
+          await video.play();
+        }
+        play.textContent = 'Pause';
+        const now = performance.now();
+        function tick() {
+          const index = loaded
+            ? Math.floor(video.currentTime * motion.sourceFps)
+            : Math.floor(start + ((performance.now() - now) * fps) / 1000);
+          if (index >= maximum || video.ended) {
+            seek(maximum);
+            return;
+          }
+          if (index !== frame.valueAsNumber) draw(index);
+          raf = requestAnimationFrame(tick);
+        }
+        tick();
+      };
+      window.addEventListener('pagehide', () => {
+        stop();
+        dispose();
+        renderer.dispose();
+        if (video.src) URL.revokeObjectURL(video.src);
+      });
+      draw(0);
+      // Optional dev-only reference, outside the application entry and ignored by Git.
+      const cached = import.meta.glob('../research/cache/eovaldi-reference*.webm', {
+        query: '?url',
+        import: 'default',
+        eager: true,
+      });
+      const reference = cached['../research/cache/eovaldi-reference.webm'];
+      if (reference) video.src = reference;
+    </script>
+  </body>
+</html>

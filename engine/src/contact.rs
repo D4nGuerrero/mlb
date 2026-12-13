@@ -1,0 +1,279 @@
+//! Bat-ball contact for a controlled pitch. World units: feet, seconds, +Y up,
+//! +Z toward the catcher. The renderer supplies the same rigid bat motion it
+//! displays, sampled at intervals of at most one millisecond of swing time.
+use crate::{physics, pitch::Delivery, Settings, Team};
+use serde::{Deserialize, Serialize};
+
+type V = [f64; 3];
+const BALL: f64 = 0.121;
+const MPH: f64 = 5280. / 3600.;
+const DT: f64 = 0.001;
+
+#[derive(Deserialize)]
+pub struct Command {
+    pub step: u32,
+    pub swing: Option<Sweep>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // A synthetic level crossing isolates the collision from pose fitting.
+    fn fixture(height: f64, speed: f64) -> (Delivery, Sweep) {
+        let dt = 54.5 / (90. * 1.46667 * 0.95);
+        let d = Delivery {
+            mph: 90.,
+            z: 2.5,
+            dz: 16.087 * dt * dt,
+            ..Delivery::default()
+        };
+        let swing = Sweep {
+            aim: Aim {
+                x: 0.,
+                y: height,
+                offset: 0.,
+                rate: 1.,
+            },
+            release: [0., 2.5, -54.5],
+            frames: (-40..=40)
+                .map(|i| {
+                    let z = -speed * i as f64 * DT;
+                    [[-2.05, height, z], [0.42, height, z]]
+                })
+                .collect(),
+        };
+        (d, swing)
+    }
+    #[test]
+    fn rebound_matches_moving_surface_impulse() {
+        let (pitch, s) = fixture(2.5, 100.);
+        let hit = collide(&pitch, &s).unwrap();
+        let incoming = 90. * 1.46667 * 0.95;
+        let expected = incoming - 1.49 * (incoming + 100.) / (1. + 0.145 / 0.69);
+        assert!((hit.velocity[2] - expected).abs() < 1e-6);
+        assert!(hit.time < 0. && (hit.point[2] + 100. * hit.time + BALL + 0.112).abs() < 0.00001);
+        assert!(hit.spray.abs() < 1e-6 && hit.angle.abs() < 1e-6);
+        let (_, slower) = fixture(2.5, 70.);
+        assert!(hit.ev > collide(&pitch, &slower).unwrap().ev);
+    }
+    #[test]
+    fn grazing_collision_between_frames_and_clear_miss() {
+        let (pitch, mut s) = fixture(2.5 + BALL + 0.111, 100.);
+        for row in &mut s.frames {
+            for point in row {
+                point[2] += 0.11;
+            }
+        }
+        assert!(s.frames.iter().enumerate().all(|(i, [a, b])| {
+            gap(incoming(&pitch, s.release, (i as f64 - 40.) * DT), *a, *b).0 > 0.
+        }));
+        assert!(collide(&pitch, &s).unwrap().angle < 0.);
+        let (_, miss) = fixture(2.5 + BALL + 0.113, 100.);
+        assert!(collide(&pitch, &miss).is_none());
+    }
+}
+#[derive(Deserialize, Serialize, Clone, Copy)]
+pub struct Aim {
+    x: f64,
+    y: f64,
+    offset: f64,
+    #[serde(default = "normal_speed")]
+    rate: f64,
+}
+fn normal_speed() -> f64 {
+    1.
+}
+#[derive(Deserialize)]
+pub struct Sweep {
+    aim: Aim,
+    release: V,
+    // Grip and cap centers from -40 through +40 ms on the pitch clock.
+    frames: Vec<[V; 2]>,
+}
+impl Command {
+    pub fn valid(&self) -> bool {
+        self.step > 0
+            && self.swing.as_ref().is_none_or(|s| {
+                (0.2..=1.).contains(&s.aim.rate)
+                    && s.frames.len() == 1 + 2 * (40. / s.aim.rate).ceil() as usize
+                    && s.release.iter().all(|a| a.abs() < 100.)
+                    && s.aim.x.abs() <= 2.
+                    && (0.4..=4.6).contains(&s.aim.y)
+                    && s.aim.offset.abs() <= 7.
+                    && s.frames.iter().all(|[a, b]| {
+                        a.iter().chain(b).all(|n| n.abs() < 15.)
+                            && (2.45..2.49).contains(&len(sub(*b, *a)))
+                    })
+                    && s.frames
+                        .windows(2)
+                        // Cap travel can exceed 0.25 ft per ms at the extremes
+                        // of the follow-through, away from the contact point.
+                        .all(|w| (0..2).all(|i| len(sub(w[1][i], w[0][i])) < 0.35))
+            })
+    }
+}
+#[derive(Serialize, Clone, Debug)]
+pub struct Impact {
+    pub time: f64,
+    pub point: V,
+    pub velocity: V,
+    pub barrel: f64,
+    pub bat_mph: f64,
+    pub ev: f64,
+    pub angle: f64,
+    pub spray: f64,
+}
+fn add(a: V, b: V) -> V {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+fn sub(a: V, b: V) -> V {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn scale(a: V, v: f64) -> V {
+    a.map(|x| x * v)
+}
+fn dot(a: V, b: V) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn len(a: V) -> f64 {
+    dot(a, a).sqrt()
+}
+fn lerp(a: V, b: V, u: f64) -> V {
+    add(a, scale(sub(b, a), u))
+}
+
+fn incoming(d: &Delivery, release: V, t: f64) -> V {
+    let duration = 54.5 / (d.mph.max(40.) * 1.46667 * 0.95);
+    let u = 1. + t / duration;
+    let bend = u * (1. - u);
+    let mut p = lerp(release, [d.x, d.z.max(0.12), 0.], u);
+    p[0] -= d.dx * bend;
+    p[1] += (16.087 * duration * duration - d.dz) * bend;
+    p
+}
+
+// Closest point on the finite bat axis. Two radii model the tapered handle
+// and the barrel. Clamping the axis parameter includes the rounded cap.
+fn gap(p: V, a: V, b: V) -> (f64, V, f64) {
+    let axis = sub(b, a);
+    let u = (dot(sub(p, a), axis) / dot(axis, axis)).clamp(0., 1.);
+    let delta = sub(p, lerp(a, b, u));
+    let radius = 0.051 + 0.061 * ((u - 0.1) / 0.65).clamp(0., 1.);
+    (len(delta) - BALL - radius, delta, u)
+}
+
+fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
+    // The ball traverses the zone more slowly in assisted play. Search in
+    // pitch time, but take bat velocity from the full-speed swing clock.
+    let half = (s.frames.len() - 1) / 2;
+    let pitch_dt = 0.04 / half as f64;
+    let swing_dt = pitch_dt / s.aim.rate;
+    for (i, w) in s.frames.windows(2).enumerate() {
+        let start = (i as f64 - half as f64) * pitch_dt;
+        let phase = start / s.aim.rate - s.aim.offset;
+        if phase > 0.21 || phase + swing_dt < -0.132 {
+            continue;
+        }
+        let [a, b] = w[0];
+        let [c, e] = w[1];
+        let sample = |u: f64| {
+            let p = incoming(d, s.release, start + u * pitch_dt);
+            gap(p, lerp(a, c, u), lerp(b, e, u))
+        };
+        // Bound relative travel before solving the closest approach. Both
+        // endpoints can be clear on a grazing hit between two frames.
+        let travel = 0.21 + len(sub(c, a)).max(len(sub(e, b)));
+        if sample(0.).0 > travel {
+            continue;
+        }
+        let (mut lo, mut hi) = (0., 1.);
+        for _ in 0..16 {
+            let l = (2. * lo + hi) / 3.;
+            let r = (lo + 2. * hi) / 3.;
+            if sample(l).0 < sample(r).0 {
+                hi = r
+            } else {
+                lo = l
+            }
+        }
+        hi = (hi + lo) / 2.;
+        if sample(hi).0 > 0. {
+            continue;
+        }
+        lo = 0.;
+        for _ in 0..18 {
+            let m = (lo + hi) / 2.;
+            if sample(m).0 > 0. {
+                lo = m
+            } else {
+                hi = m
+            }
+        }
+        let time = start + hi * pitch_dt;
+        let (_, delta, u) = sample(hi);
+        let n = scale(delta, 1. / len(delta).max(1e-9));
+        let ball = scale(
+            sub(
+                incoming(d, s.release, time + DT),
+                incoming(d, s.release, time - DT),
+            ),
+            0.5 / DT,
+        );
+        let bat = scale(lerp(sub(c, a), sub(e, b), u), 1. / swing_dt);
+        let relative = sub(ball, bat);
+        let vn = dot(relative, n);
+        if vn >= 0. {
+            continue;
+        }
+        // Impulse with an effective mass at the point of impact. A handle
+        // hit loses more energy. Bound tangential transfer by Coulomb friction.
+        let barrel = u * 2.47;
+        let quality = (-((barrel - 2.05) / 0.72).powi(2)).exp();
+        let effective_mass = 0.46 + 0.23 * quality;
+        let restitution = 0.25 + 0.24 * quality;
+        let normal = -(1. + restitution) * vn / (1. + 0.145 / effective_mass);
+        let tangent = sub(relative, scale(n, vn));
+        let friction = (0.23 * normal / len(tangent).max(1e-9)).min(0.16);
+        let velocity = sub(add(ball, scale(n, normal)), scale(tangent, friction));
+        let ev = len(velocity) / MPH;
+        let angle = velocity[1]
+            .atan2(velocity[0].hypot(velocity[2]))
+            .to_degrees();
+        let spray = velocity[0].atan2(-velocity[2]).to_degrees();
+        return Some(Impact {
+            time,
+            point: incoming(d, s.release, time),
+            velocity,
+            barrel,
+            bat_mph: len(bat) / MPH,
+            ev,
+            angle,
+            spray,
+        });
+    }
+    None
+}
+
+pub fn control(d: &mut Delivery, cmd: &Command, park: &Team, cfg: &Settings) {
+    d.controlled = true;
+    let Some(s) = &cmd.swing else {
+        d.call = if d.x.abs() <= 0.85 && (1.5..=3.5).contains(&d.z) {
+            "Called strike"
+        } else {
+            "Ball"
+        };
+        return;
+    };
+    d.aim = Some(s.aim);
+    let Some(hit) = collide(d, s) else {
+        d.call = "Swinging strike";
+        return;
+    };
+    if hit.spray.abs() > 45. {
+        d.call = "Foul";
+    } else {
+        d.call = "In play";
+        d.flight = Some(physics::from_contact(&hit, park, cfg));
+    }
+    d.impact = Some(hit);
+}

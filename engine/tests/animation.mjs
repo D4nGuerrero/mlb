@@ -1,0 +1,437 @@
+// Run with node --experimental-strip-types engine/tests/animation.mjs on Node 22.
+import assert from 'node:assert/strict';
+import './pitching.mjs';
+import { checkClearance } from './gloves.mjs';
+import { readFileSync } from 'node:fs';
+import { armJoints, armLength, torsoRotation } from '../../src/features/simulation/athlete.ts';
+import { v } from '../../src/features/simulation/diamond3d.ts';
+import {
+  examplePlay,
+  playResult,
+  previewMatchup,
+  testPlays,
+} from '../../src/features/simulation/preview.ts';
+import {
+  basePlan,
+  runnerPose,
+  progress,
+  baseCaption,
+  onBase,
+} from '../../src/features/simulation/baserunning.ts';
+import { firstBase, firstTouch, hitterMotion } from '../../src/features/simulation/runner.ts';
+import {
+  groundPlay,
+  groundPoint,
+  clipTiming,
+  fieldCaption,
+} from '../../src/features/simulation/infield.ts';
+import { defenseFrame, stealFrame } from '../../src/features/simulation/defense.ts';
+import {
+  arrival,
+  endTime,
+  flightRate,
+  flightDuration,
+  fenceTime,
+  flightTime,
+  matchup,
+  pitchPosition,
+  release,
+  target,
+} from '../../src/features/simulation/motion.ts';
+import { releasePoint } from '../../src/features/simulation/pitching.ts';
+import {
+  batterPose,
+  battedPoint,
+  delivery,
+  pitchPoint,
+  receive,
+  rubber,
+  startPoint,
+  target3d,
+} from '../../src/features/simulation/play3d.ts';
+
+const bytes = readFileSync(new URL('../../src/features/simulation/diamond.wasm', import.meta.url));
+const {
+  instance: { exports: engine },
+} = await WebAssembly.instantiate(bytes);
+function run(request) {
+  const input = new TextEncoder().encode(JSON.stringify(request));
+  const ptr = engine.reserve(input.length);
+  new Uint8Array(engine.memory.buffer, ptr, input.length).set(input);
+  const length = engine.simulate();
+  return JSON.parse(
+    new TextDecoder().decode(new Uint8Array(engine.memory.buffer, engine.output(), length)),
+  );
+}
+const teams = run({ mode: 'rosters' });
+const hands = new Set();
+const calls = new Set();
+let count = 0,
+  flights = 0;
+const finite = (vector) => assert(vector.toArray().every(Number.isFinite));
+const zones = new Set();
+let playsAtFirst = 0;
+function checkInfield(event) {
+  const plan = groundPlay(event);
+  if (!plan) {
+    assert.notEqual(event.result, 'Groundout');
+    return;
+  }
+  const { pitch, pickup, transfer, release: throwAt, caught, safe, call, finish, solo } = plan;
+  const frame = (t) => defenseFrame(plan, t);
+  playsAtFirst++;
+  zones.add(plan.zone);
+  assert.equal(safe, event.result === 'Single');
+  assert.equal(caught > firstTouch, safe);
+  assert.equal(clipTiming(event).reveal, arrival(pitch) + call);
+  assert(clipTiming(event).end > arrival(pitch) + Math.max(caught, firstTouch) + 0.5);
+  assert(fieldCaption(plan, call).startsWith(safe ? 'SAFE' : 'OUT'));
+  assert(groundPoint(plan, 0).distanceTo(target3d(pitch)) < 1e-6);
+  const field = frame(pickup);
+  assert(field.fielder.hands[1].distanceTo(groundPoint(plan, pickup)) < 0.001, 'missed pickup');
+  checkClearance(field.fielder);
+  assert.equal(field.fielder.gloveClose, 0);
+  assert.equal(frame(pickup + 0.1).fielder.gloveClose, 1);
+  assert.equal(frame(throwAt).fielder.gloveClose, solo ? 1 : 0);
+  if (!solo) {
+    assert.equal(frame(caught).first.gloveClose, 0);
+    assert.equal(frame(caught + 0.1).first.gloveClose, 1);
+  }
+  const atFirst = frame(caught);
+  const defender = atFirst.first ?? atFirst.fielder;
+  assert(atFirst.ball.distanceTo(defender.hands[1]) < 0.001);
+  assert(
+    defender.feet[0].distanceTo(firstBase) < 0.78 && defender.feet[0].y >= 0.37,
+    'first baseman off bag',
+  );
+  if (!solo) {
+    const start = frame(throwAt);
+    assert(start.ball.distanceTo(start.fielder.hands[0]) < 0.001);
+    assert(
+      frame((throwAt + caught) / 2).ball.y > 0.5 * (start.ball.y + atFirst.ball.y),
+      'flat throw',
+    );
+  }
+  const { umpire } = frame(call + 0.32);
+  assert.deepEqual(umpire.feet, frame(call - 0.2).umpire.feet, 'umpire feet slide on call');
+  if (safe) assert(umpire.hands[0].distanceTo(umpire.hands[1]) > 5, 'safe signal');
+  else assert(umpire.hands[0].y > umpire.shoulders.y + 1.4, 'out signal');
+  for (const instant of [pickup, transfer, throwAt, caught]) {
+    const before = frame(instant - 1e-5).ball;
+    const after = frame(instant + 1e-5).ball;
+    assert(before.distanceTo(after) < 0.01, 'discontinuous possession at ' + instant);
+  }
+  for (const left of [false, true]) {
+    const runner = (t) => hitterMotion(pitch, arrival(pitch) + t, left, false).pose;
+    assert(
+      runner(firstTouch).feet.some((f) => f.distanceTo(firstBase) < 0.7 && f.y > 0.36),
+      'missed first',
+    );
+    assert(runner(finish).hip.x > firstBase.x + 9, 'runner did not run through');
+  }
+  if (event.scenario) {
+    // Jump backwards and forwards, as the review page and replay do.
+    const before = frame(caught - 0.05);
+    frame(pickup);
+    frame(finish);
+    assert.deepEqual(frame(caught - 0.05), before, 'seeking changed the play');
+    let previous;
+    for (let t = 0; t <= finish; t += 0.005) {
+      const state = frame(t);
+      finite(state.ball);
+      assert(state.ball.y >= 0.1);
+      if (previous) assert(state.ball.distanceTo(previous) < 1.6, 'ball jumped at ' + t);
+      previous = state.ball;
+      for (const player of [state.fielder, state.first, state.umpire].filter(Boolean)) {
+        for (const { shoulder, elbow, hand } of armJoints(player)) {
+          finite(elbow);
+          assert(shoulder.distanceTo(hand) <= 2 * armLength);
+        }
+      }
+    }
+  }
+}
+
+const settings = Object.freeze({ teams: [18, 3], seed: 37 });
+const live = run({ mode: 'game', settings, steps: 2 });
+const saved = JSON.stringify(live);
+for (const result of testPlays) {
+  const sample = examplePlay(settings, result, (config) => run({ mode: 'game', settings: config }));
+  const event = previewMatchup(live, sample);
+  if (result === 'Stolen base' || result === 'Caught stealing')
+    assert.equal(event.running, result === 'Stolen base' ? 'Stole second' : result);
+  else assert.equal(event.result, playResult(result));
+  const focus = basePlan(event)?.focus;
+  if (result === 'Tag up') {
+    assert.equal(focus.from, 3);
+    assert.equal(focus.start, flightDuration(event.pitch));
+    assert.equal(progress(focus, focus.start - 0.01).d, 270);
+    assert(progress(focus, focus.start + 0.5).d > 270);
+    assert(baseCaption(focus, focus.start - 0.01).startsWith('Tagging up'));
+  }
+  if (result === 'First to third') assert.deepEqual([focus.from, focus.to], [1, 3]);
+  if (result === 'Caught stealing') assert(baseCaption(focus, focus.touch + 0.1).startsWith('OUT'));
+  if (result === 'Stolen base') assert(baseCaption(focus, focus.touch + 0.1).startsWith('SAFE'));
+  if (result === 'Home run') assert.equal(progress(focus, basePlan(event).end).d, 366);
+  if (focus) {
+    const at = arrival(event.pitch);
+    for (let i = 0; i < basePlan(event).end; i += 0.05) {
+      const pose =
+        focus.from === 0
+          ? onBase(hitterMotion(event.pitch, at + i, false, false).pose, focus, i)
+          : runnerPose(focus, i);
+      for (const point of [pose.hip, pose.shoulders, ...pose.feet, ...pose.hands, ...pose.elbows])
+        finite(point);
+    }
+  }
+  assert.equal(event.scenario, result);
+  checkInfield(event);
+  if (['6–3 groundout', 'Infield single', 'Close out'].includes(result)) {
+    assert.equal(groundPlay(event).zone, 1);
+    if (result !== '6–3 groundout') {
+      const margin = result === 'Close out' ? -0.075 : 0.09;
+      assert(Math.abs(groundPlay(event).caught - firstTouch - margin) < 1e-6);
+    }
+  }
+  assert.equal(event.side, live.side);
+  assert.equal(event.batter, live.sides[live.side].order[live.sides[live.side].current]);
+  const pitch = event.pitch;
+  if (result === 'Home run') {
+    const at = fenceTime(pitch);
+    assert(at > arrival(pitch) && endTime(pitch) - at > 1.5);
+    const ball = battedPoint(pitch, (at - arrival(pitch)) * flightRate(pitch));
+    assert(Math.abs(Math.hypot(ball.x - pitch.x, ball.z) - pitch.flight.fence) < 0.01);
+  }
+  for (const left of [false, true]) {
+    const frame = (t) => hitterMotion(pitch, arrival(pitch) + t, left, false);
+    const start = frame(0);
+    const last = frame(2);
+    if (!pitch.flight) {
+      assert.equal(last.running, 0);
+      continue;
+    }
+    assert(last.pose.hip.x > start.pose.hip.x + 5 && last.pose.hip.z < start.pose.hip.z - 5);
+    assert(last.grip.y < 0.2 && last.grip.distanceTo(last.pose.hands[0]) > 5);
+    for (let ms = 0; ms <= 2200; ms += 10) {
+      const { pose, grip, axis, running } = frame(ms / 1000);
+      [pose.hip, grip, axis, ...pose.feet, ...pose.hands].forEach(finite);
+      assert(grip.y + axis.y * 2.47 >= 0);
+      if (running > 0.35)
+        for (const [i, foot] of pose.feet.entries()) {
+          const d = i === 0 ? -1 : 1;
+          const socket = pose.hip
+            .clone()
+            .add(
+              v(
+                d * 0.294 * Math.cos(pose.pelvisYaw),
+                -0.119,
+                -d * 0.294 * Math.sin(pose.pelvisYaw),
+              ),
+            );
+          assert(foot.distanceTo(socket) < 2.94, 'running leg stretched');
+        }
+    }
+  }
+}
+assert.equal(JSON.stringify(live), saved);
+assert.deepEqual(run({ mode: 'game', settings, steps: 2 }), live);
+// These are the three extra seeded groundouts used in infield.html.
+for (const [seed, notation] of [
+  [37, '4–3'],
+  [39, '5–3'],
+  [40, '3U'],
+]) {
+  const sample = examplePlay({ ...settings, seed }, 'Groundout', (config) =>
+    run({ mode: 'game', settings: config }),
+  );
+  assert.equal(groundPlay(sample).notation, notation);
+}
+console.log(
+  'Verified ' + testPlays.length + ' previews, game isolation, running and home run timing.',
+);
+
+// Sample more frequently than the displayed replay so even a one-frame elbow
+// inversion or a bat that pauses at the plate fails the test.
+function checkSwing(x, z, call, bunt = false) {
+  const pitch = { x, z, mph: 92, call };
+  const frame = (time, left = false) =>
+    batterPose({ ...pitch, x: left ? -x : x }, arrival(pitch) + time, left, bunt);
+  const barrel = (time) => {
+    const { grip, axis } = frame(time);
+    return grip.clone().addScaledVector(axis, 2.05);
+  };
+  let previous;
+  for (let ms = -700; ms <= 720; ms += 2) {
+    const t = ms / 1000;
+    const { pose, axis, grip } = frame(t);
+    const mirror = frame(t, true);
+    const joints = armJoints(pose);
+    const reflected = armJoints(mirror.pose);
+    const spine = pose.shoulders.clone().sub(pose.hip).normalize();
+    const head = pose.shoulders
+      .clone()
+      .addScaledVector(spine, 0.36)
+      .add(v(0, 0.34, 0));
+    const batPoint = grip
+      .clone()
+      .addScaledVector(axis, Math.max(-0.4, Math.min(2.47, head.clone().sub(grip).dot(axis))));
+    assert(batPoint.distanceTo(head) > 0.49, 'bat crossed helmet at ' + ms);
+    const inverse = torsoRotation(pose).invert();
+    for (const [i, { shoulder, elbow, hand }] of joints.entries()) {
+      assert(Math.abs(shoulder.distanceTo(elbow) - armLength) < 1e-6, 'upper arm stretched');
+      assert(Math.abs(elbow.distanceTo(hand) - armLength) < 1e-6, 'forearm stretched');
+      assert(
+        elbow
+          .clone()
+          .multiply(v(-1, 1, 1))
+          .distanceTo(reflected[1 - i].elbow) < 1e-6,
+        'asymmetric elbow',
+      );
+      assert(hand.clone().sub(grip).cross(axis).length() < 1e-6, 'hand off handle');
+      const local = hand.clone().sub(pose.hip).applyQuaternion(inverse);
+      if (local.y > 0.1 && local.y < 1.8)
+        assert(Math.hypot(local.x / 0.7, local.z / 0.47) > 1, 'hand inside torso');
+      if (previous)
+        assert(elbow.distanceTo(previous[i].elbow) < 0.16, 'abrupt elbow change at ' + ms);
+    }
+    previous = joints;
+  }
+  const contact = target3d(pitch);
+  if (call === 'In play' || call === 'Foul') {
+    assert(barrel(0).distanceTo(contact) < 0.12, 'contact misses pitch');
+    if (!bunt) {
+      assert(barrel(-0.002).z > 0 && barrel(0.002).z < 0);
+      assert(barrel(-0.002).distanceTo(barrel(0.002)) > 0.2, 'bat stalls at impact');
+      assert(frame(0.07).grip.z < frame(0).grip.z, 'no extension');
+      assert(frame(0.34).grip.y > frame(0.34).pose.shoulders.y, 'low finish');
+    }
+  } else assert(barrel(0).distanceTo(contact) > 0.26, 'unexpected contact');
+}
+checkSwing(0, 2.5, 'In play');
+checkSwing(0.75, 1.55, 'In play');
+checkSwing(-0.75, 3.45, 'Foul');
+checkSwing(0.7, 1.6, 'In play', true);
+checkSwing(-0.4, 2.7, 'Swinging strike');
+checkSwing(0.3, 2.3, 'Called strike');
+checkSwing(1.45, 3.6, 'Ball');
+checkSwing(-1.85, 2.55, 'Hit by pitch');
+
+for (const left of [false, true]) {
+  const releaseHand = delivery(release, left).hands[left ? 1 : 0].add(rubber);
+  assert(releaseHand.distanceTo(startPoint(left)) < 1e-8);
+  for (let frame = 0; frame < 170; frame++) {
+    const pose = delivery(frame / 60, left);
+    [pose.hip, pose.shoulders, ...pose.hands, ...pose.feet].forEach(finite);
+  }
+}
+for (let i = 0; i < teams.length; i += 2) {
+  const game = run({ mode: 'game', settings: { seed: i + 37, teams: [i, i + 1] } });
+  const clubs = teams.slice(i, i + 2);
+  for (const event of game.events) {
+    const paths = basePlan(event);
+    assert.equal(
+      event.paths.filter((r) => r.to === 4 && !r.out).length,
+      event.runs,
+      JSON.stringify(event.paths),
+    );
+    assert.equal(new Set(event.paths.map((r) => r.id)).size, event.paths.length);
+    const at = event.pitch ? arrival(event.pitch) : 0;
+    for (const r of paths?.routes ?? []) {
+      assert.ok(r.from >= 0 && r.from <= 3 && r.to >= r.from && r.to <= 4);
+      if (!r.moving) continue;
+      assert.ok(
+        clipTiming(event).end >= at + (r.homer ? 4 + (r.touch - 4) / 1.75 : r.touch) - 0.01 ||
+          groundPlay(event),
+      );
+      const bags = [
+        v(),
+        firstBase,
+        v(0, 0, -2 * firstBase.x),
+        v(-firstBase.x, 0, -firstBase.x),
+        v(),
+      ];
+      if (r.steal) {
+        const frame = (t) => stealFrame(r, event.pitch, false, t);
+        const { release, caught, tag } = frame(0);
+        assert.equal(tag < r.touch, r.out);
+        assert(release > 0.5 && release < caught && caught < tag);
+        assert(frame(release).catcher.hands[0].distanceTo(frame(release).ball) < 0.001);
+        assert(frame(caught).fielder.hands[1].distanceTo(frame(caught - 0.00001).ball) < 0.01);
+        assert.equal(frame(caught).fielder.gloveClose, 0);
+        assert.equal(frame(tag).fielder.gloveClose, 1);
+        checkClearance(frame(tag).fielder);
+        const separation = frame(tag).fielder.hands[1].distanceTo(runnerPose(r, tag).feet[0]);
+        assert(separation < 0.88, 'tag misses by ' + separation);
+      }
+      if (r.slide) {
+        const final = runnerPose(r, r.touch);
+        assert(final.hip.y < 0.6);
+        assert(final.feet[0].distanceTo(bags[r.to]) < 0.7);
+      }
+      if (r.through) assert(progress(r, r.finish).d > 90);
+      for (let b = r.from + 1; b < r.to; b++) {
+        let lo = 0,
+          hi = paths.end;
+        for (let j = 0; j < 22; j++) {
+          const mid = (lo + hi) / 2;
+          if (progress(r, mid).d < b * 90) lo = mid;
+          else hi = mid;
+        }
+        assert(progress(r, hi).center.distanceTo(bags[b]) < 0.001);
+        assert(
+          runnerPose(r, hi).feet.some((p) => p.distanceTo(bags[b]) < 0.75),
+          'missed a bag on the turn',
+        );
+        assert(progress(r, hi - 0.005).forward.dot(progress(r, hi + 0.005).forward) > 0.99);
+      }
+    }
+    const p = event.pitch;
+    if (!p) continue;
+    count++;
+    checkInfield(event);
+    calls.add(p.call);
+    const { side, pitcher, batter, southpaw, batsLeft } = matchup(clubs, game, event);
+    assert.equal(pitcher, clubs[1 - event.side].arms[event.pitcher]);
+    assert.equal(batter, clubs[event.side].bats[event.batter]);
+    assert.equal(side, event.side);
+    hands.add(String(southpaw) + String(batsLeft));
+    if (batter.hand === 'S') assert.notEqual(southpaw, batsLeft);
+    assert(arrival(p) > release && endTime(p) > arrival(p));
+    assert(flightTime(p) > flightTime({ ...p, mph: p.mph + 10 }));
+    const start = startPoint(southpaw);
+    const end = target3d(p);
+    assert(pitchPoint(p, southpaw, 0).distanceTo(start) < 1e-8);
+    assert(pitchPoint(p, southpaw, 1).distanceTo(end) < 1e-8);
+    const middle = pitchPoint(p, southpaw, 0.5);
+    assert(Math.abs(middle.x - (start.x + end.x) / 2 + p.dx * 0.25) < 1e-8);
+    const flat = pitchPosition(p, releasePoint(southpaw), 1);
+    assert(Math.hypot(...flat.map((n, j) => n - target(p)[j])) < 1e-8);
+    const catcher = receive(p, arrival(p), batsLeft, false, false);
+    catcher.hands.forEach(finite);
+    const bat = batterPose(p, arrival(p), batsLeft, event.result === 'Sacrifice bunt');
+    finite(bat.grip);
+    assert(Math.abs(bat.axis.length() - 1) < 1e-6);
+    if (p.flight) {
+      flights++;
+      assert(battedPoint(p, 0).distanceTo(end) < 1e-8);
+      const land = battedPoint(p, p.flight.hang);
+      // The engine permits a negative range for a pop-up that drifts behind home.
+      const theta = (p.flight.spray * Math.PI) / 180;
+      assert(Math.abs(land.x - p.x - p.flight.distance * Math.sin(theta)) < 1e-5);
+      assert(Math.abs(land.z + p.flight.distance * Math.cos(theta)) < 1e-5);
+      for (let n = 0; n <= 12; n++) finite(battedPoint(p, (p.flight.hang * n) / 12));
+      if (Math.abs(p.x) < 0.7 && p.z > 1.5 && p.z < 3.5) {
+        const barrel = bat.grip.clone().addScaledVector(bat.axis, 2.05);
+        assert(barrel.distanceTo(end) < 0.1);
+      }
+    }
+  }
+}
+assert.equal(hands.size, 4);
+assert.equal(zones.size, 4);
+console.log('Verified ' + playsAtFirst + ' plays at first across all four infield positions.');
+for (const call of ['In play', 'Ball', 'Called strike', 'Swinging strike', 'Hit by pitch', 'Foul'])
+  assert(calls.has(call));
+console.log(
+  `Verified ${count} deliveries and ${flights} fair trajectories in 15 games across all 30 clubs.`,
+);

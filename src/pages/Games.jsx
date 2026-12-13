@@ -96,7 +96,7 @@ export default function Games() {
           Play baseball
         </h1>
         <p className="mt-1 max-w-xl text-sm text-slate-400">
-          Daily puzzles and the in-app simulator. External games open in a new tab.
+          Daily puzzles and baseball trivia. External games open in a new tab.
         </p>
       </header>
 

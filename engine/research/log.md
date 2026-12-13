@@ -1,0 +1,70 @@
+# Baseball simulation research log
+
+## Design review
+
+The target is a repeatable experiment in which changing a pitch, a park or the wind can change the play. A single-game win prediction is a different estimation problem. The following approaches informed the design.
+
+- **Game-level Monte Carlo.** Snoozle's MLB Simulator documents game win probabilities and score moments. Those are useful summaries but cannot identify whether a scoring error started with a count transition or with the conversion of contact into hits. This project records both stages. [Snoozle repository](https://github.com/maggiemagnuson/mlb-simulator)
+- **Generalized log5.** A hierarchical matchup model pools sparse individual matchups. A final-event model is economical for projecting rates but omits the path through the count. I retained shrinkage of player effects and applied it to component skills. This implementation uses additive probability adjustments with shrinkage, without a fitted Bayesian posterior. [Bayesian hierarchical matchup model](https://pmc.ncbi.nlm.nih.gov/articles/PMC6192592/)
+- **Chained machine learning.** An open pitch simulator fits LightGBM models for the pitch result and the subsequent ball-in-play class. A classifier can learn nonlinear interactions, but a categorical hit result does not provide a flight path to evaluate against a changed fence. I chose a conditional table, joint contact resampling and a downstream field model. The evaluation below compares implemented alternatives within this project. It does not rank these repositories on a shared benchmark. [Baseball Pitch Simulator](https://github.com/rnjstnswo/baseball-pitch-simulator)
+- **Mechanistic flight.** Alan Nathan's trajectory work describes the forces and inputs involved in three-dimensional flight. This implementation uses a vertical plane rotated by spray angle with an effective lift coefficient. The available pitch spin is different from batted-ball spin. Using it as batted-ball backspin would introduce an unsupported physical relationship. [Trajectory calculator](https://baseball.physics.illinois.edu/trajectory-calculator-new3d.html)
+
+## Observations and separation
+
+| Season | Role | Usable tracked pitches | Sampled games | Other observations |
+|---|---|---:|---:|---|
+| 2023 | Training | 373,421 | 1,265 | 64,249 fair balls with speed, angle and hit coordinates, player totals, sprint speeds and parks |
+| 2024 | Calibration | 155,647 | 535 | 2,429 completed games, season totals and distributions |
+| 2025 | Validation | 158,137 | 539 | 2,430 completed games, linescores, player and club totals |
+
+The downloader takes five-day windows starting April 1 every nine days in training and every 23 days thereafter. Overlapping July windows at the break are consolidated. Data are deduplicated by game, at-bat and pitch number. Ineligible families, missing location and missing release speed drop out of the tracked sample. The clock-event calculation uses the larger raw sample. The latest source revisions can change row counts. This design limits download size but can underrepresent particular weeks, pitchers or parks. The independent seasons share player identities, which is intentional for forward comparison. [Statcast fields](https://baseballsavant.mlb.com/csv-docs) · [Search](https://baseballsavant.mlb.com/statcast_search) · [Sprint speed](https://baseballsavant.mlb.com/leaderboard/sprint_speed)
+
+The model takes the top 13 hitters by PA, five starters by starts and eight additional arms by appearances. For a traded player, the Stats API season record supplies one club. The schedule supplies pairings alone. Scores from calibration and validation are used exclusively as references. The historical tables and all URLs are produced by the downloader. [MLB team totals](https://statsapi.mlb.com/api/v1/teams/stats?stats=season&group=hitting&season=2025&sportIds=1&gameType=R) · [Player totals](https://statsapi.mlb.com/api/v1/stats?stats=season&group=pitching&season=2025&sportIds=1&gameType=R&playerPool=ALL&limit=2500) · [Schedule](https://statsapi.mlb.com/api/v1/schedule?sportId=1&gameType=R&season=2025) · [Park geometry](https://statsapi.mlb.com/api/v1/teams?sportId=1&season=2023&hydrate=venue%28fieldInfo%29)
+
+## Experiments in order
+
+### 1. Test the decision structure
+
+Hypothesis — zone position and count both contribute to plate discipline. On 2024 pitches, a constant swing probability had Brier error 0.24970. Count alone gave 0.23471, distance bands alone 0.19907 and their interaction 0.17559. Called-strike error fell from 0.21585 to 0.05370. Location-only foul error was marginally lower than the interaction model (0.24747 versus 0.24750). I kept the same table shape across stages. These scores test conditional tables before player adjustments. Each table cell uses eight pseudo-observations at the pooled rate. [Decision tests](calibration.md)
+
+### 2. Diagnose excess offense
+
+An early five-season hybrid using drag 0.34 produced 7.146 runs per team-game, .578 SLG and .0637 HR per PA. The historical calibration rates were 4.393 runs, .399 SLG and .0299 HR per PA. Pure geometry also gave .380 BABIP in the initial implementation. The combination of long carry and an overly permissive field made the excess larger than either effect alone.
+
+I varied drag over 0.37, 0.39, 0.41 and 0.43 with the remaining trial settings fixed. Six-season HR rates fell from .0428 to .0309, .0216 and .0151. That monotone response motivated using an effective coefficient near .39. The adopted .388 is specific to the assumed lift and integration model. It should not be interpreted as a direct aerodynamic measurement. The final sweep reproduces the low- and high-drag failure cases.
+
+### 3. Compare fielding and running
+
+The final matrix uses 13 configurations with eight seasons each. The geometry-only hit model produced .3604 BABIP. The empirical hit surface alone produced .3071. The calibrated hybrid produced .2900. Geometry receives 15% of the blend and the empirical surface receives 85%. The hybrid also includes a calibrated range offset, so the comparison measures the joint change. Both single-component runs still apply runner speed, errors and fence checks.
+
+Reducing discretionary advancement to 90% and increasing the extra-base multiplier from .71 to .74 improved the 19-metric loss over the baseline hybrid. These are shared parameters for individual plays. Every game uses the actual simulated results without rescaling final lines or selecting favorable seeds.
+
+### 4. Restore between-player variance
+
+In the first fresh-seed recheck, conservative advancement had loss .2259 and pitcher ERA SD .899. Adding the pitcher's shrunk allowed exit speed and launch angle gave .2373 and .976. Observed ERA SD was 1.093. I selected the latter for its player spread. Larger effects and a foul adjustment offered small, inconsistent gains on different summaries. Parameter exploration stopped at this point. The subsequent rules review kept those parameters fixed. [Complete candidates and scoring](calibrate.py)
+
+### 5. Check rules and rerun
+
+The first look at 2025 produced 4.405 runs per team-game and an individual ERA mean absolute error of .895. A rules review then identified a flaw in treating zero outs as an inning boundary and missing automatic counts. The revised engine tracks the entry inning, distinguishes a new half, handles uncaught-strike eligibility before runner events and adds infield fly, interference and pickoff branches. The 2023 raw sample contained 1,237 automatic balls, including 230 intentional walks, and 163 automatic strikes in 375,309 records. The engine uses separate rates for the clock and intentional walks. The interference rate uses 96 events over 717,945 pitches. Pickoff and balk hazards are approximations conditional on runner occupancy. [Three-batter minimum](https://www.mlb.com/glossary/rules/three-batter-minimum) · [Automatic runner](https://www.mlb.com/glossary/rules/designated-runner) · [MLB rules](https://www.mlb.com/official-information/official-rules)
+
+Both matrices were regenerated after those changes. The final 2024 recheck gave .2541 loss and .986 pitcher ERA SD for the selected model. Conservative running without pitcher contact had .2448 and .920. The fewer-fouls alternative had .2492 and .995. The small differences changed ordering across revisions. Further selection based on 2025 would compromise the holdout. The 2025 results therefore represent a repeated temporal validation after a rules correction, with no fitting on that season.
+
+## Interpretation of the final 50 seasons
+
+The native release simulated 121,500 games and 35,850,176 pitches. The timed runs on this machine took 4.18 and 4.56 seconds including process startup, serialization and reading the results in Python. Individual worker speeds depend on hardware. The browser has a separate timing display. A complete calibration matrix with rechecks uses 369,360 games. [Final calibration](calibration.md) · [Full validation tables](accuracy.md)
+
+The production browser worker completed 25,000 Yankees at Red Sox games with seed 42 and a 10 mph headwind in 4.39 seconds. A full season with that wind took 0.42 seconds. These timings cover the engine call, excluding the first download and chart rendering. The historical comparisons below use the default calm conditions. Rebuilding the training snapshot from the local cache produced an identical SHA-256. The [WebAssembly checks](../tests/wasm.mjs) also matched the native roster, three complete game box scores and the run histogram of a 1,000-game batch.
+
+- **League scoring.** Simulated teams scored 4.395 runs per game versus 4.447, with OPS .710 versus .719. The mean conceals compressed tails. Shutouts occurred in 6.06% versus 6.81%, and 10-run games in 5.96% versus 7.92%. Fixed rosters, shared environments and independent games omit some real variation.
+- **Matchups and identities.** Matched player-season mean absolute errors were .073 OPS for 182 hitters and .903 ERA for 168 pitchers. Correlations were .431 and .227. Club wins missed by 9.23 on average across 30 clubs. Roster turnover between 2023 and 2025 and shrinkage of player effects both limit interpretation as predictions. Club win SD was 9.65 versus 11.50. Hitter K-rate SD was .037 versus .058.
+- **Contact and fielding.** Average launch angle missed by .10° and exit velocity by .37 mph. The pitch mix underuses splitters (2.19% versus 3.24%) and overuses sliders (16.68% versus 14.95%). The simulation produced .784 double plays per defensive game versus .747 and .533 errors versus .504. Nominal positions and a distance-based reach curve cannot capture individual routes or throws.
+- **Rare events.** The engine yielded .572 hitless team-games per thousand versus zero in 2025, and .300 triple plays per thousand versus .617. The observed triple-play total was only three, so a difference of one play moves the reference by .206 per thousand. Sacrifice bunts are underrepresented (.053 versus .115 per team-game). The model only considers them in a restricted set of late-game states.
+- **Uncertainty.** Simulated season intervals describe Monte Carlo variation under the chosen assumptions. They omit parameter uncertainty, data revisions, missing tracking and future rule changes. A single season cannot precisely identify the probability of very rare outcomes. The matched cohort also favors players who continued to receive substantial playing time.
+
+## Player-controlled contact
+
+**Hypothesis.** Sampling the actual swing independently of display rate should preserve impact timing and permit both driven balls and glancing fouls with the same incoming pitch. A frame-end overlap check can miss a grazing collision. The Rust test in [contact.rs](../src/contact.rs) includes a crossing with positive clearance at every millisecond sample. Searching between samples detects it.
+
+**Experiment.** [The WebAssembly regression](../tests/hitting.mjs) uses the first step of seeds 1–125 with rotating team pairs. For the 70 deliveries within the test zone, the on-time centered swing contacted all 70. Aiming 0.06 ft lower increased launch angle in all 70. Across seven additional timing and height combinations per pitch, the solver produced misses, fouls and fair balls. All four handedness pairings occurred. A 24-step sequence mixing swings and takes reproduced its entire event history when automatic play finished the game.
+
+**Limitations.** These are scripted geometry and integration tests. They do not measure human hit rates or validate the collision coefficients against tracking data. An initial transform validation limit rejected some extreme follow-through poses. Sampling the aim limits found cap movement up to 0.262 ft in one millisecond, so the input guard now admits up to 0.35 ft per sample. No simulated exit velocity was targeted by this change.

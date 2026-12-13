@@ -55,7 +55,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff2,webmanifest}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff2,webmanifest,wasm}'],
         navigateFallback: 'index.html',
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         // Never offline-cache the rankings proxy or snapshot — always network.

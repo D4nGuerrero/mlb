@@ -1,0 +1,479 @@
+import * as T from 'three';
+import type { Play, Team, Pitch, Game } from './types';
+import {
+  arrival,
+  clamp,
+  ease,
+  flightDuration,
+  flightRate,
+  flightTime,
+  pocketTime,
+  reachesMitt,
+  release,
+} from './motion';
+import { ballpark, connect, models, v, type V } from './diamond3d';
+import { athlete } from './athlete';
+import { battedPoint, delivery, pitchPoint, receive, rubber, target3d } from './play3d';
+import { basePlan, onBase, progress, runnerPose, waiting } from './baserunning';
+import { firstBase, hitterMotion } from './runner';
+import { groundPlay, groundPoint } from './infield';
+import { defenseFrame, stealFrame, thrownBall } from './defense';
+import { hitterCamera, swingClock } from './hitting';
+import { baseball } from './baseball.ts';
+import { baseballRadius,pitchRotation,motionFor, motionTime, referenceView } from './pitching';
+
+export const cameras = [
+  'Broadcast',
+  'Center field',
+  'Behind plate',
+  'Umpire',
+  'Catcher',
+  'Pitcher',
+  'Pitcher side',
+  'Pitcher only',
+  'Baserunning',
+  'First base',
+  'Third base',
+] as const;
+export type Camera = (typeof cameras)[number];
+export const initialOrbit = { azimuth: -65, elevation: 9, zoom: 1, followHand: false };
+export type Orbit = typeof initialOrbit;
+const warmup: Pitch = {
+  kind: 'Four-seam',
+  mph: 95,
+  spin: 2300,
+  x: 0,
+  z: 2.7,
+  dx: 0,
+  dz: 1.3,
+  call: 'Called strike',
+  flight: null,
+};
+
+function dispose(root: T.Object3D) {
+  const materials = new Set<T.Material>(),
+    geometries = new Set<T.BufferGeometry>();
+  root.traverse((o) => {
+    if (o instanceof T.Mesh) {
+      geometries.add(o.geometry);
+      for (const mat of [o.material].flat()) materials.add(mat);
+    }
+  });
+  geometries.forEach((g) => g.dispose());
+  for (const material of materials) {
+    if ('map' in material && material.map instanceof T.Texture) material.map.dispose();
+    material.dispose();
+  }
+}
+
+export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: Team[]) {
+  const context = canvas.getContext('webgl2', { alpha: false, antialias: true });
+  if (!context) return null;
+  const renderer = new T.WebGLRenderer({ canvas, context, antialias: true });
+  renderer.setSize(1440, 810, false);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = T.PCFShadowMap;
+  const scene = new T.Scene();
+  const lens = new T.PerspectiveCamera(30, 16 / 9, 0.3, 1100);
+  scene.background = new T.Color('#9dceed');
+  scene.fog = new T.Fog('#d2e2ed', 380, 1000);
+  scene.add(new T.HemisphereLight(0xfffaff, 0xffdfcc, 1.96));
+  const sun = new T.DirectionalLight(0xfff9e9, 2.11);
+  sun.position.set(-34, 83, 12);
+  sun.target.position.set(0, 0, -28);
+  sun.castShadow = true;
+  Object.assign(sun.shadow.camera, {
+    left: -36,
+    right: 36,
+    top: 38,
+    bottom: -38,
+    near: 20,
+    far: 180,
+  });
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.mapSize.set(1536, 1536);
+  sun.shadow.normalBias = 0.022;
+  sun.shadow.bias = -0.00013;
+  scene.add(sun, sun.target);
+  const rim = new T.DirectionalLight(0xc8eaff, 0.91);
+  rim.position.set(22, 33, -39);
+  scene.add(rim);
+  const m = models();
+  const fielders = ballpark(scene, m, venue);
+  const model=baseball(scene,()=>renderer.render(scene,lens));
+  const {ball}=model;
+  const trail = Array.from({ length: 9 }, (_, i) => {
+    const segment = m.tube(scene, '#fff5cd', 0.074 * (1 - i / 10));
+    segment.material = new T.MeshBasicMaterial({
+      color: '#fffbd0',
+      transparent: true,
+      opacity: (9 - i) * 0.069,
+      depthWrite: false,
+    });
+    return segment;
+  });
+  const bat = m.tube(scene, '#d19a64', 0.051, 0.112);
+  const barrel = m.tube(scene, '#cf955d', 0.112);
+  const grip = m.tube(scene, '#27202b', 0.061);
+  const knob = m.tube(scene, '#b87541', 0.106);
+  const tip = m.oval(scene, '#cf955d', v(), 0.112, 0.112, 0.112);
+  const band = m.tube(scene, '#432a27', 0.116);
+  const actors = new Map<string, ReturnType<typeof players>>();
+  const runners = new Map<number, ReturnType<typeof athlete>>();
+  const infielders = new Map<number, ReturnType<typeof defense>>();
+  function defense(side: number) {
+    const team = clubs[1 - side];
+    return {
+      infielder: athlete(scene, m, team, side === 1, 'infielder'),
+      baseman: athlete(scene, m, team, side === 1, 'infielder'),
+      official: athlete(scene, m, team, side === 1, 'baseUmpire'),
+    };
+  }
+  function players(side: number, left: boolean, batsLeft: boolean) {
+    const defensive = clubs[1 - side],
+      offense = clubs[side];
+    const pitcher = athlete(scene, m, defensive, side === 1, 'pitcher', left);
+    pitcher.g.position.copy(rubber);
+    const hitter = athlete(scene, m, offense, side === 0, 'hitter', batsLeft);
+    const catcher = athlete(scene, m, defensive, side === 1, 'catcher');
+    const umpire = athlete(scene, m, defensive, side === 1, 'umpire');
+    return { pitcher, hitter, catcher, umpire };
+  }
+
+  function draw(
+    side: number,
+    left: boolean,
+    batsLeft: boolean,
+    event: Play | undefined,
+    time: number,
+    camera: Camera,
+    motion = motionFor(),
+    orbit = initialOrbit,
+    occupied: Game['bases'] = [],
+    hitting: boolean | 'inspect' | 'replay' = false,
+    pitchRate = 1,
+  ) {
+    const key = [side, left, batsLeft].join();
+    if (!actors.has(key)) actors.set(key, players(side, left, batsLeft));
+    for (const [k, group] of actors)
+      for (const player of Object.values(group)) player.g.visible = k === key;
+    const { pitcher, hitter, catcher, umpire } = actors.get(key)!;
+    const p = event?.pitch ?? null;
+    const t = p ? time - arrival(p) : event ? time : -3;
+    const box = hitting && (!p?.flight || t < 0.28);
+    const solo = camera === 'Pitcher only';
+    const play = solo ? undefined : groundPlay(event);
+    const paths = basePlan(event);
+    for (const body of runners.values()) body.g.visible = false;
+    const action = play ? defenseFrame(play, Math.max(0, t)) : undefined;
+    const steal =
+      !solo && p && paths?.focus?.steal ? stealFrame(paths.focus, p, batsLeft, t) : undefined;
+    fielders(clubs[1 - side], p?.flight ?? null, t, play?.zone, solo, !!steal);
+    if ((play || steal) && !infielders.has(side)) infielders.set(side, defense(side));
+    for (const [team, group] of infielders) {
+      for (const player of Object.values(group)) player.g.visible = team === side && !!play;
+    }
+    if (steal) {
+      const { infielder } = infielders.get(side)!;
+      infielder.g.visible = true;
+      infielder.pose(steal.fielder);
+    }
+    if (action) {
+      const { infielder, baseman, official } = infielders.get(side)!;
+      infielder.pose(action.fielder);
+      baseman.g.visible = !!action.first;
+      if (action.first) baseman.pose(action.first);
+      official.pose(action.umpire);
+    }
+    const missed = event?.running === 'Wild pitch' || event?.running === 'Uncaught third strike';
+    const deliveryTime =
+      hitting === true && time > release ? release + (time - release) / pitchRate : time;
+    const pose = delivery(p || solo ? deliveryTime : 0, left, motion);
+    pitcher.pose(pose);
+    for (const item of [hitter.g, catcher.g, umpire.g, bat, barrel, band, grip, knob, tip])
+      item.visible = !solo;
+    ball.visible = false;
+    trail.forEach((s) => (s.visible = false));
+    if (solo) {
+      const a = (orbit.azimuth * Math.PI) / 180,
+        e = (orbit.elevation * Math.PI) / 180;
+      const aim = rubber.clone().add(v(0, 2.93, 0.48 + pose.hip.z * 0.9));
+      const eye = v(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
+      const arm = left ? 1 : 0;
+      if (orbit.followHand) {
+        aim.copy(pose.hands[arm]).lerp(pose.elbows[arm], 0.14).add(rubber);
+      }
+      view(aim.clone().addScaledVector(eye, orbit.followHand ? 5 : 22), aim, 21.6 / orbit.zoom);
+      ball.visible = time >= motionTime(motion.breakFrame, motion) && time <= release + 0.098;
+      ball.scale.setScalar(baseballRadius);
+      if (time < release) ball.position.copy(pose.hands[left ? 1 : 0]).add(rubber);
+      else
+        ball.position.copy(
+          pitchPoint(p ?? warmup, left, (time - release) / flightTime(p ?? warmup), motion),
+        );
+      ball.quaternion.copy(pitchRotation(time,p?.spin??warmup.spin,left,motion));
+      renderer.render(scene, lens);
+      return;
+    }
+    const routes = paths?.routes ?? (event ? [] : waiting(occupied));
+    for (const route of routes) {
+      if (route.from === 0) continue;
+      const id = side * 4 + route.from;
+      if (!runners.has(id)) runners.set(id, athlete(scene, m, clubs[side], side === 0, 'hitter'));
+      const body = runners.get(id)!;
+      const { s } = progress(route, t);
+      body.g.visible = !(route.to === 4 || route.out) || s < route.finish + 1.05;
+      if (body.g.visible) body.pose(runnerPose(route, t));
+    }
+    const batterPath = routes.find((r) => r.from === 0);
+    const batTime = p?.aim ? swingClock(p, time, p.aim.rate ?? 1, hitting === true) : time;
+    const batter = hitterMotion(
+      p,
+      time,
+      batsLeft,
+      event?.result === 'Sacrifice bunt',
+      !!batterPath,
+      batTime,
+    );
+    if (batterPath && !play) batter.pose = onBase(batter.pose, batterPath, t);
+    // A retired batter leaves the scene instead of continuing into right field.
+    if (!batterPath && p?.flight && !play && t > Math.min(4.9, flightDuration(p) + 1))
+      hitter.g.visible = false;
+    const tracking = ease(0.14, 0.94, batter.running);
+    const runner = batter.pose.hip.clone().setY(3.12);
+    hitter.pose(batter.pose);
+    const receiving = steal?.catcher ?? receive(p, time, batsLeft, false, missed);
+    catcher.pose(receiving);
+    umpire.pose(receive(p, time, batsLeft, true, false));
+    umpire.g.visible = camera !== 'Umpire' && camera !== 'Catcher' && camera !== 'Behind plate';
+    catcher.head.visible = camera !== 'Catcher';
+    const batAt = (d: number) => batter.grip.clone().addScaledVector(batter.axis, d);
+    connect(bat, batAt(0.24), batAt(1.85));
+    connect(barrel, batAt(1.85), batAt(2.47));
+    connect(band, batAt(1.83), batAt(1.91));
+    connect(grip, batAt(-0.36), batAt(0.27));
+    connect(knob, batAt(-0.4), batAt(-0.344));
+    tip.position.copy(batAt(2.47));
+    if (box) {
+      hitter.g.visible = hitting === 'inspect';
+      catcher.g.visible = umpire.g.visible = false;
+      const phase = p?.aim ? batTime - arrival(p) - p.aim.offset : 0;
+      for (const item of [bat, barrel, band, grip, knob, tip])
+        item.visible = !!p?.aim && phase >= -0.132 && phase < 0.21;
+    }
+    const cut =
+      (camera === 'Broadcast' || camera === 'Pitcher side') &&
+      p?.flight &&
+      (play ? t > 0.55 : batter.running > 0.62);
+    const throughAir = play && !play.solo && t > play.release && t < play.caught;
+    ball.scale.setScalar(cut ? (play ? (throughAir ? 0.28 : 0.17) : 0.38) : 0.147);
+    if (p) {
+      if (box || (p.controlled && !cut))
+        ball.scale.setScalar(0.121 + 0.086 * (1 - ease(-0.24, -0.025, t)));
+      const received = reachesMitt(p, missed);
+      const held = !steal && received && t >= pocketTime;
+      const followTime = flightRate(p);
+      const trajectory = (dt: number) => {
+        const hit = p.impact;
+        if (dt <= (hit?.time ?? 0))
+          return pitchPoint(p, left, Math.max(0, 1 + dt / flightTime(p)), motion);
+        if (hit) {
+          dt -= hit.time;
+          if (!p.flight) {
+            const point = v(...hit.point).addScaledVector(v(...hit.velocity), dt);
+            point.y = Math.max(0.12, point.y - 16.087 * dt * dt);
+            return point;
+          }
+        }
+        if (steal) {
+          if (dt < pocketTime) return target3d(p).lerp(receiving.hands[1], dt / pocketTime);
+          return dt === t ? steal.ball : steal.throwAt(dt);
+        }
+        if (play && action) {
+          if (dt >= play.pickup && !throughAir) return action.ball;
+          if (dt <= play.pickup) return groundPoint(play, dt);
+          // After the pickup the trail is only visible during the throw.
+          return thrownBall(play, dt);
+        }
+        if (p.flight)
+          return battedPoint(
+            p,
+            Math.min(dt * followTime, p.flight.hang + (p.flight.angle < 9 ? 1.22 : 0)),
+          );
+        if (p.call === 'Foul')
+          return target3d(p).add(v((batsLeft ? 1 : -1) * dt * 48, dt * 57, dt * 49));
+        if (missed || p.call === 'Hit by pitch')
+          return target3d(p).add(v((batsLeft ? -1 : 1) * dt * 9, -dt * 6, dt * 11));
+        return target3d(p).lerp(receiving.hands[1], clamp(dt / pocketTime));
+      };
+      // Near impact, use the actual post-impulse velocity. Ease into the
+      // compressed broadcast flight after the ball separates from the wood.
+      const position = (dt: number) => {
+        const point = trajectory(dt);
+        const hit = p.impact;
+        if (!hit || !p.flight) return point;
+        const age = dt - hit.time;
+        if (age <= 0 || age >= 0.18) return point;
+        const launch = v(...hit.point).addScaledVector(v(...hit.velocity), age);
+        launch.y = Math.max(0.121, launch.y - 16.087 * age * age);
+        return launch.lerp(point, ease(0.024, 0.18, age));
+      };
+      if (time < release) {
+        ball.visible = time >= motionTime(motion.breakFrame, motion);
+        ball.position.copy(pose.hands[left ? 1 : 0]).add(rubber);
+        ball.scale.setScalar(baseballRadius);
+        ball.quaternion.copy(pose.pitchGrip!.rotation);
+      } else if (
+        p.flight ||
+        steal ||
+        (received ? !box || !held : t < (p.call === 'Foul' ? 0.7 : 0.3))
+      ) {
+        ball.visible = true;
+        ball.position.copy(position(t));
+        ball.quaternion.copy(pitchRotation(held?arrival(p)+pocketTime:time,p.spin,left,motion));
+        // Ease into the broadcast enlargement only once clear of the grip.
+        ball.scale.setScalar(T.MathUtils.lerp(baseballRadius,ball.scale.x,ease(0,.045,time-release)));
+        trail.forEach((s, i) => {
+          const dt = cut ? 0.009 : 0.003;
+          if (time - release < (i + 1) * dt) return;
+          if (held) return;
+          if (steal && t > 0 && (t >= steal.caught || t - (i + 1) * dt < steal.release)) return;
+          if (play && t >= play.pickup && (!throughAir || t - (i + 1) * dt < play.release)) return;
+          s.visible = true;
+          connect(s, position(t - i * dt), position(t - (i + 1) * dt));
+        });
+      }
+    }
+    function view(pos: V, aim: V, fov: number) {
+      lens.position.copy(pos);
+      lens.lookAt(aim);
+      lens.fov = fov;
+      lens.updateProjectionMatrix();
+    }
+    const focus = paths?.focus;
+    const redirect = focus?.tag
+      ? focus.start - 0.83
+      : p?.flight
+        ? Math.max(1.14, flightDuration(p))
+        : 0;
+    if (steal && camera === 'Broadcast' && t > 0 && t < steal.release + 0.12) {
+      view(v(16, 6, -14), v(0, 3, 3), 22);
+    } else if (steal && camera === 'Broadcast' && t >= steal.release && t < steal.caught - 0.36) {
+      view(v(26, 24, -15), ball.position, 14);
+      ball.scale.setScalar(0.26);
+    } else if (
+      !play &&
+      focus &&
+      (camera === 'Broadcast' || camera === 'Pitcher side') &&
+      t >= redirect
+    ) {
+      // Frame from the foul side of the path. Follow through a turn without
+      // whipping the camera around the runner as the stride changes direction.
+      const { center, slide, d } = progress(focus, t);
+      const bearing = (Math.PI * d) / 180 + (steal ? 0.44 : 0) - 0.92 * ease(295, 355, d);
+      const offset = v(Math.sin(bearing) * 31, 11, Math.cos(bearing) * 31);
+      const aim = center.setY(2.75 - 1.3 * slide);
+      view(aim.clone().add(offset), aim, 21.5);
+    } else if (
+      play &&
+      action &&
+      (cut || (camera === 'First base' && t > Math.min(3.65, play.caught - 0.29)))
+    ) {
+      const bagShot = t > play.caught - (play.solo ? 0.46 : 0.19) || camera === 'First base';
+      if (bagShot) {
+        // Look along the front edge of the bag. Leave space for the runner
+        // on the home side and the umpire in foul territory.
+        view(firstBase.clone().add(v(27, 16.5, 45)), firstBase.clone().add(v(0.4, 2.83, 0)), 14.5);
+      } else if (!play.solo && t > play.release + 0.045) {
+        const target = ball.position.clone();
+        target.y = Math.max(3.6, target.y - 0.69);
+        view(v(4, 23, 9), target, 14);
+      } else {
+        const anchor = action.fielder.hip.clone().setY(2.55);
+        const gap = t < play.pickup ? anchor.distanceTo(ball.position) : 0;
+        const wide = ease(4, 32, gap);
+        const aim = anchor.clone().lerp(ball.position, 0.5 * wide);
+        const offset = v(play.zone === 3 ? -29 : 17, 13 + 0.41 * gap, 57 + 0.96 * gap);
+        view(aim.clone().add(offset), aim, 10.6 + wide * 8 + gap * 0.36);
+        ball.scale.setScalar(0.17 + 0.18 * wide);
+      }
+    } else if (cut) {
+      const aim = ball.position.clone();
+      aim.y = Math.max(3.5, aim.y);
+      const distance = aim.length();
+      view(v(0, 27, 47), aim, clamp(22 - distance * 0.047, 6.5, 22));
+    } else
+      switch (camera) {
+        case 'Baserunning':
+          view(v(0, 160, 65), v(0, 0, -58), 39);
+          break;
+        case 'Center field':
+          view(v(12.5, 34, -320), v(0, 3.12, -31), 3.4);
+          break;
+        case 'Pitcher side': {
+          const { eye, center, scale } = referenceView(time, left, motion);
+          const aim = center.add(rubber);
+          const distance = 130;
+          view(
+            aim.clone().addScaledVector(eye, distance),
+            aim,
+            (2 * Math.atan(135 / (scale * distance)) * 180) / Math.PI,
+          );
+          break;
+        }
+        case 'Pitcher':
+          view(v(left ? 4.6 : -4.6, 6.25, -74), v(0, 3.27, 0), 7.42);
+          break;
+        case 'First base':
+        case 'Third base':
+          view(
+            v(camera === 'First base' ? 30 : -30, 3.36 + tracking, 8),
+            v(0, 3.49, 1.68).lerp(runner, tracking),
+            17 + 6 * tracking,
+          );
+          break;
+        case 'Behind plate':
+          view(v(batsLeft ? -1 : 1, 7.6, 13), v(0, 3.4, -6.7).lerp(runner, tracking * 0.87), 34);
+          break;
+        case 'Umpire': {
+          // Slot between the inside edge of the plate and the catcher's mask.
+          const eye = umpire.head.position.clone();
+          eye.x += batsLeft ? 0.32 : -0.32;
+          eye.z -= 0.68;
+          eye.y += 0.12 - 0.2 * ease(-0.64, -0.2, t);
+          const rise = p?.flight ? ease(0.08, 0.73, t) : 0;
+          view(eye, v(-0.47 * eye.x, -1.35 + 4.65 * rise, -6).lerp(runner, tracking * 0.42), 66);
+          break;
+        }
+        case 'Catcher': {
+          const eye = catcher.head.position.clone().add(v(0, 0.13, -0.05));
+          view(
+            eye,
+            v(eye.x * 0.5, 0.9 + (p?.flight ? 2.4 * ease(0.08, 0.5, t) : 0), -7).lerp(
+              runner,
+              tracking * 0.42,
+            ),
+            78,
+          );
+          break;
+        }
+        default:
+          view(v(-15.5, 24, -310), v(0, 3.34, -30), 3.04);
+      }
+    if (hitting === 'inspect' && p) {
+      const aim = p.impact ? v(...p.impact.point) : target3d(p);
+      view(aim.clone().add(v(batsLeft ? -3.5 : 3.5, 5.6, 2.8)), aim, 35);
+      trail.forEach((s) => (s.visible = false));
+    } else if (box) lens.copy(hitterCamera);
+    renderer.render(scene, lens);
+  }
+  return {
+    draw,
+    dispose: () => {
+      model.dispose();
+      dispose(scene);
+      sun.shadow.dispose();
+      renderer.dispose();
+    },
+  };
+}

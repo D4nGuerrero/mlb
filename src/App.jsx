@@ -26,7 +26,7 @@ const APIDocs = lazy(() => import('./pages/APIDocs.jsx'));
 const PlayerPage = lazy(() => import('./pages/PlayerPage.jsx'));
 const StatLeaders = lazy(() => import('./pages/StatLeaders.jsx'));
 const Standings = lazy(() => import('./pages/Standings.jsx'));
-const BaseballSimulator = lazy(() => import('./pages/BaseballSimulator.jsx'));
+const BaseballSimulator = lazy(() => import('./features/simulation/Simulator'));
 const TeamPage = lazy(() => import('./pages/TeamPage.jsx'));
 const Debug = lazy(() => import('./pages/Debug.jsx'));
 const ProspectWatch = lazy(() => import('./pages/ProspectWatch.jsx'));

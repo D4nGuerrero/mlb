@@ -2,7 +2,7 @@
 
 **The underground MLB stats command center.**
 
-Live scores. Deep analytics. Game simulation. Real-time everything. All in one sleek React dashboard for the true baseball sicko.
+Live scores. Deep analytics. Real-time everything. All in one sleek React dashboard for the true baseball sicko.
 
 > "Because box scores are for tourists."
 
@@ -18,7 +18,6 @@ MLB Live is a full-featured, production-ready web app that turns the official ML
 - **Deep player & team profiles** with advanced metrics
 - **Stat leaders & standings** that update on the fly
 - **Postseason brackets** for every October since 1903 — pick a series, then open any game in Gameday
-- **Interactive baseball simulator** for what-if scenarios and chaos
 - **Built-in API explorer** so you know exactly where the numbers come from
 
 Private repo. Public ambition.
@@ -35,7 +34,7 @@ Private repo. Public ambition.
 | **Leaders**     | `/leaders`             | Top performers across every meaningful category   |
 | **Standings**   | `/standings`           | Division + Wild Card races with magic numbers     |
 | **Postseason**  | `/postseason/:year`    | Historical October brackets, series, and Gameday  |
-| **Simulator**   | `/simulator`           | Full baseball sim — games, seasons, roster tinkering |
+| **Simulator**   | `/simulator`           | Pitch-by-pitch games, seasons and benchmarks with [the Rust engine](engine/README.md) |
 | **API Docs**    | `/docs`                | Exhaustive MLB Stats API reference + examples     |
 | **Player**      | `/player/:playerId`    | Bio, career splits, xStats, recent form, charts   |
 | **Team**        | `/team/:teamId`        | Roster, standings context, key contributors       |
@@ -85,14 +84,6 @@ Then open `http://localhost:5173` and start digging.
 - Bundled Gameday data assets (see `mlb-atbat-data/`)
 
 No scraping. No bullshit. Just clean, official data.
-
----
-
-## 🤖 The Simulator
-
-The crown jewel. Simulate individual games or full seasons. Tweak rosters. Run Monte Carlo projections. Find out what *should* have happened.
-
-Because sometimes the box score lies.
 
 ---
 
