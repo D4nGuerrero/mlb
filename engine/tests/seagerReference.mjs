@@ -3,7 +3,7 @@ import { v } from '../../src/features/simulation/diamond3d.ts';
 import { batterPose } from '../../src/features/simulation/play3d.ts';
 import { battingMotionFor } from '../../src/features/simulation/batting.ts';
 import { arrival } from '../../src/features/simulation/motion.ts';
-import { armJoints, kneeOf } from '../../src/features/simulation/athlete.ts';
+import { armJoints, kneeOf, hipOf } from '../../src/features/simulation/athlete.ts';
 
 export const fps = 60000 / 1001;
 // Each cut has a separate clock. The three slow-motion ratios are
@@ -130,9 +130,7 @@ export function referenceSwing(t, motion = battingMotionFor(608369)) {
 }
 export function joints(pose) {
   return armJoints(pose).map(({ shoulder, elbow, hand }, i) => {
-    const hip = v(i ? 0.294 : -0.294, -0.119, 0)
-      .applyAxisAngle(v(0, 1, 0), pose.pelvisYaw)
-      .add(pose.hip);
+    const hip = hipOf(pose,i);
     return [hand, elbow, shoulder, hip, kneeOf(pose, i, hip), pose.feet[i]];
   });
 }
