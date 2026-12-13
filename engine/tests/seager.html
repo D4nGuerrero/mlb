@@ -221,9 +221,17 @@
         >Model opacity <input id="opacity" type="range" min="0" max="1" value="0.55" step="0.01"
       /></label>
       <label><input type="checkbox" checked id="chalk" /> Box and plate</label>
-      <label><input type="checkbox" id="joints" /> Joint paths</label>
-      <label><input type="checkbox" id="marks" /> Reference points</label>
+      <label><input type="checkbox" id="joints" /> Model joints</label>
+      <label><input type="checkbox" id="marks" /> Observed landmarks</label>
       <button id="next-mark" hidden>Next marked frame</button>
+      <button id="annotate" aria-pressed="false">Mark footage</button>
+    </section>
+    <section id="annotation-tools" hidden style="display:none">
+      <label>Landmark <select id="landmark"></select></label>
+      <button id="remove-mark">Remove point</button>
+      <button id="export-marks">Export marks</button>
+      <output id="mark-summary"></output>
+      <p style="margin:0">Click the actual player in the main video. Yellow = observed; white = model; pink = projection error.</p>
     </section>
     </div>
     <div id="studio" hidden></div>
@@ -232,15 +240,15 @@
       Open your local 3rd HR.mp4 to compare the motion. The clip stays on this device.
     </p>
     <p>
-      Green lines trace the box and plate. Yellow dots mark the ankles and helmet in the high view
-      and the grip and bat tip in the two close-ups. Camera settings and slow-motion speeds are
-      estimates. Joint paths show the lead side in cyan and the back side in orange. The umpire
+      Green lines trace the box and plate. Yellow dots are observed video landmarks; white circles and pink lines show the model projection and its pixel residual. Camera settings and slow-motion speeds are
+      estimates. Model joints show the lead side in cyan and the back side in orange. The umpire
       camera tracks the chalk. In Compare angles, select a tile to enlarge it. Model-only tiles show
       phases outside that camera's recording.
     </p>
     <script type="module">
       import * as T from 'three';
       import { createSwingStudio } from './swingStudio.mjs';
+      import { createObservations, drawObservations, landmarkNames } from './swingLandmarks.mjs';
       import { battingMotionFor } from '../../src/features/simulation/batting.ts';
       import {
         angles,
@@ -250,7 +258,6 @@
         distortion,
         trackMask,
         fps,
-        landmarks,
         outline,
         referenceSwing,
       } from './seagerReference.mjs';
@@ -313,6 +320,9 @@
       dots.height = 720;
       canvas.after(dots);
       const ctx = dots.getContext('2d');
+      const observations = createObservations();
+      for (const [id,label] of landmarkNames) $('#landmark').add(new Option(label,id));
+      let annotating = false;
       const phases = [
         ['Stance', -0.85],
         ['Load', -0.55],
@@ -327,7 +337,6 @@
       ];
       let angle,
         camera,
-        points,
         phase,
         raf,
         loaded = false;
@@ -396,7 +405,7 @@
         if (lens.isPerspectiveCamera) trackMask(lens, n);
         renderer.render(scene, lens);
       }
-      function comparisons(t, limbs) {
+      function comparisons(t, limbs, swing) {
         for (const { a, tile, clip, overlay, caption, context, lens, lines } of views) {
           tile.hidden = a === angle;
           if (tile.hidden) continue;
@@ -417,6 +426,7 @@
           context.drawImage(canvas, 0, 0, 640, 360);
           lines.clearRect(0, 0, 640, 360);
           if (limbs) drawJoints(lines, lens, limbs);
+          if (show && $('#marks').checked) drawObservations(lines, lens, swing, observations.get(a,index));
           const waiting = show && clip.seeking;
           overlay.style.visibility = lines.canvas.style.visibility = waiting ? 'hidden' : 'visible';
           if (waiting) caption.textContent += ' · seeking…';
@@ -443,27 +453,22 @@
         connect(handle, at(-0.4), at(1.85));
         connect(barrel, at(1.85), at(2.47));
         chalk.visible = $('#chalk').checked;
-        if (comparing) comparisons(t, limbs);
+        if (comparing) comparisons(t, limbs, swing);
         render(camera, n);
         canvas.style.opacity = loaded && available ? $('#opacity').value : 1;
         const pending = loaded && available && video.seeking;
         canvas.style.visibility = dots.style.visibility = pending ? 'hidden' : 'visible';
         $('output').value =
           (available ? 'Frame ' + n + ' · ' + (n / fps).toFixed(3) + ' s' : 'Model only') + ' · ' + Math.round(t * 1000) + ' ms' + (pending ? ' · seeking…' : '');
-        const matches = available ? points.find(([index]) => index === n) : undefined;
-        $('#next-mark').hidden = !points.length || !$('#marks').checked;
+        const markedFrames = observations.frames(angle);
+        $('#next-mark').hidden = !markedFrames.length || !$('#marks').checked;
         ctx.clearRect(0, 0, 1280, 720);
         if (limbs) drawJoints(ctx, camera, limbs);
-        if (matches && $('#marks').checked)
-          for (const pt of matches.slice(1))
-            if (pt) {
-              ctx.beginPath();
-              ctx.arc(...pt, 3.5, 0, Math.PI * 2);
-              ctx.fillStyle = '#ffda3b';
-              ctx.fill();
-              ctx.strokeStyle = '#151008';
-              ctx.stroke();
-            }
+        const observed = available ? observations.get(angle,n) : {};
+        const error = $('#marks').checked && available ? drawObservations(ctx,camera,swing,observed) : {count:0,rms:0};
+        $('#mark-summary').value = error.count ? error.count + ' points · ' + error.rms.toFixed(1) + ' px RMS' : 'No marked points';
+        $('#remove-mark').disabled = !loaded || !available || pending || !observed[$('#landmark').value];
+        dots.style.cursor = annotating && loaded && available && !pending ? 'crosshair' : '';
         for (const [i, b] of [...$('#phases').children].entries()) {
           const f = toFrame(phases[i][1]);
           b.disabled = f < angle.start || f > angle.end;
@@ -491,9 +496,7 @@
         camera = views[choose.selectedIndex].lens;
         frame.min = angle.start;
         frame.max = angle.end;
-        points = landmarks(angle);
         $('#detail').hidden = angle !== angles[0] && !angle.crop;
-        $('#marks').disabled = !points.length;
         crop($('main'), angle, $('#detail').getAttribute('aria-pressed') === 'true');
         const target = toFrame(old);
         // Changing the primary angle keeps subframe pose time. Only its
@@ -555,8 +558,37 @@
       frame.oninput = () => seek(frame.valueAsNumber);
       $('#prev').onclick = () => seek(frame.valueAsNumber - 1);
       $('#next').onclick = () => seek(frame.valueAsNumber + 1);
-      $('#next-mark').onclick = () =>
-        seek((points.find(([index]) => index > frame.valueAsNumber) ?? points[0])[0]);
+      $('#next-mark').onclick = () => {
+        const marked = observations.frames(angle);
+        if (marked.length) seek(marked.find(n=>n>frame.valueAsNumber) ?? marked[0]);
+      };
+      $('#annotate').onclick = () => {
+        stop();
+        annotating = !annotating;
+        $('#annotate').setAttribute('aria-pressed',String(annotating));
+        $('#annotation-tools').hidden = !annotating;
+        $('#annotation-tools').style.display = annotating ? 'flex' : 'none';
+        if (annotating) $('#marks').checked = true;
+        paint();
+      };
+      $('#landmark').onchange = paint;
+      dots.addEventListener('click',e=>{
+        if(!annotating||!loaded||video.hidden||video.seeking)return;
+        stop();
+        const rect=dots.getBoundingClientRect();
+        const p=[(e.clientX-rect.left)/rect.width*1280,(e.clientY-rect.top)/rect.height*720].map(x=>Math.round(x*10)/10);
+        if(!observations.set(angle,frame.valueAsNumber,$('#landmark').value,p)) $('#status').textContent='Point stored for this session; browser storage unavailable or point outside frame.';
+        $('#marks').checked=true;paint();
+      });
+      $('#remove-mark').onclick=()=>{
+        if(!loaded||video.hidden||video.seeking)return;
+        observations.set(angle,frame.valueAsNumber,$('#landmark').value,null);paint();
+      };
+      $('#export-marks').onclick=()=>{
+        const url=URL.createObjectURL(new Blob([observations.exportData()],{type:'application/json'}));
+        const a=document.createElement('a');a.href=url;a.download='seager-observations.json';a.click();
+        setTimeout(()=>URL.revokeObjectURL(url),1000);
+      };
       $('#detail').onclick = (e) => {
         e.currentTarget.setAttribute('aria-pressed', String($('main').classList.toggle('detail')));
       };
