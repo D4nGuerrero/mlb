@@ -5,7 +5,10 @@ import { athlete, armJoints, torsoRotation } from '../../src/features/simulation
 import { connect, models, v } from '../../src/features/simulation/diamond3d.ts';
 import { poseKey } from '../../src/features/simulation/batting.ts';
 import { sample } from '../../src/features/simulation/play3d.ts';
-import { TRACKS, copyMotion, keyTime, keyIndex, canEdit, upsertKey, deleteKey, validateMotion,
+import { rigFrames } from '../../src/features/simulation/poseRig.ts';
+import { RIG_PARTS, RIG_TRACKS, rigKey, isRigTrack, rigValues } from '../../src/features/simulation/rigData.mjs';
+import { referenceSwing } from './seagerReference.mjs';
+import { TRACKS, ALL_TRACKS, trackRows, copyMotion, keyTime, keyIndex, canEdit, upsertKey, deleteKey, validateMotion,
   sourceText, displayValue, rawValue, mirroredYawDelta, mirroredPositionDelta } from './swingStudioData.mjs';
 
 const STORAGE = 'mlb.swing-studio.seager.v1';
@@ -13,8 +16,10 @@ const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const wrap = n => Math.atan2(Math.sin(n), Math.cos(n));
 const cubic = new Set(['barrel', 'launch', 'follow']);
 function valuesAt(motion, track, t) {
-  const key = motion[track][keyIndex(motion[track], t)];
-  return key ? key.slice(1) : (cubic.has(track) ? sample(t, motion[track]) : poseKey(motion[track], t)).toArray();
+  const rows=trackRows(motion,track);
+  if(isRigTrack(track))return rigValues(rows,t);
+  const key = rows[keyIndex(rows, t)];
+  return key ? key.slice(1) : (cubic.has(track) ? sample(t, rows) : poseKey(rows, t)).toArray();
 }
 function download(name, content, type) {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -59,6 +64,27 @@ function makeViewport(host, select, start, change, end) {
     const mesh = new T.Mesh(new T.SphereGeometry(.095,12,8), new T.MeshBasicMaterial({color,depthTest:false}));
     mesh.renderOrder=2; mesh.userData.target=name; scene.add(mesh); markers[name]=mesh;
   }
+  const rigMarkers={}, rigAxes={};
+  for(const [name] of RIG_PARTS){
+    const color=name.startsWith('right')?0x51eaff:name.startsWith('left')?0xff9349:name==='bat'?0xf9d161:0xb7c9e2;
+    const marker=new T.Mesh(new T.SphereGeometry(.085,12,8),new T.MeshBasicMaterial({color,depthTest:false}));
+    marker.renderOrder=3;marker.userData.target='rig:'+name;scene.add(marker);rigMarkers[name]=marker;
+    const axes=new T.AxesHelper(.38);scene.add(axes);rigAxes[name]=axes;
+  }
+  const ghostGroup=new T.Group();scene.add(ghostGroup);
+  const edges=[['pelvis','chest'],['chest','head'],['chest','rightShoulder'],['chest','leftShoulder'],
+    ['pelvis','rightHip'],['pelvis','leftHip'],...['right','left'].flatMap(side=>[
+      [side+'Shoulder',side+'Elbow'],[side+'Elbow',side+'Wrist'],[side+'Hip',side+'Knee'],[side+'Knee',side+'Ankle']
+    ])];
+  function drawGhosts(ghosts){
+    for(const child of [...ghostGroup.children]){child.geometry.dispose();child.material.dispose();ghostGroup.remove(child);}
+    for(const [swing,color] of ghosts){
+      const f=rigFrames(swing).frames, pts=edges.flatMap(([a,b])=>[f[a].position,f[b].position]);
+      pts.push(swing.grip,swing.grip.clone().addScaledVector(swing.axis,2.47));
+      const line=new T.LineSegments(new T.BufferGeometry().setFromPoints(pts),new T.LineBasicMaterial({color,transparent:true,opacity:.45,depthTest:false}));
+      ghostGroup.add(line);
+    }
+  }
   const render = () => renderer.render(scene,camera);
   function preset(name) {
     const offsets = { Orbit:v(8,5,8), Top:v(0,11,.001), Front:v(0,1,-12), Side:v(12,1,0) };
@@ -77,7 +103,7 @@ function makeViewport(host, select, start, change, end) {
     if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>4||gizmo.dragging||gizmo.axis)return;
     const rect=renderer.domElement.getBoundingClientRect();
     ray.setFromCamera(new T.Vector2((e.clientX-rect.left)/rect.width*2-1,1-(e.clientY-rect.top)/rect.height*2),camera);
-    const hit=ray.intersectObjects(Object.values(markers))[0];
+    const hit=ray.intersectObjects([...Object.values(markers),...Object.values(rigMarkers)].filter(m=>m.visible))[0];
     if(hit)select(hit.object.userData.target);
   });
   const resize = () => {
@@ -87,17 +113,36 @@ function makeViewport(host, select, start, change, end) {
   };
   const observer=new ResizeObserver(resize); observer.observe(host);
   preset('Orbit');
-  function update(result, track, component, editable, dragging) {
+  function update(result, track, component, editable, dragging, options) {
     const {pose,grip,axis}=result;
     player.pose(pose);
     const at=d=>grip.clone().addScaledVector(axis,d);
     connect(handle,at(-.4),at(1.85)); connect(barrel,at(1.85),at(2.47));
-    pelvisAxes.position.copy(pose.hip); pelvisAxes.rotation.set(0,pose.pelvisYaw,0);
+    pelvisAxes.position.copy(pose.hip); pelvisAxes.quaternion.copy(rigFrames(result).frames.pelvis.rotation);
     chestAxes.position.copy(pose.shoulders); chestAxes.quaternion.copy(torsoRotation(pose));
     const arms=armJoints(pose);
     const positions={hips:pose.hip,chest:pose.shoulders,leadFoot:pose.feet[0],grip,barrel:at(2.47),leadElbow:arms[0].elbow,rearElbow:arms[1].elbow};
     for(const [name,p] of Object.entries(positions))markers[name].position.copy(p);
-    if(!dragging){
+    const anatomy=isRigTrack(track),frames=rigFrames(result).frames;
+    for(const [name,marker] of Object.entries(markers))marker.visible=!anatomy;
+    pelvisAxes.visible=chestAxes.visible=!anatomy;
+    for(const [name,marker] of Object.entries(rigMarkers)){
+      marker.visible=anatomy;
+      marker.position.copy(frames[name].position);
+      marker.scale.setScalar(anatomy&&RIG_TRACKS[track].part===name?1.4:1);
+      rigAxes[name].visible=anatomy&&(options.axes||RIG_TRACKS[track].part===name);
+      rigAxes[name].position.copy(frames[name].position);rigAxes[name].quaternion.copy(frames[name].rotation);
+    }
+    drawGhosts(options.ghosts);
+    if(!dragging&&anatomy){
+      const meta=RIG_TRACKS[track], f=frames[meta.part];
+      if(editable){
+        anchor.position.copy(f.position);
+        anchor.quaternion.copy(meta.mode==='move'?f.parentRotation:f.rotation);
+        gizmo.setMode(meta.mode==='move'?'translate':'rotate');gizmo.setSpace(options.space);
+        gizmo.showX=gizmo.showY=gizmo.showZ=true;gizmo.attach(anchor);
+      }else gizmo.detach();
+    }else if(!dragging){
       const translate=['hips','leadFoot','gather','launch','follow','leadElbow','rearElbow'].includes(track);
       const rotate=(track==='turns'&&component<2)||track==='barrel';
       if(editable&&(translate||rotate)){
@@ -124,17 +169,22 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
     '<div class="studio-heading"><strong>Pose inspector</strong><output data-time></output></div>',
     '<div class="studio-viewport" data-viewport></div>',
     '<div class="studio-toolbar" data-presets><button>Orbit</button><button>Top</button><button>Front</button><button>Side</button></div>',
-    '<label class="studio-label">Motion track <select data-track></select></label>',
+    '<div class="studio-toolbar"><button data-anatomy aria-pressed="true">Body parts</button><button data-procedural aria-pressed="false">Motion tracks</button></div>',
+    '<div data-anatomy-controls><label class="studio-label">Body part <select data-part></select></label>',
+    '<div class="studio-toolbar"><button data-move>Move</button><button data-rotate>Rotate</button><label>Gizmo <select data-space><option value="local">Local</option><option value="world">World</option></select></label></div>',
+    '<div class="studio-locks"><label><input type="checkbox" data-lock="hands"> Lock grip positions</label><label><input type="checkbox" data-lock="rightFoot"> Lock right foot position</label><label><input type="checkbox" data-lock="leftFoot"> Lock left foot position</label></div>',
+    '<div class="studio-locks"><label><input type="checkbox" data-axes> All joint axes</label><label><input type="checkbox" data-ghosts> Adjacent key ghosts</label></div></div>',
+    '<label class="studio-label" data-procedural-controls hidden>Motion track <select data-track></select></label>',
     '<div data-fields></div>',
     '<div class="studio-toolbar"><button data-insert>+ Key</button><button data-delete>Delete key</button><button data-reset>Reset track</button></div>',
-    '<p class="studio-help" data-hint></p>',
+    '<button data-zero hidden>Zero this correction</button><p class="studio-help" data-hint></p><p class="studio-help studio-warning" data-warning></p>',
     '<div class="studio-toolbar"><button data-undo>Undo</button><button data-redo>Redo</button><button data-reset-all>Reset swing</button></div>',
     '<div class="studio-toolbar"><button data-save>Save to source…</button><button data-export>Export JSON</button><button data-copy>Copy TS</button><label class="file">Import JSON<input data-import type="file" accept=".json,application/json"></label></div>',
     '<p role="status" class="studio-status" data-status></p>',
-    '<p class="studio-help">Values are canonical right-handed coordinates; the preview mirrors them for Seager. Grip and elbow handles are approximate targets, not independent joints.</p>',
+    '<p class="studio-help">Body-part offsets are relative to the baseline pose, in local joint axes. Free translation may change segment lengths. Locks use IK to hold endpoints; turn them off for unrestricted FK. Motion tracks remain canonical right-handed.</p>',
     '</aside><div class="studio-timeline" aria-label="Animation keyframes" data-timeline></div>'
   ].join('');
-  let motion=copyMotion(initial), undo=[], redo=[], track='turns', component=0, time=0, result;
+  let motion=copyMotion(initial), undo=[], redo=[], track=rigKey('pelvis','rotate'), component=0, time=0, result;
   let drag=null, sliderStart=null, active=false, timelineDirty=true;
   const status=message=>{$('[data-status]').textContent=message;};
   try {
@@ -157,20 +207,36 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
   }
   function edit(values,base=motion,record=true){
     const next=copyMotion(base);
-    const fields=TRACKS[track].fields;
+    const fields=ALL_TRACKS[track].fields;
     const safe=values.map((n,i)=>Number(clamp(n,fields[i][2],fields[i][3]).toFixed(6)));
     try{upsertKey(next,track,time,safe);setMotion(next,{record});return true;}
     catch(e){status(e.message);return false;}
   }
   const selectTrack=$('[data-track]');
   for(const [name,meta] of Object.entries(TRACKS))selectTrack.add(new Option(meta.label,name));
-  selectTrack.value=track;
+  selectTrack.value='turns';
+  const selectPart=$('[data-part]');
+  for(const [name,label] of RIG_PARTS)selectPart.add(new Option(label,name));
+  let part='pelvis', mode='rotate', proceduralTrack='turns';
   function select(name){
     pause();
+    if(name.startsWith('rig:'))name=rigKey(name.slice(4),mode);
+    if(isRigTrack(name)){
+      track=name;part=RIG_TRACKS[name].part;mode=RIG_TRACKS[name].mode;
+      selectPart.value=part;
+    }else{
     if(name==='grip')name=time<0?(time<=motion.gather.at(-1)[0]?'gather':'launch'):'follow';
     component=name==='chest'?1:0;
     track=name==='chest'?'turns':name;
-    selectTrack.value=track;
+    selectTrack.value=track;proceduralTrack=track;
+    }
+    const anatomy=isRigTrack(track);
+    $('[data-anatomy]').setAttribute('aria-pressed',String(anatomy));
+    $('[data-procedural]').setAttribute('aria-pressed',String(!anatomy));
+    $('[data-anatomy-controls]').hidden=!anatomy;
+    $('[data-procedural-controls]').hidden=anatomy;
+    $('[data-move]').setAttribute('aria-pressed',String(mode==='move'));
+    $('[data-rotate]').setAttribute('aria-pressed',String(mode==='rotate'));
     timelineDirty=true;buildFields();refresh();
   }
   const viewport=makeViewport($('[data-viewport]'),select,
@@ -178,11 +244,25 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
       if(!canEdit(motion,track,time))return;
       pause();
       drag={before:copyMotion(motion),values:valuesAt(motion,track,time),start:anchor.position.clone(),axis:result.axis.clone()};
+      if(isRigTrack(track)){
+        const f=rigFrames(result).frames[RIG_TRACKS[track].part];
+        drag.basis=f.parentRotation.clone();drag.startRotation=anchor.quaternion.clone();
+      }
     },
     anchor=>{
       if(!drag)return;
       const values=drag.values.slice();
-      if(track==='turns'){
+      if(isRigTrack(track)){
+        if(RIG_TRACKS[track].mode==='move'){
+          const delta=anchor.position.clone().sub(drag.start).applyQuaternion(drag.basis.clone().invert()).toArray();
+          for(let i=0;i<3;i++)values[i]+=delta[i];
+        }else{
+          const old=new T.Quaternion().setFromEuler(new T.Euler(...drag.values.map(T.MathUtils.degToRad),'XYZ'));
+          const correction=old.multiply(drag.startRotation.clone().invert().multiply(anchor.quaternion));
+          const e=new T.Euler().setFromQuaternion(correction,'XYZ');
+          [values[0],values[1],values[2]]=[e.x,e.y,e.z].map(T.MathUtils.radToDeg);
+        }
+      }else if(track==='turns'){
         const q=anchor.quaternion;
         values[component]+=mirroredYawDelta(2*Math.atan2(q.y,q.w));
       }else if(track==='barrel'){
@@ -202,9 +282,18 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
     });
   $('[data-presets]').addEventListener('click',e=>{if(e.target.tagName==='BUTTON')viewport.preset(e.target.textContent);});
   selectTrack.onchange=()=>select(selectTrack.value);
+  selectPart.onchange=()=>select(rigKey(selectPart.value,mode));
+  $('[data-anatomy]').onclick=()=>select(rigKey(part,mode));
+  $('[data-procedural]').onclick=()=>select(proceduralTrack);
+  $('[data-move]').onclick=()=>select(rigKey(part,'move'));
+  $('[data-rotate]').onclick=()=>select(rigKey(part,'rotate'));
+  $('[data-space]').onchange=refresh;$('[data-axes]').onchange=refresh;$('[data-ghosts]').onchange=refresh;
+  for(const box of root.querySelectorAll('[data-lock]'))box.onchange=()=>{
+    pause();const next=copyMotion(motion);(next.rigLocks??={})[box.dataset.lock]=box.checked;setMotion(next);
+  };
   function buildFields(){
     const host=$('[data-fields]');host.replaceChildren();
-    TRACKS[track].fields.forEach(([label,unit,min,max,step],i)=>{
+    ALL_TRACKS[track].fields.forEach(([label,unit,min,max,step],i)=>{
       if(unit==='none')return;
       const row=document.createElement('div');row.className='studio-field';
       const heading=document.createElement('label');
@@ -241,13 +330,14 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
       const tick=document.createElement('span');tick.style.left=((t+1)/2*100)+'%';tick.textContent=Math.round(t*1000);ruler.append(tick);
     }
     header.append(ruler);host.append(header);
-    for(const [name,meta] of Object.entries(TRACKS)){
+    const shown=isRigTrack(track)?Object.entries(RIG_TRACKS).filter(([name,meta])=>name===track||meta.part===part||trackRows(motion,name).length):Object.entries(TRACKS);
+    for(const [name,meta] of shown){
       const row=document.createElement('div');row.className='studio-track-row';
       const label=document.createElement('button');label.textContent=meta.label;label.onclick=()=>select(name);
       label.setAttribute('aria-pressed',String(name===track));row.append(label);
       const lane=document.createElement('div');lane.className='studio-lane';
       const contact=document.createElement('i');contact.className='studio-contact';lane.append(contact);
-      for(const key of motion[name]){
+      for(const key of trackRows(motion,name)){
         const b=document.createElement('button');b.className='studio-key';
         b.style.left=clamp((key[0]+1)/2*100,0,100)+'%';b.title=meta.label+' · '+Math.round(key[0]*1000)+' ms';
         b.setAttribute('aria-label',b.title);b.dataset.time=key[0];b.dataset.track=name;
@@ -261,17 +351,22 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
   function refresh(){
     if(!active||!result)return;
     const t=keyTime(time), editable=canEdit(motion,track,t);
-    const index=keyIndex(motion[track],t),values=valuesAt(motion,track,t);
+    const index=keyIndex(trackRows(motion,track),t),values=valuesAt(motion,track,t);
     $('[data-time]').textContent=Math.round(t*1000)+' ms · '+(index>=0?'key':'interpolated');
     for(const input of root.querySelectorAll('[data-field]')){
-      const i=Number(input.dataset.field),unit=TRACKS[track].fields[i][1];
+      const i=Number(input.dataset.field),unit=ALL_TRACKS[track].fields[i][1];
       if(document.activeElement!==input||input.type==='range')input.value=Number(displayValue(values[i],unit).toFixed(3));
       input.disabled=!editable;
     }
     $('[data-insert]').disabled=!editable||index>=0;
     $('[data-delete]').disabled=index<0||!editable||!deleteKey(copyMotion(motion),track,t);
     $('[data-undo]').disabled=!undo.length;$('[data-redo]').disabled=!redo.length;
-    $('[data-hint]').textContent=!editable?'This phase is solver-controlled or outside this track. Select another track or time.':
+    const anatomy=isRigTrack(track);
+    $('[data-zero]').hidden=!anatomy;
+    $('[data-zero]').disabled=!editable;
+    for(const box of root.querySelectorAll('[data-lock]'))box.checked=!!motion.rigLocks?.[box.dataset.lock];
+    $('[data-warning]').textContent=result.pose.rig?.warnings.join(' · ')||'';
+    $('[data-hint]').textContent=anatomy?(RIG_TRACKS[track].mode==='rotate'?'Local XYZ rotation offsets from the procedural pose. Child joints follow.':'Local XYZ position offsets. Descendants follow; free movement can change segment lengths.') : !editable?'This phase is solver-controlled or outside this track. Select another track or time.':
       track==='turns'?'Focus pelvis or chest yaw to rotate it in 3D. Rear foot pivot is a percentage.':
       track==='barrel'?'Rotate the bat direction at the grip. Contact remains locked to the pitch.':
       track.includes('Elbow')?'Adjust bend hints; the IK solver determines the rendered elbow.':
@@ -279,7 +374,13 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
     if(timelineDirty)drawTimeline();
     for(const c of root.querySelectorAll('.studio-cursor'))c.style.left=clamp((t+1)/2*100,0,100)+'%';
     for(const b of root.querySelectorAll('.studio-key'))b.classList.toggle('selected',b.dataset.track===track&&Math.abs(Number(b.dataset.time)-t)<.000001);
-    viewport.update(result,track,component,editable,!!drag);
+    const ghosts=[];
+    if($('[data-ghosts]').checked&&anatomy){
+      const rows=trackRows(motion,track), prev=rows.filter(k=>k[0]<t-.000001).at(-1),next=rows.find(k=>k[0]>t+.000001);
+      if(prev)ghosts.push([referenceSwing(prev[0],motion),0x51eaff]);
+      if(next)ghosts.push([referenceSwing(next[0],motion),0xff9349]);
+    }
+    viewport.update(result,track,component,editable,!!drag,{space:$('[data-space]').value,axes:$('[data-axes]').checked,ghosts});
   }
   function applyHistory(from,to){
     if(!from.length)return;pause();to.push(motion);motion=from.pop();timelineDirty=true;persist();onChange();
@@ -288,7 +389,8 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
   $('[data-redo]').onclick=()=>applyHistory(redo,undo);
   $('[data-insert]').onclick=()=>{pause();edit(valuesAt(motion,track,time));};
   $('[data-delete]').onclick=()=>{pause();const next=copyMotion(motion);if(deleteKey(next,track,time))setMotion(next);};
-  $('[data-reset]').onclick=()=>{pause();const next=copyMotion(motion);next[track]=copyMotion(initial[track]);try{setMotion(next);}catch(e){status(e.message);}};
+  $('[data-zero]').onclick=()=>{pause();edit([0,0,0]);};
+  $('[data-reset]').onclick=()=>{pause();const next=copyMotion(motion);if(isRigTrack(track)){next.rig??={};if(initial.rig?.[track])next.rig[track]=copyMotion(initial.rig[track]);else delete next.rig[track];}else next[track]=copyMotion(initial[track]);try{setMotion(next);}catch(e){status(e.message);}};
   $('[data-reset-all]').onclick=()=>{if(confirm('Reset all motion tracks to the loaded source? You can undo this.')){pause();setMotion(initial);}};
   $('[data-export]').onclick=()=>download('corey-seager.json',JSON.stringify(motion,null,2)+'\n','application/json');
   $('[data-copy]').onclick=async()=>{
@@ -314,7 +416,7 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();applyHistory(e.shiftKey?redo:undo,e.shiftKey?undo:redo);}
     if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();$('[data-save]').click();}
   });
-  buildFields();
+  select(track);
   return {
     get motion(){return motion;},
     setActive(value){active=value;root.hidden=!value;if(value){viewport.resize();refresh();}},
