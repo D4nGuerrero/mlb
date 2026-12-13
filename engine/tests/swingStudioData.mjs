@@ -320,7 +320,7 @@ export function keyTime(t){return Math.round(t*1e6)/1e6;}
 export function keyIndex(keys,t){return keys.findIndex(k=>Math.abs(k[0]-t)<0.0000005);}
 
 export function canEdit(m,track,t){
- if(!Number.isFinite(t)||t < -2||t>2)return false;
+ if(!Number.isFinite(t)||t < -1||t>1)return false;
  if(track==="gather")return t<=m.gather.at(-1)[0];
  if(track==="launch")return t>m.gather.at(-1)[0]&&t<0;
  if(track==="follow")return t>0;
@@ -354,14 +354,14 @@ export function validateMotion(m){
   if(!Array.isArray(rows)||rows.length<1||rows.length>2000)throw Error("Invalid track: "+name);
   for(let i=0;i<rows.length;i++){
    const row=rows[i];
-   if(!Array.isArray(row)||row.length!==4||!row.every(Number.isFinite)||Math.abs(row[0])>2||(i&&row[0]-rows[i-1][0]<0.0000005))throw Error("Invalid or duplicate key in "+name);
+   if(!Array.isArray(row)||row.length!==4||!row.every(Number.isFinite)||Math.abs(row[0])>1||(i&&row[0]-rows[i-1][0]<0.0000005))throw Error("Invalid or duplicate key in "+name);
    for(let j=0;j<3;j++){const [, ,min,max]=meta.fields[j];if(row[j+1]<min-1e-8||row[j+1]>max+1e-8)throw Error("Out-of-range value in "+name);}
   }
  }
  if(m.launch[0][0]<=m.gather.at(-1)[0]||m.launch.at(-1)[0]>=0||m.follow[0][0]<=0||m.leadPivot[0][0]!==0||m.leadFoot.at(-1)[0]>=0)throw Error("Invalid swing phase boundaries.");
  const contact=m.barrel.find(k=>k[0]===0);
  if(!contact||contact.slice(1).some(x=>x!==0))throw Error("Keep the barrel contact key fixed at zero.");
- return copyMotion(m);
+ return copyMotion({name:m.name,hand:m.hand,height:m.height,rearToe:m.rearToe,...Object.fromEntries(Object.keys(TRACKS).map(name=>[name,m[name]]))});
 }
 
 export function sourceText(m){return "import type { BattingMotion } from '../batting.ts';\n\n// Canonical right-handed coordinates; reflected by batterPose for left-handed swings.\nexport const seager: BattingMotion = "+JSON.stringify(validateMotion(m),null,2)+";\n";}
