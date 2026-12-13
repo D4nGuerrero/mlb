@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { rigValues } from '../../src/features/simulation/rigData.mjs';
 import assert from 'node:assert/strict';
-import { TRACKS, copyMotion, keyIndex, upsertKey, deleteKey, validateMotion, sourceText, displayValue, rawValue, mirroredYawDelta, mirroredPositionDelta } from './swingStudioData.mjs';
+import { trackRows, TRACKS, copyMotion, keyIndex, upsertKey, deleteKey, validateMotion, sourceText, displayValue, rawValue, mirroredYawDelta, mirroredPositionDelta } from './swingStudioData.mjs';
 const fixture = () => {
   const m = { name: 'Corey Seager', hand: 'L', height: 6.3, rearToe: 3.4 };
   for (const name of Object.keys(TRACKS)) m[name] = [[-0.5, ...TRACKS[name].fields.map(([, ,lo,hi]) => (lo+hi)/2)]];
@@ -29,4 +30,22 @@ test('validated source round trips, drafts are isolated, malformed input rejecte
  const m=fixture(); assert.deepEqual(validateMotion(m),m); assert.notEqual(copyMotion(m).hips,m.hips);
  assert.ok(sourceText(m).includes('export const seager: BattingMotion'));
  m.hips.push(m.hips[0]); assert.throws(()=>validateMotion(m));
+});
+
+
+test('anatomical keys survive save and can be deleted',()=>{
+ const m=fixture();upsertKey(m,'rightWrist:rotate',-.1,[10,25,-5]);m.rigLocks={hands:true,ikTargets:true};
+ const saved=validateMotion(m);assert.deepEqual(saved.rig['rightWrist:rotate'],[[-.1,10,25,-5]]);
+ assert.ok(sourceText(saved).includes('rightWrist:rotate'));assert.equal(saved.rigLocks.ikTargets,true);
+ assert.equal(deleteKey(saved,'rightWrist:rotate',-.1),true);assert.equal(trackRows(saved,'rightWrist:rotate').length,0);
+});
+test('sparse correction returns smoothly to baseline',()=>{
+ const rows=[[0,10,20,30]];
+ assert.deepEqual(rigValues(rows,0),[10,20,30]);assert.deepEqual(rigValues(rows,-.09),[0,0,0]);
+ assert.ok(Math.abs(rigValues(rows,.04)[0]-5)<1e-10);assert.deepEqual(rigValues(rows,.09),[0,0,0]);
+});
+test('invalid anatomical track, lock and key are rejected',()=>{
+ const m=fixture();m.rig={'not-a-joint':[[0,0,0,0]]};assert.throws(()=>validateMotion(m));
+ m.rig={'head:rotate':[[0,0,0,200]]};assert.throws(()=>validateMotion(m));
+ m.rig={};m.rigLocks={bad:true};assert.throws(()=>validateMotion(m));
 });
