@@ -1,4 +1,5 @@
 import { Euler } from 'three';
+import { applyRig } from './poseRig.ts';
 import { battingMotionFor, poseKey, type BattingMotion } from './batting.ts';
 import { batSlope, sampleStick } from './stick.ts';
 import type { Pitch } from './types';
@@ -286,7 +287,10 @@ export function batterPose(
     pose.shoePitch?.reverse();
     pose.shoeRoll = [pivot.z, 0];
   }
-  return { pose, grip, axis };
+  const swingPose = { pose, grip, axis };
+  // Overrides are calibrated for the named player's batting side. Keep the
+  // opposite-side fallback and non-swing actions procedural.
+  return full && left === (motion.hand === 'L') ? applyRig(swingPose, motion.rig, motion.rigLocks, t) : swingPose;
 }
 
 export function receive(
