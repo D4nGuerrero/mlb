@@ -18,7 +18,7 @@ import { basePlan, onBase, progress, runnerPose, waiting } from './baserunning';
 import { firstBase, hitterMotion } from './runner';
 import { groundPlay, groundPoint } from './infield';
 import { defenseFrame, stealFrame, thrownBall } from './defense';
-import { hitterCamera, swingClock } from './hitting';
+import { hitterCamera, swingClock, useAimCamera } from './hitting';
 import { baseball } from './baseball.ts';
 import { baseballRadius,pitchRotation,motionFor, motionTime, referenceView } from './pitching';
 
@@ -162,6 +162,7 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     occupied: Game['bases'] = [],
     hitting: boolean | 'inspect' | 'replay' = false,
     pitchRate = 1,
+    hitterLens: 'plate' | 'eyes' | 'catcher' = 'plate',
   ) {
     const key = [side, left, batsLeft].join();
     if (!actors.has(key)) actors.set(key, players(side, left, batsLeft));
@@ -264,9 +265,15 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     connect(grip, batAt(-0.36), batAt(0.27));
     connect(knob, batAt(-0.4), batAt(-0.344));
     tip.position.copy(batAt(2.47));
+    hitter.head.visible = true;
+    const eyes = hitterLens === 'eyes';
+    const catcherLens = hitterLens === 'catcher';
     if (box) {
-      hitter.g.visible = hitting === 'inspect';
-      catcher.g.visible = umpire.g.visible = false;
+      hitter.g.visible = hitting === 'inspect' || eyes || catcherLens;
+      if (eyes) hitter.head.visible = false;
+      umpire.g.visible = false;
+      catcher.g.visible = catcherLens;
+      if (catcherLens) catcher.head.visible = false;
       const phase = p?.aim ? batTime - arrival(p) - p.aim.offset : 0;
       for (const item of [bat, barrel, band, grip, knob, tip])
         item.visible = !!p?.aim && phase >= -0.132 && phase < 0.21;
@@ -366,6 +373,7 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       : p?.flight
         ? Math.max(1.14, flightDuration(p))
         : 0;
+    lens.near = 0.3;
     if (steal && camera === 'Broadcast' && t > 0 && t < steal.release + 0.12) {
       view(v(16, 6, -14), v(0, 3, 3), 22);
     } else if (steal && camera === 'Broadcast' && t >= steal.release && t < steal.caught - 0.36) {
@@ -470,14 +478,38 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
         default:
           view(v(-15.5, 24, -310), v(0, 3.34, -30), 3.04);
       }
-    if (hitting === 'inspect' && p) {
+    if (eyes && box) {
+      // Head local +Z is the face; the eyes sit at local (0, 0.008, 0.36).
+      // From a righty's stance the zone is about local (-1.8, -2.6, 1.9), so
+      // look down and toward the plate. That bias still follows the head.
+      const q = hitter.head.quaternion;
+      const eye = v(0, 0.008, 0.36).applyQuaternion(q).add(hitter.head.position);
+      const localX = v(1, 0, 0).applyQuaternion(q);
+      const plateSign = Math.sign(localX.dot(v(-eye.x, 0, -eye.z))) || (batsLeft ? 1 : -1);
+      const gaze = v(plateSign * 0.55, -0.75, 1).applyQuaternion(q).add(eye);
+      lens.near = 0.08;
+      view(eye, gaze, 76);
+      useAimCamera(lens);
+    } else if (catcherLens && box) {
+      // Catcher face is local +Z, toward the pitcher. Tip down so the zone
+      // stays centered and the mitt sits along the bottom of the frame.
+      const q = catcher.head.quaternion;
+      const eye = v(0, 0.008, 0.36).applyQuaternion(q).add(catcher.head.position);
+      const gaze = v(0, -0.55, 1).applyQuaternion(q).add(eye);
+      lens.near = 0.12;
+      view(eye, gaze, 64);
+      useAimCamera(lens);
+    } else if (hitting === 'inspect' && p) {
       const aim = p.impact ? v(...p.impact.point) : target3d(p);
       const a = (orbit.azimuth * Math.PI) / 180,
         e = (orbit.elevation * Math.PI) / 180;
       const eye = v(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
       view(aim.clone().addScaledVector(eye, inspectDistance), aim, 35 / orbit.zoom);
       trail.forEach((s) => (s.visible = false));
-    } else if (box) lens.copy(hitterCamera);
+    } else if (box) {
+      lens.copy(hitterCamera);
+      useAimCamera(lens);
+    }
     renderer.render(scene, lens);
   }
   return {

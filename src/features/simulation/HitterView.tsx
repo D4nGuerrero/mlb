@@ -109,6 +109,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
   const renderer = useRef<ReturnType<typeof createBroadcast>>(null);
   const [away, home] = clubs;
   const [speed, setSpeed] = useState(0.3);
+  const [camera, setCamera] = useState<'Behind plate' | '1st person' | 'Catcher'>('Behind plate');
   const [assist, setAssist] = useState(true);
   const [failure, setFailure] = useState('');
   const [noGL, setNoGL] = useState(false);
@@ -132,7 +133,14 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
   const locked = phase !== 'ready';
   const canSkip = phase === 'finish' || phase === 'replay';
   const inspecting = turn?.inspection !== undefined;
-  const controls = usePitchOrbit(hud, inspecting && !noGL, inspectOrbit(batsLeft), false);
+  const behindPlate = camera === 'Behind plate';
+  const hitterLens = camera === '1st person' ? 'eyes' : camera === 'Catcher' ? 'catcher' : 'plate';
+  const controls = usePitchOrbit(
+    hud,
+    inspecting && !noGL && behindPlate,
+    inspectOrbit(batsLeft),
+    false,
+  );
 
   useLayoutEffect(() => {
     const engine = createBroadcast(field.current!, venue, [away, home]);
@@ -330,7 +338,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
         else swing();
         return;
       }
-      if (turn?.inspection !== undefined) {
+      if (turn?.inspection !== undefined && behindPlate) {
         if (e.code === 'Home') {
           e.preventDefault();
           controls.set(inspectOrbit(batsLeft));
@@ -357,6 +365,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
         if (e.target instanceof HTMLElement && e.target.getAttribute('role') === 'tab') return;
         e.preventDefault();
         if (turn?.inspection !== undefined) {
+          if (!behindPlate) return;
           const fine = e.shiftKey;
           controls.move(dx * (fine ? 4 : 10), dy * (fine ? 2 : 6));
           return;
@@ -415,6 +424,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
         (turn?.before ?? game).bases,
         inspect ? 'inspect' : turn?.replay ? 'replay' : true,
         speed,
+        hitterLens,
       );
       if (inspect) c!.clearRect(0, 0, 1440, 810);
       else
@@ -440,7 +450,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
       cancelAnimationFrame(id);
       redraw.current = () => {};
     };
-  }, [turn, game, side, southpaw, batsLeft, away, home, venue, motion, speed, assist, commit, controls.orbit]);
+  }, [turn, game, side, southpaw, batsLeft, away, home, venue, motion, speed, assist, commit, controls.orbit, hitterLens]);
 
   const label =
     phase === 'loading'
@@ -468,21 +478,35 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
           <canvas
             ref={field}
             className="block aspect-video w-full"
-            aria-label="View from behind home plate"
+            aria-label={
+              camera === '1st person'
+                ? "View from the batter's eyes"
+                : camera === 'Catcher'
+                  ? 'View from the catcher'
+                  : 'View from behind home plate'
+            }
           />
           <canvas
             ref={hud}
             width={1440}
             height={810}
             aria-label={
-              inspecting
+              inspecting && behindPlate
                 ? 'Swing inspection. Drag or use arrow keys to rotate. Scroll, pinch, or press plus and minus to zoom. Home resets the camera.'
-                : 'Bat aim. Move to aim, click to swing. Keyboard arrows to aim and Space to swing.'
+                : inspecting && camera === 'Catcher'
+                  ? 'Swing inspection from the catcher. Drag the timeline to move through contact.'
+                  : inspecting
+                    ? "Swing inspection from the batter's eyes. Drag the timeline to move through contact."
+                    : 'Bat aim. Move to aim, click to swing. Keyboard arrows to aim and Space to swing.'
             }
             tabIndex={0}
             className={cn(
               'absolute inset-0 size-full touch-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-yellow-300',
-              inspecting ? 'cursor-grab active:cursor-grabbing' : 'cursor-none',
+              inspecting && behindPlate
+                ? 'cursor-grab active:cursor-grabbing'
+                : inspecting
+                  ? 'cursor-default'
+                  : 'cursor-none',
             )}
             onPointerMove={(e) => {
               if (e.pointerType === 'mouse' || e.buttons) point(e);
@@ -542,7 +566,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
               </div>
             )}
           </div>
-          {inspecting && (
+          {inspecting && behindPlate && (
             <div className="absolute right-2 top-14 z-10 flex flex-col items-end gap-1 sm:right-3">
               <OrbitButtons controls={controls} home={inspectOrbit(batsLeft)} />
               <span className="pointer-events-none rounded-md bg-slate-950/85 px-2 py-1 font-mono text-[10px]">
@@ -633,6 +657,22 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
             </kbd>
           </Button>
           <div>
+            <div className="mb-1.5 text-xs font-medium">Camera</div>
+            <div className="flex gap-1" role="group" aria-label="Camera">
+              {(['Behind plate', '1st person', 'Catcher'] as const).map((name) => (
+                <Button
+                  key={name}
+                  aria-pressed={camera === name}
+                  className="min-h-8 flex-1 px-1 text-xs"
+                  variant={camera === name ? 'default' : 'outline'}
+                  onClick={() => setCamera(name)}
+                >
+                  {name}
+                </Button>
+              ))}
+            </div>
+          </div>
+          <div>
             <div className="mb-1.5 flex justify-between text-xs font-medium">
               Pitch speed <span className="text-slate-500 dark:text-slate-400">Swing 1×</span>
             </div>
@@ -666,7 +706,11 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
           </label>
           <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
             {turn?.inspection !== undefined
-              ? 'Drag to rotate around the swing. Scroll, pinch, or use the camera buttons to zoom. Arrow keys rotate, and Shift takes smaller steps. Home resets the view. Drag the timeline to move one millisecond at a time. The score stays unchanged.'
+              ? camera === '1st person'
+                ? "Looking through the batter's eyes. Drag the timeline to move one millisecond at a time. The score stays unchanged."
+                : camera === 'Catcher'
+                  ? 'Looking from the catcher. Drag the timeline to move one millisecond at a time. The score stays unchanged.'
+                  : 'Drag to rotate around the swing. Scroll, pinch, or use the camera buttons to zoom. Arrow keys rotate, and Shift takes smaller steps. Home resets the view. Drag the timeline to move one millisecond at a time. The score stays unchanged.'
               : 'Move, drag or use arrow keys to aim. Click, tap or press Space to swing when the white dot reaches yellow. Let the pitch pass to take it.'}
           </p>
           {latest?.pitch?.controlled && (

@@ -10,6 +10,19 @@ hitterCamera.position.set(0, 4.55, 17);
 hitterCamera.lookAt(0, 3.1, 0);
 hitterCamera.updateMatrixWorld();
 
+// Plate view, unless the hitter view publishes the batter's eye camera.
+const aimCamera = hitterCamera.clone();
+export function useAimCamera(source: PerspectiveCamera) {
+  aimCamera.position.copy(source.position);
+  aimCamera.quaternion.copy(source.quaternion);
+  aimCamera.fov = source.fov;
+  aimCamera.near = source.near;
+  aimCamera.far = source.far;
+  aimCamera.aspect = source.aspect;
+  aimCamera.updateProjectionMatrix();
+  aimCamera.updateMatrixWorld();
+}
+
 export const loadTime = 0.135;
 
 // Map the pitch clock to real seconds relative to the plate. Only incoming
@@ -37,15 +50,16 @@ export const limitAim = (x: number, y: number) => ({
   y: clamp(y, 0.78, 4.28),
 });
 export function aimAt(u: number, w: number) {
-  const eye = hitterCamera.position;
+  const eye = aimCamera.position;
   const ray = v(2 * u - 1, 1 - 2 * w, 0.5)
-    .unproject(hitterCamera)
+    .unproject(aimCamera)
     .sub(eye);
+  if (!(ray.z < -0.02)) return limitAim(0, 2.5);
   const hit = eye.clone().addScaledVector(ray, -eye.z / ray.z);
   return limitAim(hit.x, hit.y);
 }
 export function project(a: V) {
-  const screen = a.clone().project(hitterCamera);
+  const screen = a.clone().project(aimCamera);
   return { x: (1 + screen.x) * 720, y: (1 - screen.y) * 405 };
 }
 
