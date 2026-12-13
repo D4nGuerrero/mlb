@@ -172,7 +172,7 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
     '<div class="studio-toolbar"><button data-anatomy aria-pressed="true">Body parts</button><button data-procedural aria-pressed="false">Motion tracks</button></div>',
     '<div data-anatomy-controls><label class="studio-label">Body part <select data-part></select></label>',
     '<div class="studio-toolbar"><button data-move>Move</button><button data-rotate>Rotate</button><label>Gizmo <select data-space><option value="local">Local</option><option value="world">World</option></select></label></div>',
-    '<div class="studio-locks"><label><input type="checkbox" data-lock="hands"> Lock grip positions</label><label><input type="checkbox" data-lock="rightFoot"> Lock right foot position</label><label><input type="checkbox" data-lock="leftFoot"> Lock left foot position</label></div>',
+    '<div class="studio-locks"><label><input type="checkbox" data-lock="ikTargets"> IK wrist / ankle targets</label><label><input type="checkbox" data-lock="hands"> Lock grip positions</label><label><input type="checkbox" data-lock="rightFoot"> Lock right foot position</label><label><input type="checkbox" data-lock="leftFoot"> Lock left foot position</label></div>',
     '<div class="studio-locks"><label><input type="checkbox" data-axes> All joint axes</label><label><input type="checkbox" data-ghosts> Adjacent key ghosts</label></div></div>',
     '<label class="studio-label" data-procedural-controls hidden>Motion track <select data-track></select></label>',
     '<div data-fields></div>',
@@ -181,7 +181,7 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
     '<div class="studio-toolbar"><button data-undo>Undo</button><button data-redo>Redo</button><button data-reset-all>Reset swing</button></div>',
     '<div class="studio-toolbar"><button data-save>Save to source…</button><button data-export>Export JSON</button><button data-copy>Copy TS</button><label class="file">Import JSON<input data-import type="file" accept=".json,application/json"></label></div>',
     '<p role="status" class="studio-status" data-status></p>',
-    '<p class="studio-help">Body-part offsets are relative to the baseline pose, in local joint axes. Free translation may change segment lengths. Locks use IK to hold endpoints; turn them off for unrestricted FK. Motion tracks remain canonical right-handed.</p>',
+    '<p class="studio-help">Body-part offsets are relative to the baseline pose, in local joint axes. Free translation may change segment lengths. Enable IK for wrist/ankle targets or lock specific endpoints; turn them off for unrestricted FK. Motion tracks remain canonical right-handed.</p>',
     '</aside><div class="studio-timeline" aria-label="Animation keyframes" data-timeline></div>'
   ].join('');
   let motion=copyMotion(initial), undo=[], redo=[], track=rigKey('pelvis','rotate'), component=0, time=0, result;
@@ -363,9 +363,10 @@ export function createSwingStudio({root,initial,onChange,seekTime,pause}) {
     $('[data-undo]').disabled=!undo.length;$('[data-redo]').disabled=!redo.length;
     const anatomy=isRigTrack(track);
     $('[data-zero]').hidden=!anatomy;
+    $('[data-reset]').textContent=anatomy?'Reset correction track':'Reset track';
     $('[data-zero]').disabled=!editable;
     for(const box of root.querySelectorAll('[data-lock]'))box.checked=!!motion.rigLocks?.[box.dataset.lock];
-    $('[data-warning]').textContent=result.pose.rig?.warnings.join(' · ')||'';
+    $('[data-warning]').textContent=result.pose.rig?.warnings.join(' · ')|| (anatomy && (motion.rigLocks?.hands||motion.rigLocks?.rightFoot||motion.rigLocks?.leftFoot) ? 'Locked positions override direct endpoint translation.' : '');
     $('[data-hint]').textContent=anatomy?(RIG_TRACKS[track].mode==='rotate'?'Local XYZ rotation offsets from the procedural pose. Child joints follow.':'Local XYZ position offsets. Descendants follow; free movement can change segment lengths.') : !editable?'This phase is solver-controlled or outside this track. Select another track or time.':
       track==='turns'?'Focus pelvis or chest yaw to rotate it in 3D. Rear foot pivot is a percentage.':
       track==='barrel'?'Rotate the bat direction at the grip. Contact remains locked to the pitch.':
