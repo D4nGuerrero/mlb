@@ -6,8 +6,15 @@ import { motionFor, motionTime } from './pitching';
 import type { Game, Team } from './types';
 import { Button, Card } from './ui';
 
-export function usePitchOrbit(canvas: RefObject<HTMLCanvasElement | null>, active: boolean) {
-  const [orbit, set] = useState(initialOrbit);
+export function usePitchOrbit(
+  canvas: RefObject<HTMLCanvasElement | null>,
+  active: boolean,
+  home: Orbit = initialOrbit,
+  keyboard = true,
+) {
+  const [orbit, set] = useState(home);
+  const homeOrbit = useRef(home);
+  homeOrbit.current = home;
   const zoom = (factor: number) => set((p) => ({ ...p, zoom: clamp(p.zoom * factor, 0.65, 2.6) }));
   const move = (dx: number, dy: number) =>
     set((p) => ({
@@ -69,7 +76,7 @@ export function usePitchOrbit(canvas: RefObject<HTMLCanvasElement | null>, activ
           zoom(1 / 1.16);
           break;
         case 'Home':
-          set(initialOrbit);
+          set(homeOrbit.current);
           break;
         default:
           return;
@@ -80,7 +87,7 @@ export function usePitchOrbit(canvas: RefObject<HTMLCanvasElement | null>, activ
     el.addEventListener('pointermove', drag);
     el.addEventListener('lostpointercapture', end);
     el.addEventListener('wheel', wheel, { passive: false });
-    el.addEventListener('keydown', keys);
+    if (keyboard) el.addEventListener('keydown', keys);
     return () => {
       el.removeEventListener('pointerdown', down);
       el.removeEventListener('pointermove', drag);
@@ -88,11 +95,17 @@ export function usePitchOrbit(canvas: RefObject<HTMLCanvasElement | null>, activ
       el.removeEventListener('wheel', wheel);
       el.removeEventListener('keydown', keys);
     };
-  }, [active, canvas]);
+  }, [active, canvas, keyboard]);
   return { orbit, set, move, zoom };
 }
 
-export function OrbitButtons({ controls }: { controls: ReturnType<typeof usePitchOrbit> }) {
+export function OrbitButtons({
+  controls,
+  home = initialOrbit,
+}: {
+  controls: ReturnType<typeof usePitchOrbit>;
+  home?: Orbit;
+}) {
   const { move, zoom, set } = controls;
   return (
     <div
@@ -106,7 +119,7 @@ export function OrbitButtons({ controls }: { controls: ReturnType<typeof usePitc
           ['Rotate right', ArrowRight, () => move(15, 0)],
           ['Zoom out', Minus, () => zoom(1 / 1.18)],
           ['Zoom in', Plus, () => zoom(1.18)],
-          ['Reset camera', RotateCcw, () => set(initialOrbit)],
+          ['Reset camera', RotateCcw, () => set(home)],
         ] as const
       ).map(([label, Icon, action]) => (
         <button

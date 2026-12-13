@@ -38,6 +38,16 @@ export const cameras = [
 export type Camera = (typeof cameras)[number];
 export const initialOrbit = { azimuth: -65, elevation: 9, zoom: 1, followHand: false };
 export type Orbit = typeof initialOrbit;
+// Side view of contact: 3.5 ft toward the open side, 5.6 up, 2.8 toward the pitcher.
+const inspectDistance = Math.hypot(3.5, 5.6, 2.8);
+export function inspectOrbit(batsLeft: boolean): Orbit {
+  return {
+    azimuth: (Math.atan2(batsLeft ? -3.5 : 3.5, 2.8) * 180) / Math.PI,
+    elevation: (Math.asin(5.6 / inspectDistance) * 180) / Math.PI,
+    zoom: 1,
+    followHand: false,
+  };
+}
 const warmup: Pitch = {
   kind: 'Four-seam',
   mph: 95,
@@ -462,7 +472,10 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       }
     if (hitting === 'inspect' && p) {
       const aim = p.impact ? v(...p.impact.point) : target3d(p);
-      view(aim.clone().add(v(batsLeft ? -3.5 : 3.5, 5.6, 2.8)), aim, 35);
+      const a = (orbit.azimuth * Math.PI) / 180,
+        e = (orbit.elevation * Math.PI) / 180;
+      const eye = v(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
+      view(aim.clone().addScaledVector(eye, inspectDistance), aim, 35 / orbit.zoom);
       trail.forEach((s) => (s.visible = false));
     } else if (box) lens.copy(hitterCamera);
     renderer.render(scene, lens);

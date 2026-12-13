@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Crosshair, Play, RotateCcw, SkipForward } from 'lucide-react';
-import { createBroadcast } from './broadcast';
+import { createBroadcast, inspectOrbit } from './broadcast';
 import { arrival, release, matchup, clamp } from './motion';
 import { clipTiming } from './infield';
 import { motionFor } from './pitching';
@@ -17,6 +17,7 @@ import {
 } from './hitting';
 import { drawHomeRun } from './celebration';
 import type { Game, Team, Settings, Play as Event, BatInput, Request } from './types';
+import { OrbitButtons, usePitchOrbit } from './PitcherView';
 import { Button, Card, cn } from './ui';
 
 interface Turn {
@@ -130,6 +131,8 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
   const latest = game.events.at(-1);
   const locked = phase !== 'ready';
   const canSkip = phase === 'finish' || phase === 'replay';
+  const inspecting = turn?.inspection !== undefined;
+  const controls = usePitchOrbit(hud, inspecting && !noGL, inspectOrbit(batsLeft), false);
 
   useLayoutEffect(() => {
     const engine = createBroadcast(field.current!, venue, [away, home]);
@@ -211,6 +214,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
               sampleHit(attempt + 1);
               return;
             }
+            controls.set(inspectOrbit(match.batsLeft));
             setTurn({
               before: sample,
               next,
@@ -223,6 +227,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
               sample: true,
             });
             phaseSet('replay');
+            hud.current?.focus({ preventScroll: true });
           },
           example,
         );
@@ -278,6 +283,10 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
   }
   function replay(inspect = false) {
     if (locked || !latest?.pitch || noGL) return;
+    if (inspect) {
+      controls.set(inspectOrbit(matchup(clubs, game, latest).batsLeft));
+      hud.current?.focus({ preventScroll: true });
+    }
     setTurn({
       before: game,
       next: game,
@@ -321,6 +330,23 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
         else swing();
         return;
       }
+      if (turn?.inspection !== undefined) {
+        if (e.code === 'Home') {
+          e.preventDefault();
+          controls.set(inspectOrbit(batsLeft));
+          return;
+        }
+        if (e.key === '+' || e.key === '=') {
+          e.preventDefault();
+          controls.zoom(1.16);
+          return;
+        }
+        if (e.key === '-' || e.key === '_') {
+          e.preventDefault();
+          controls.zoom(1 / 1.16);
+          return;
+        }
+      }
       const dx =
         Number(['ArrowRight', 'KeyD'].includes(e.code)) -
         Number(['ArrowLeft', 'KeyA'].includes(e.code));
@@ -330,6 +356,11 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
       if (dx || dy) {
         if (e.target instanceof HTMLElement && e.target.getAttribute('role') === 'tab') return;
         e.preventDefault();
+        if (turn?.inspection !== undefined) {
+          const fine = e.shiftKey;
+          controls.move(dx * (fine ? 4 : 10), dy * (fine ? 2 : 6));
+          return;
+        }
         const step = e.shiftKey ? 0.04 : 0.11;
         move(limitAim(target.current.x + dx * step, target.current.y + dy * step));
       }
@@ -380,7 +411,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
         t,
         'Broadcast',
         motion,
-        undefined,
+        inspect ? controls.orbit : undefined,
         (turn?.before ?? game).bases,
         inspect ? 'inspect' : turn?.replay ? 'replay' : true,
         speed,
@@ -409,7 +440,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
       cancelAnimationFrame(id);
       redraw.current = () => {};
     };
-  }, [turn, game, side, southpaw, batsLeft, away, home, venue, motion, speed, assist, commit]);
+  }, [turn, game, side, southpaw, batsLeft, away, home, venue, motion, speed, assist, commit, controls.orbit]);
 
   const label =
     phase === 'loading'
@@ -443,9 +474,16 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
             ref={hud}
             width={1440}
             height={810}
-            aria-label="Bat aim. Move to aim, click to swing. Keyboard arrows to aim and Space to swing."
+            aria-label={
+              inspecting
+                ? 'Swing inspection. Drag or use arrow keys to rotate. Scroll, pinch, or press plus and minus to zoom. Home resets the camera.'
+                : 'Bat aim. Move to aim, click to swing. Keyboard arrows to aim and Space to swing.'
+            }
             tabIndex={0}
-            className="absolute inset-0 size-full touch-none cursor-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-yellow-300"
+            className={cn(
+              'absolute inset-0 size-full touch-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-yellow-300',
+              inspecting ? 'cursor-grab active:cursor-grabbing' : 'cursor-none',
+            )}
             onPointerMove={(e) => {
               if (e.pointerType === 'mouse' || e.buttons) point(e);
             }}
@@ -504,6 +542,14 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
               </div>
             )}
           </div>
+          {inspecting && (
+            <div className="absolute right-2 top-14 z-10 flex flex-col items-end gap-1 sm:right-3">
+              <OrbitButtons controls={controls} home={inspectOrbit(batsLeft)} />
+              <span className="pointer-events-none rounded-md bg-slate-950/85 px-2 py-1 font-mono text-[10px]">
+                {Math.round((controls.orbit.azimuth + 360) % 360)}° · {controls.orbit.zoom.toFixed(1)}×
+              </span>
+            </div>
+          )}
           {turn?.inspection !== undefined && (
             <span className="pointer-events-none absolute bottom-2 right-2 rounded-md bg-slate-950/85 px-3 py-1.5 text-xs font-bold text-yellow-300">
               {turn.inspection === 0
@@ -620,7 +666,7 @@ export default function HitterView({ game, clubs, settings, venue, inputs, commi
           </label>
           <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
             {turn?.inspection !== undefined
-              ? 'Drag the timeline to see the ball move one millisecond at a time. The score stays unchanged.'
+              ? 'Drag to rotate around the swing. Scroll, pinch, or use the camera buttons to zoom. Arrow keys rotate, and Shift takes smaller steps. Home resets the view. Drag the timeline to move one millisecond at a time. The score stays unchanged.'
               : 'Move, drag or use arrow keys to aim. Click, tap or press Space to swing when the white dot reaches yellow. Let the pitch pass to take it.'}
           </p>
           {latest?.pitch?.controlled && (
