@@ -1,4 +1,4 @@
-import { clamp, mix } from './motion.ts';
+import { clamp, ease, mix } from './motion.ts';
 import type { Aim, StickKey } from './types';
 
 const rest = -0.86;
@@ -52,9 +52,9 @@ export function recordStick(s: StickSwing, clock: number, axes: readonly number[
     if (f > 0.7) s.drive = Math.max(s.drive, f);
     const forward = s.drive || f;
     const goal = !s.started
-      ? -0.265
+      ? -0.402
       : forward <= 0
-        ? -0.06 + 0.205 * forward
+        ? -0.06 + 0.342 * forward
         : forward <= 0.68
           ? -0.06 + (forward * 0.06) / 0.68
           : (forward - 0.68) * 0.3;
@@ -105,9 +105,10 @@ export function sampleStick(track: StickKey[], clock: number, finish = false): S
 }
 
 export function batSlope(y: number, tilt = 0) {
-  return (
-    Math.asin(clamp((y - 3.43 + 0.49 * clamp(2.5 - y, -1.12, 1.45)) / 2.05, -0.79, 0.25)) + tilt
-  );
+  // Side and center-field views put the grip about a foot above the
+  // sweet spot on the reference high strike. Soften the lift on low balls.
+  const hands = 3.43 - 0.49 * clamp(2.5 - y, -0.85, 1.45) + 0.37 * ease(1.65, 3.07, y);
+  return Math.asin(clamp((y - hands) / 2.05, -0.79, 0.25)) + tilt;
 }
 
 export function swingVerdict(aim: Aim, hit: boolean) {

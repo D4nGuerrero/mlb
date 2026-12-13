@@ -1,3 +1,5 @@
+import { Euler } from 'three';
+import { battingMotionFor, poseKey, type BattingMotion } from './batting.ts';
 import { batSlope, sampleStick } from './stick.ts';
 import type { Pitch } from './types';
 import { arrival, catchSqueeze, clamp, ease, flightTime, mix, pocketTime } from './motion.ts';
@@ -10,7 +12,7 @@ export { delivery, rubber, startPoint } from './pitching.ts';
 const pi = Math.PI;
 type Key = [number, number, number, number];
 
-// Cubic Hermite curves through time-stamped poses, in feet relative to the rubber.
+// Cubic Hermite curves through time-stamped poses, in feet or unwrapped degrees.
 function sample(t: number, keys: Key[]) {
   const i = keys.findIndex((k) => k[0] > t);
   const at = (i: number) => v(keys[i][1], keys[i][2], keys[i][3]);
@@ -75,6 +77,7 @@ export function batterPose(
   left: boolean,
   bunt: boolean,
   finishStick = true,
+  motion: BattingMotion = battingMotionFor(),
 ) {
   // User timing shifts the swing relative to the pitch. Keep the load
   // unchanged and accelerate only the bat's passage through the zone.
@@ -90,16 +93,13 @@ export function batterPose(
   const sign = left ? -1 : 1;
   const swing =
     !!key || (p && ['In play', 'Foul', 'Swinging strike', 'Catcher interference'].includes(p.call));
-  const square = swing && bunt ? ease(-0.54, -0.14, t) : 0;
+  const square = swing && bunt ? ease(-0.35, -0.12, t) : 0;
   const full = swing && !bunt;
   const recoil = p?.call === 'Hit by pitch' ? ease(-0.09, 0.12, t) : 0;
-  const load = ease(-0.8, -0.34, t) - ease(-0.32, -0.13, t);
-  const waggle = Math.sin(8 * time) * Math.sin(pi * ease(-1.8, -0.3, t));
-  const stride = ease(-0.32, -0.135, t);
-  const coil = ease(-0.72, -0.24, t) - ease(-0.19, 0.06, t);
-  const open = full ? ease(-0.205, 0.047, t) : square * 0.7;
-  const turn = full ? ease(-0.155, 0.104, t) : square * 0.56;
-  const finish = full ? ease(0.05, 0.32, t) : 0;
+  const waggle = Math.sin(8 * time) * (1 - ease(-0.78, -0.38, t));
+  const stride = ease(-0.39, -0.116, t);
+  const turn = full ? poseKey(motion.turns, t) : poseKey(motion.turns, Math.min(-0.18, t));
+  const spine = poseKey(motion.spine, full ? t : Math.min(0, t));
   const reach = full ? ease(-0.16, -0.008, t) - ease(0.016, 0.155, t) : square;
   const watch = full ? ease(0.065, 0.4, t) : 0;
 
@@ -111,91 +111,81 @@ export function batterPose(
   );
   const low = clamp(2.5 - height, -1.12, 1.45);
   const slope = batSlope(height, key?.[4]);
-  const gripHeight = key ? height - 2.05 * Math.sin(slope) : 3.43 - low * 0.49;
+  const gripHeight = height - 2.05 * Math.sin(slope);
   const impact = v(outside - 2.05 * Math.cos(slope), gripHeight, 0);
 
   // The lower body starts opening at toe touch. The shoulders stay closed
   // longer, then tip toward the pitch while the head stays over the plate.
-  const hip = v(
-    -2.84 + reach * outside * 0.22 - 0.42 * recoil,
-    2.82 - 0.11 * stride - (0.16 * low + 0.22 * Math.max(0, low)) * reach + 0.13 * finish,
-    1.68 + 0.16 * load - 0.23 * stride - 0.14 * open + reach * 0.12,
-  );
-  const lean =
-    0.51 +
-    0.08 * coil +
-    reach * (0.17 + 0.22 * outside + 0.09 * low) -
-    0.56 * finish -
-    0.3 * recoil;
-  const back = 0.07 + 0.08 * coil + 0.19 * open + 0.12 * finish;
+  const hip = poseKey(motion.hips, full ? t : Math.min(-0.11, t));
+  hip.x += reach * outside * 0.22 - 0.42 * recoil;
+  hip.z -= square * 0.21;
+  hip.y -= (0.16 * low + 0.22 * Math.max(0, low)) * reach;
+  if (!full) hip.y += 0.12 * ease(-0.09, 0.26, t);
+  const lean = spine.x + reach * (0.17 + 0.22 * outside + 0.09 * low) - 0.3 * recoil;
+  const back = spine.z;
   const shoulders = hip.clone().add(v(lean, Math.sqrt(1.74 ** 2 - lean ** 2 - back ** 2), back));
   // Shorten the reach into the opposite box on low/outside pitches.
   shoulders.z -= reach * (0.08 + 0.38 * Math.max(0, outside) + 0.13 * Math.max(0, low));
-  const yaw =
-    1.69 -
-    0.36 * coil +
-    2.02 * turn +
-    0.08 * finish +
-    0.24 * (ease(-0.095, -0.005, t) - ease(0.024, 0.12, t)) * Number(!!full);
-  const pelvisYaw = 1.77 - 0.21 * coil + 1.49 * open;
-  const roll = full ? ease(-0.138, 0.094, t) : square * 0.5;
-  const rearPitch = 1.03 * roll;
-  const frontPitch = 0.5 * load;
+  const yaw = turn.y + 1.5 * square;
+  const pelvisYaw = turn.x + 1.1 * square;
+  const roll = full ? turn.z : square * 0.5;
+  const rearPitch = 1.13 * roll;
+  const frontFoot = poseKey(motion.leadFoot, t);
+  const pivot = poseKey(motion.leadPivot, full ? t : 0);
+  const plantedYaw = 1.61 + 0.64 * stride;
+  const frontYaw = plantedYaw + pivot.x;
+  const frontPitch = Math.min(0.64, Math.max(0, (frontFoot.y - 0.21) * 1.7)) - pivot.y;
+  if (pivot.x > 0) {
+    // Preserve the ground-plane position of the outside heel. The ankle
+    // moves with the shoe instead of spinning the cleat around the ankle.
+    const heel = v(0.04, -0.153, -0.115);
+    const delta = heel.clone().applyAxisAngle(v(0, 1, 0), plantedYaw)
+      .sub(heel.applyEuler(new Euler(frontPitch, frontYaw, -pivot.z, 'YXZ')));
+    frontFoot.add(delta.setY(0));
+    // Support height of the rotated ellipsoidal outsole in athlete.ts.
+    const c = Math.cos(frontPitch), s = Math.sin(frontPitch);
+    const up = c * Math.cos(pivot.z);
+    frontFoot.y = 0.153 * up + 0.16 * s +
+      Math.hypot(0.19 * c * Math.sin(pivot.z), 0.06 * up, 0.463 * s) - 0.003;
+  }
   // Pivot about the ball of the foot so the rear heel can rise without skating.
+  const drive = poseKey(motion.rearLeg, full ? t : Math.min(t, -0.18));
   const rearYaw = 1.47 + 1.46 * roll;
   const sole = 0.54 * Math.cos(rearPitch) - 0.15 * Math.sin(rearPitch);
   const rearFoot = v(
-    -2.35 - sole * Math.sin(rearYaw),
+    -drive.z - sole * Math.sin(rearYaw),
     0.21 + 0.54 * Math.sin(rearPitch) + 0.15 * (Math.cos(rearPitch) - 1),
-    2.79 - sole * Math.cos(rearYaw),
-  );
-  const frontFoot = v(
-    -2.74 - 0.15 * stride,
-    0.21 + 0.29 * load,
-    0.41 + 0.23 * load - 0.58 * stride,
+    motion.rearToe - sole * Math.cos(rearYaw) - drive.x,
   );
 
-  const gather = v(-1.42 - 0.12 * coil, 4.32 + 0.12 * coil + 0.05 * waggle, 2.62 + 0.39 * coil);
+  const gather = poseKey(motion.gather, t);
+  gather.y += 0.05 * waggle;
   let grip = gather;
-  let azimuth = 201 + 7 * coil + 6 * waggle;
-  let elevation = 61 + 2 * coil + 4 * waggle;
+  const angle = sample(full ? t : Math.min(-0.145, t), motion.barrel);
+  let azimuth = (bunt ? 172 : angle.x) + 4 * waggle;
+  let elevation = angle.y + 2 * waggle;
   if (full) {
-    // The knob moves first. Let the barrel trail the hands on the way in,
-    // carry speed through impact, then wrap behind the lead shoulder.
-    const angle = sample(t, [
-      [-0.21, azimuth, elevation, 0],
-      [-0.135, 220, 61, 0],
-      [-0.094, 226, 56, 0],
-      [-0.073, 184, 52, 0],
-      [-0.054, 132, 41, 0],
-      [-0.036, 94, 28, 0],
-      [-0.02, 45, -2, 0],
-      [0, 0, 0, 0],
-      [0.022, -49, 6, 0],
-      [0.054, -99, 12, 0],
-      [0.09, -145, 32, 0],
-      [0.146, -197, 34, 0],
-      [0.214, -236, 9, 0],
-      [0.29, -264, -18, 0],
-      [0.48, -258, -11, 0],
-      [0.78, -245, -6, 0],
-    ]);
-    azimuth = angle.x;
-    elevation = angle.y + ((slope * 180) / pi) * (ease(-0.092, -0.018, t) - ease(0.019, 0.082, t));
-    grip = sample(t, [
-      [-0.2, gather.x, gather.y, gather.z],
-      [-0.126, -1.46, 4.21, 2.82],
-      [-0.089, -1.45, 4 - low * 0.09, 2.84],
-      [-0.065, -1.02, 3.68 - low * 0.18, 2.09],
-      [-0.04, -1.02 + outside * 0.36, 3.51 - low * 0.31, 0.84],
-      [0, impact.x, impact.y, 0],
-      [0.043, -2.61 + outside * 0.4, 3.79 - low * 0.19, -0.34],
-      [0.086, -3.17, 4.33, -0.11],
-      [0.15, -3.48, 5.11, 0.14],
-      [0.238, -3.57, 5.33, 0.61],
-      [0.38, -3.54, 5.09, 0.87],
-      [0.75, -3.42, 4.96, 0.88],
-    ]);
+    // Keep the stored load continuous into the pitch-dependent launch.
+    elevation += ((slope * 180) / pi) * (ease(-0.092, -0.018, t) - ease(0.019, 0.082, t));
+    const start = motion.gather[motion.gather.length - 1][0];
+    if (t > start) {
+      const adjust = ([at, x, y, z]: Key): Key => {
+        const extension = at > 0;
+        const u = extension ? 1 - ease(0, 0.09, at) : ease(start, 0, at);
+        return [
+          at,
+          x + outside * u * (extension ? 0.75 : 0.46),
+          y - low * u * (extension ? 0.55 : 0.32),
+          z,
+        ];
+      };
+      grip = sample(t, [
+        [start, gather.x, gather.y, gather.z],
+        ...motion.launch.map(adjust),
+        [0, impact.x, impact.y, 0],
+        ...motion.follow.map(adjust),
+      ]);
+    }
   } else {
     grip.lerp(impact, square);
     if (!bunt) grip.addScaledVector(v(-0.07, -0.32, -0.14), ease(0.02, 0.46, t));
@@ -206,19 +196,41 @@ export function batterPose(
   const a = (azimuth * pi) / 180,
     b = (elevation * pi) / 180;
   const axis = v(Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b));
+  const legLength = (motion.height - 0.21 - 0.119 - 1.74 - 0.7 - 0.598) / 2;
+  // The planted lead leg sets the upper limit on hip height. Keep weight
+  // over the feet during rotation instead of lengthening a straight knee.
+  for (const [i, foot] of [rearFoot, frontFoot].entries()) {
+    const socket = v(i ? 0.294 : -0.294, -0.119, 0)
+      .applyAxisAngle(v(0, 1, 0), pelvisYaw)
+      .add(hip);
+    const horizontal = (foot.x - socket.x) ** 2 + (foot.z - socket.z) ** 2;
+    const maxRise = Math.sqrt(Math.max(0, (2 * legLength - 0.008) ** 2 - horizontal));
+    const lower = Math.max(0, socket.y - foot.y - maxRise);
+    hip.y -= lower;
+    shoulders.y -= lower;
+  }
   const pose: Pose = {
     gripAxis: axis,
+    // Subtract shoe, hip joint offset, torso, neck and helmet from standing height.
+    legLength,
     hip,
     shoulders,
     yaw,
     pelvisYaw,
     look: 2.94 - 0.45 * ease(-0.2, 0.025, t) + 0.54 * watch,
-    tilt:
-      0.035 + 0.39 * ease(-0.3, 0.02, t) - 0.59 * watch - (!swing ? 0.39 * ease(0.08, 0.51, t) : 0),
+    tilt: spine.y - (!swing ? 0.39 * ease(0.08, 0.51, t) : 0),
     feet: [rearFoot, frontFoot],
-    shoes: [rearYaw, 1.65 + 0.52 * stride],
+    shoes: [rearYaw, frontYaw],
     shoePitch: [rearPitch, frontPitch],
-    knees: [v(-1.84, 1.48, 2.55 - 1.83 * roll), v(-2.12, 1.55, 0.13 + 0.97 * load - 0.25 * stride)],
+    shoeRoll: [0, -pivot.z],
+    knees: [
+      // Drive the back knee toward the pitcher as the rear hip comes through.
+      hip
+        .clone()
+        .lerp(rearFoot, 0.5)
+        .add(v(Math.cos(drive.y), 0, -Math.sin(drive.y))),
+      v(-1.89 - 1.21 * pivot.x, 1.55 + 0.5 * frontFoot.y, frontFoot.z + 0.31 - 0.58 * pivot.x),
+    ],
     hands: [],
     elbows: [],
   };
@@ -242,29 +254,14 @@ export function batterPose(
 
   // Moving bend directions, relative to each shoulder, keep the rear arm
   // tucked and the lead elbow in front of the chest during rotation.
-  const rear = full
-    ? sample(t, [
-        [-0.19, -0.18, -0.32, 1],
-        [-0.12, 0.24, -1, 0.26],
-        [-0.053, 0.35, -1, 0.45],
-        [0, 0.25, -1, 0.38],
-        [0.071, 0.46, -0.54, -0.6],
-        [0.152, 0.46, 0.33, -0.96],
-        [0.29, 0.16, 0.2, -1],
-      ])
-    : v(-0.18, -0.32, 1).lerp(v(0.88, -1, 0.37), square);
-  const lead = full
-    ? sample(t, [
-        [-0.19, 0.85, -0.66, -0.56],
-        [-0.095, 0.78, -0.65, -0.7],
-        [-0.068, 0.66, -0.12, -1],
-        [-0.042, 0.25, 0.42, -1],
-        [0, -0.07, 0.57, -0.91],
-        [0.073, -0.74, 0.23, -0.73],
-        [0.145, -0.83, -0.62, -0.31],
-        [0.29, -0.81, -0.86, 0.13],
-      ])
-    : v(0.85, -0.66, -0.56).lerp(v(-1, -0.8, 0.25), square);
+  const rear = poseKey(motion.rearElbow, full ? t : Math.min(-0.19, t)).lerp(
+    v(0.88, -1, 0.37),
+    square,
+  );
+  const lead = poseKey(motion.leadElbow, full ? t : Math.min(-0.19, t)).lerp(
+    v(-1, -0.8, 0.25),
+    square,
+  );
   pose.elbows = [sockets[0].add(rear), sockets[1].add(lead)];
   if (left) {
     for (const point of [
@@ -284,6 +281,7 @@ export function batterPose(
     pose.look *= -1;
     pose.shoes = [-pose.shoes[1], -pose.shoes[0]];
     pose.shoePitch?.reverse();
+    pose.shoeRoll = [pivot.z, 0];
   }
   return { pose, grip, axis };
 }

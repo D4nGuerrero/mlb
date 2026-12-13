@@ -29,6 +29,14 @@ From the repository root, install the app dependencies with `npm ci`, run `npm r
 - **Season** uses all 2,430 fixtures and cycles the starters. The lineup varies with playing time. Strategy and weather settings apply across the league.
 - **Benchmark** repeats the configured matchup for up to 25,000 games. The comparison column is the MLB-wide 2025 baseline. Select a team in the results to inspect its player lines. The reported speed covers the WebAssembly simulation and serialization.
 
+## Swing profiles and video review
+
+In Hitter, open **Inspect sample hit** or **Inspect swing** and select **Side view**. Restart includes the stance before the leg lift. The same [batting profile](../src/features/simulation/batting.ts) supplies poses for play, replay and the bat samples used for controlled contact. The profile key `corey-seager` is assigned to player 608369. Until another profile is added to `battingLibrary` and the player assignment table, other hitters use the same motion mirrored for their batting side. Keys use feet and seconds relative to contact.
+
+With the development server running, open [Swing review](tests/seager.html?frame=1378&compare=1) under the app base path. Choose the local 29.21-second cut of **3rd HR.mp4**. The page opens files locally using browser object URLs. No footage is distributed. Enable **Joint paths** to trace the lead arm and leg in cyan and the rear side in orange. **Compare angles** renders one pose through five cameras. Select a tile to enlarge it while retaining the pose time. Each video uses its nearest available source frame. Model-only tiles indicate shots outside their recorded range. Use **Live pitch** and **Wrap** to check the finish.
+
+Run `node --experimental-strip-types engine/tests/seager.mjs` from the repository root to check the fitted landmarks and joint motion without the recording. See the [research log](research/log.md) for the fit and limitations.
+
 ## Controlled contact
 
 The game request accepts an optional ordered `inputs` array. Each entry contains a one-based event `step`. Omit `swing` for a take. For a swing, [hitting.ts](../src/features/simulation/hitting.ts) sends the aim, timing offset, pitch rate, release point and paired grip and barrel-end positions sampled from the displayed pose. Samples span −40 to +40 ms of pitch time, with at most one millisecond between poses on the swing clock. The mouse and keyboard swing cue allows 135 ms of real time for the bat to arrive at every live pitch speed. Rust searches for contact on the pitch clock and computes bat velocity on the swing clock. The worker first prepares a take. Swinging replays the same pitch with the new command before committing the event once. CPU pitches, benchmarks and seasons keep the statistically fitted contact model.

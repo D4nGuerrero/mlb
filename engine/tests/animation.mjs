@@ -1,6 +1,7 @@
 // Run with node --experimental-strip-types engine/tests/animation.mjs on Node 22.
 import assert from 'node:assert/strict';
 import './pitching.mjs';
+import './seager.mjs';
 import { checkClearance } from './gloves.mjs';
 import { readFileSync } from 'node:fs';
 import { armJoints, armLength, torsoRotation } from '../../src/features/simulation/athlete.ts';

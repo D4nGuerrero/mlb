@@ -204,6 +204,7 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     pitchRate = 1,
     hitterLens: 'plate' | 'eyes' | 'catcher' = 'plate',
     padReady = false,
+    batterId = event ? clubs[side].bats?.[event.batter]?.id : undefined,
   ) {
     const key = [side, left, batsLeft].join();
     if (!actors.has(key)) actors.set(key, players(side, left, batsLeft));
@@ -213,7 +214,10 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     const p = event?.pitch ?? null;
     const t = p ? time - arrival(p) : event ? time : -3;
     marker.visible = false;
-    const box = hitting && hitting !== 'inspect' && (!p?.flight || t < 0.28);
+    // Live play leaves the box once a batted ball is away. A hitter replay keeps
+    // the selected eye or catcher camera for the whole clip.
+    const box =
+      hitting && hitting !== 'inspect' && (hitting === 'replay' || !p?.flight || t < 0.28);
     const solo = camera === 'Pitcher only';
     const play = solo ? undefined : groundPlay(event);
     const paths = basePlan(event);
@@ -297,6 +301,7 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       event?.result === 'Sacrifice bunt',
       !!batterPath,
       batTime,
+      batterId,
     );
     if (batterPath && !play) batter.pose = onBase(batter.pose, batterPath, t);
     // A retired batter leaves the scene instead of continuing into right field.
@@ -321,14 +326,17 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     const eyes = hitterLens === 'eyes';
     const catcherLens = hitterLens === 'catcher';
     if (box) {
-      hitter.g.visible = padReady || !!p?.pad || eyes || catcherLens;
+      hitter.g.visible = true;
       if (eyes) hitter.head.visible = false;
       umpire.g.visible = false;
       catcher.g.visible = catcherLens;
       if (catcherLens) catcher.head.visible = false;
       const phase = p?.aim ? batTime - arrival(p) - p.aim.offset : 0;
+      const swinging = !!p?.aim && phase >= -0.132 && phase < 0.21;
+      // The eye camera sits inside the stance, so the bat stays out of that
+      // lens until the swing. Every other hitter view shows the bat.
       for (const item of [bat, barrel, band, grip, knob, tip])
-        item.visible = padReady || !!p?.pad || (!!p?.aim && phase >= -0.132 && phase < 0.21);
+        item.visible = !eyes || padReady || !!p?.pad || swinging;
     }
     const cut =
       (camera === 'Broadcast' || camera === 'Pitcher side') &&
@@ -508,13 +516,17 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
           view(v(batsLeft ? -1 : 1, 7.6, 13), v(0, 3.4, -6.7).lerp(runner, tracking * 0.87), 34);
           break;
         case 'Umpire': {
-          // Slot between the inside edge of the plate and the catcher's mask.
+          // Pinhole fit of the box edges at frame 1132. Mirror the slot and
+          // roll for a righty. Only the review tool reproduces lens distortion.
+          const slot = batsLeft ? 1 : -1;
           const eye = umpire.head.position.clone();
-          eye.x += batsLeft ? 0.32 : -0.32;
-          eye.z -= 0.68;
-          eye.y += 0.12 - 0.2 * ease(-0.64, -0.2, t);
+          eye.x += slot * 0.09;
+          eye.z -= 0.84;
+          eye.y += 0.35 - 0.2 * ease(-0.64, -0.2, t);
           const rise = p?.flight ? ease(0.08, 0.73, t) : 0;
-          view(eye, v(-0.47 * eye.x, -1.35 + 4.65 * rise, -6).lerp(runner, tracking * 0.42), 66);
+          const aim = v(eye.x - 0.09 * slot, eye.y - 3.41 + 2.5 * rise, -6);
+          view(eye, aim.lerp(runner, tracking * 0.42), 45.8 + 13 * rise);
+          lens.rotateZ(-0.05 * slot * (1 - rise));
           break;
         }
         case 'Catcher': {
@@ -560,7 +572,11 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       // The preset focus is separate from the marker used when panning.
       const base = orbit.sideView
         ? v(0, 2.55, 3.25)
-        : p?.impact ? v(...p.impact.point) : p ? target3d(p) : v(0, 2.5, 0);
+        : p?.impact
+          ? v(...p.impact.point)
+          : p
+            ? target3d(p)
+            : v(0, 2.5, 0);
       const aim =
         orbit.followBall && p ? ball.position.clone() : orbit.center ? v(...orbit.center) : base;
       cameraFocus.copy(aim);
@@ -572,10 +588,17 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       const a = (orbit.azimuth * Math.PI) / 180,
         e = (orbit.elevation * Math.PI) / 180;
       const eye = v(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
-      const position = aim.clone().addScaledVector(eye, (orbit.sideView ? 30 : inspectDistance) / orbit.zoom);
+      const position = aim
+        .clone()
+        .addScaledVector(eye, (orbit.sideView ? 30 : inspectDistance) / orbit.zoom);
       position.y = Math.max(position.y, 0.28);
       lens.near = 0.045;
       view(position, aim, orbit.sideView ? 16 : 35);
+      // A lens preset can start inside a helmet. Show the head once the camera clears it.
+      if (hitting === 'inspect') {
+        hitter.head.visible = position.distanceTo(hitter.head.position) > 1.05;
+        catcher.head.visible = position.distanceTo(catcher.head.position) > 1.05;
+      }
       trail.forEach((s) => (s.visible = false));
     } else if (box) {
       lens.copy(hitterCamera);

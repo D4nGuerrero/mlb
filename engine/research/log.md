@@ -82,3 +82,20 @@ The [controller regression](../tests/hitting.mjs) compares two scripted stick ra
 The original mitt was 2.28 feet behind the pitcher-facing edge of the plate. In the supplied side frame (45257), a six-foot chalk line spans roughly 420 pixels horizontally. A local affine fit to the box corners gives approximately 69 pixels per foot in the pitch direction and 35 in the lateral direction. The reference dimensions come from [MLB Official Baseball Rules, Appendix 2](https://mktg.mlbstatic.com/mlb/official-information/2026-official-baseball-rules.pdf#page=175). The oblique view and unknown lateral glove position limit depth accuracy. The mask view helps check the umpire's offset but the frames lack a common camera calibration.
 
 The [scene layout](../../src/features/simulation/homePlate.ts) places the receiving pocket, catcher hips and umpire hips 4.63, 6.93 and 9.31 feet behind the front edge. These are estimates for one stance. At 94 mph, the pitch speed model implies about 35 ms to the glove instead of a fixed 18 ms. The ball, spin, glove squeeze and steal transfer use the same catch time. A first pass stretched the arm to 2.31 feet on low outside pitches. Adding lateral lean with fixed torso length reduced the largest reach to 2.09 feet on a 51 by 51 target sweep. The [glove tests](../tests/gloves.mjs) check both batting and throwing sides. These changes affect presentation only.
+
+## Corey Seager swing and synchronized projections
+
+The supplied 1280 × 720 clip `3rd HR.mp4` runs at 60000/1001 frames per second. [Camera settings and marks](../tests/seagerReference.mjs) use zero-based frame numbers. Contact anchors are live 103, center field 505, high 686, umpire 1132 and side 1379. The estimated replay slowdowns are 4× for center field, 3× for umpire and 16× for side. Aligning the box corners sets the field scale in the high shot. The moving mask camera uses a perspective fit, a radial distortion term and interpolated camera poses derived from chalk and field features. The in-game umpire lens uses a steadier pinhole fit mirrored across the plate.
+
+The hypothesis was that the long stride, lower plant and torso rotation would explain the apparent arm positions in all five shots. The [profile](../../src/features/simulation/batting.ts) uses the supplied 76-inch standing height. In this fit the rear ankle starts roughly 3.5 inches inside the back line. The lead ankle travels 2.42 feet toward the pitcher from its gathered position, or 1.82 feet from the starting stance. The belt drops roughly seven inches from stance to plant. These are rig measurements.
+
+An early fit reached 2.70 pixels RMS on the high shot while the back knee briefly straightened to about 8° of flexion approaching contact. The revised model keeps the knee flexed, lets the toe drag during rotation and carries the chest past the pelvis on the finish. Moving the lead shoulder with the chest improved the right elbow in side frame 1378 while maintaining the center-field projection. [Tests](../tests/seager.mjs) check the two elbow views, rear-knee travel, foot plant, hip drop, finish and moving mask projection.
+
+| Fitted marks at source resolution | Count | RMS pixels | Maximum pixels |
+| --- | ---: | ---: | ---: |
+| High view, ankles and helmet, original swing at the same reference pitch | 24 | 10.12 | 19.15 |
+| High view, ankles and helmet, revised swing | 24 | 3.26 | 5.65 |
+| Center field, grip and bat tip | 6 | 18.84 | 36.02 |
+| Side close-up, grip and bat tip | 10 | 29.78 | 71.70 |
+
+The close-ups have different magnifications. The largest remaining discrepancy is the side-view bat tip before contact near frame 1359. These are within-clip fitting errors. Occlusion, estimated replay speeds and lens motion limit depth and timing accuracy. Independent recordings would be needed to measure generalization. Controlled swings now sample the revised bat path. Scripted slow and fast stick ramps produced 35.7 and 82.8 mph bat speeds and 64.1 and 120.1 mph exit speeds. Those figures test the input response. The automatic game and season probability models were unchanged.

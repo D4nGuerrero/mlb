@@ -131,7 +131,15 @@ function scene(
       2 * plateScale,
     );
   }
-  drawBatter(c, offense, batsLeft, p, time, event?.result === 'Sacrifice bunt');
+  drawBatter(
+    c,
+    offense,
+    batsLeft,
+    p,
+    time,
+    event?.result === 'Sacrifice bunt',
+    event ? batting.bats[event.batter]?.id : undefined,
+  );
   const hand = drawPitcher(c, defense, southpaw, time, motion);
   if (hand) baseball(c, hand, 10, 0);
   if (p && time >= release)
@@ -260,6 +268,11 @@ export default function PitchScene({
           motion,
           controls.orbit,
           game.bases,
+          false,
+          1,
+          'plate',
+          false,
+          batter.id,
         );
       else if (c && bg)
         scene(c, bg, fielding, batting, side, southpaw, batsLeft, clip?.event, elapsed, motion);
@@ -284,6 +297,7 @@ export default function PitchScene({
     venue,
     fielding,
     batting,
+    batter.id,
     side,
     southpaw,
     batsLeft,

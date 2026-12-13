@@ -20,6 +20,8 @@ export interface Pose {
   elbows: V[];
   shoes: number[];
   shoePitch?: number[];
+  shoeRoll?: number[];
+  legLength?: number;
   gripAxis?: V;
   pitchGrip?: PitchGrip;
   gloveYaw?: number;
@@ -59,6 +61,12 @@ export function armJoints(p: Pose, sockets = shouldersOf(p)) {
     elbow: p.fitted ? p.elbows[i] : hinge(shoulder, p.hands[i], p.elbows[i], armLength),
     hand: p.hands[i],
   }));
+}
+
+// Share the rendered knee with video review and kinematic checks. The raw
+// knees array contains bend hints for procedural poses.
+export function kneeOf(p: Pose, i: number, hip: V) {
+  return p.fitted ? p.knees[i] : hinge(hip, p.feet[i], p.knees[i], p.legLength ?? 1.47);
 }
 
 // Two-link inverse kinematics. The bend hint picks the side of the limb to flex.
@@ -264,7 +272,7 @@ export function athlete(
       const hip = joint(0.294, -0.119).add(p.hip);
       const { shoulder, elbow, hand } = arms[i];
       const foot = p.feet[i];
-      const knee = p.fitted ? p.knees[i] : hinge(hip, foot, p.knees[i], 1.47);
+      const knee = kneeOf(p, i, hip);
       connect(limb.thigh, hip, knee);
       connect(limb.calf, knee, foot);
       limb.knee.position.copy(knee);
@@ -275,7 +283,7 @@ export function athlete(
       limb.shoe.rotation.set(
         p.shoePitch?.[i] ?? Math.max(0, Math.min(1.3, foot.y - 0.27)),
         p.shoes[i],
-        0,
+        p.shoeRoll?.[i] ?? 0,
         'YXZ',
       );
       limb.shoulder.position.copy(shoulder);

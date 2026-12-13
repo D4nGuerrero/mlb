@@ -130,6 +130,7 @@ export function drawBatter(
   p: Pitch | null,
   time: number,
   bunt: boolean,
+  batterId?: number,
 ) {
   const dir = left ? -1 : 1;
   const origin: Point = [plate[0] + dir * 150, plate[1] - 2];
@@ -137,7 +138,7 @@ export function drawBatter(
   c.save();
   c.translate(...origin);
   c.scale(scale * dir, scale);
-  const { pose, grip, axis, running } = hitterMotion(p, time, left, bunt);
+  const { pose, grip, axis, running } = hitterMotion(p, time, left, bunt, false, time, batterId);
   // Flatten the same 3D swing onto the plate plane for non-WebGL browsers.
   const project = ({ x, y }: V): Point => [
     (-150 - dir * x * plateScale) / scale,
@@ -153,8 +154,8 @@ export function drawBatter(
     const { shoulder, elbow, hand } = arms[i];
     arm(c, kit, project(shoulder), project(elbow), project(hand), i === lead);
   };
-  const load = (pose.feet[lead].y - 0.21) / 0.29;
-  const step = clamp((0.41 - pose.feet[lead].z) / 0.58);
+  const load = clamp((pose.feet[lead].y - 0.21) / 0.65);
+  const step = clamp((1.12 - pose.feet[lead].z) / 1.61);
   const push = ease(0, 0.34, running);
   const stridePoint = (start: Point, end: V) => lerp(start, project(end), push);
   oval(c, hip[0], 0, 146, 15, '#2e12194d');

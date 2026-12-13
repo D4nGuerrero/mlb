@@ -263,6 +263,7 @@ export function onBase(p: Pose, r: Route, t: number) {
     for (const part of ['elbows', 'hands', 'knees', 'feet'] as const)
       p[part][i].lerp(next[part][i], blend);
     p.shoes[i] = turn(p.shoes[i], next.shoes[i]);
+    if (p.shoeRoll) p.shoeRoll[i] *= 1 - blend;
     if (p.shoePitch) p.shoePitch[i] = mix(p.shoePitch[i], next.shoePitch![i], blend);
   }
   return p;

@@ -3,6 +3,7 @@ import { PerspectiveCamera } from 'three';
 import { v, type V } from './diamond3d.ts';
 import { arrival, clamp, flightTime, release } from './motion.ts';
 import { batterPose } from './play3d.ts';
+import { battingMotionFor } from './batting.ts';
 import { startPoint, type PitchingMotion } from './pitching.ts';
 import type { Aim, BatInput, Pitch, Vec3 } from './types';
 
@@ -74,8 +75,10 @@ export function swingInput(
   left: boolean,
   batsLeft: boolean,
   motion: PitchingMotion,
+  batterId?: number,
 ): BatInput {
   const p = { ...pitch, aim, call: 'Swinging strike', flight: null };
+  const swing = battingMotionFor(batterId);
   const rate = aim.rate ?? 1;
   const half = Math.ceil(40 / rate);
   const frames: [Vec3, Vec3][] = Array.from({ length: 2 * half + 1 }, (_, i) => {
@@ -85,6 +88,7 @@ export function swingInput(
       batsLeft,
       false,
       false,
+      swing,
     );
     return [grip.toArray(), grip.clone().addScaledVector(axis, 2.47).toArray()];
   });

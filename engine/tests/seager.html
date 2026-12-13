@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Corey Seager · Swing review</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: auto;
+        padding: clamp(12px, 2vw, 24px);
+        max-width: clamp(720px, calc(177.78svh - 445px), 1060px);
+        background: #070d19;
+        color: #f8fafc;
+        font:
+          14px system-ui,
+          sans-serif;
+        color-scheme: dark;
+      }
+      header,
+      section,
+      nav,
+      label {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      header {
+        justify-content: space-between;
+        margin-bottom: 16px;
+      }
+      h1 {
+        font-size: 19px;
+        margin: 0;
+      }
+      p {
+        font-size: 13px;
+        color: #a6b5c9;
+        line-height: 1.55;
+      }
+      a {
+        color: #65e5b4;
+      }
+      button,
+      select,
+      .file {
+        border: 1px solid #334155;
+        background: #152135;
+        border-radius: 7px;
+        padding: 9px 11px;
+        color: inherit;
+        cursor: pointer;
+        font: inherit;
+      }
+      .file {
+        position: relative;
+        overflow: hidden;
+      }
+      .file input {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        cursor: pointer;
+        width: 100%;
+      }
+      .file:focus-within {
+        outline: 2px solid #65e5b4;
+      }
+      button[aria-pressed='true'],
+      button:hover {
+        background: #1c473e;
+        border-color: #57e2ae;
+        color: #9af6d2;
+      }
+      button:disabled {
+        opacity: 0.35;
+        pointer-events: none;
+      }
+      main,
+      .tile {
+        aspect-ratio: 16/9;
+        position: relative;
+        background: radial-gradient(ellipse at top, #273c58, #101b2b);
+        overflow: hidden;
+        margin: 12px 0;
+        border-radius: 10px;
+      }
+      video,
+      canvas {
+        position: absolute;
+        width: 100%;
+        height: 100%;
+        left: 0;
+        top: 0;
+      }
+      .detail :is(canvas, video) {
+        transform: scale(var(--zoom, 2.1));
+        transform-origin: var(--origin, 6% 29%);
+      }
+      .compare {
+        max-width: 1680px;
+      }
+      #others {
+        display: none;
+      }
+      .compare #shots,
+      .compare #others {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+      }
+      .compare #shots {
+        margin-top: 8px;
+      }
+      .compare main,
+      .tile {
+        padding: 0;
+        margin: 0;
+        width: 100%;
+      }
+      .tile span {
+        position: absolute;
+        top: 4px;
+        left: 4px;
+        background: #070d19df;
+        padding: 3px 6px;
+        border-radius: 5px;
+        font-size: 11px;
+      }
+      .tile:disabled {
+        opacity: 0.85;
+      }
+      @media (max-width: 800px) {
+        .compare #shots {
+          grid-template-columns: 1fr;
+        }
+      }
+      section {
+        margin: 12px 0;
+      }
+      #frame {
+        flex: 1;
+        min-width: 85px;
+      }
+      output {
+        font:
+          13px ui-monospace,
+          monospace;
+        color: #f7d676;
+      }
+      input {
+        accent-color: #40dfae;
+      }
+      #actions {
+        justify-content: space-between;
+      }
+      #phases {
+        gap: 5px;
+      }
+      #phases button {
+        font-size: 12px;
+        flex: auto;
+      }
+      nav label {
+        margin-left: auto;
+      }
+      @media (max-width: 570px) {
+        output {
+          width: 100%;
+        }
+        #actions {
+          gap: 12px;
+        }
+        nav label {
+          margin-left: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Corey Seager · Swing review</h1>
+      <a href="swing.html">All swings</a>
+    </header>
+    <nav aria-label="Angle selection">
+      <select id="angle" aria-label="Camera angle"></select>
+      <button id="detail" aria-pressed="true">Enlarge plate</button>
+      <button id="compare" aria-pressed="false">Compare angles</button>
+      <label class="file"
+        >Open 3rd HR.mp4<input
+          id="video-file"
+          type="file"
+          accept="video/mp4,video/webm"
+          aria-label="Local reference video"
+      /></label>
+    </nav>
+    <div id="shots">
+      <main class="detail">
+        <video muted playsinline></video>
+        <canvas aria-label="Left-handed swing aligned to home plate"></canvas>
+      </main>
+      <div id="others" aria-label="Synchronized angles"></div>
+    </div>
+    <section>
+      <button id="play">Play</button>
+      <button id="prev" aria-label="Previous frame">−1</button>
+      <input id="frame" type="range" step="1" aria-label="Source frame" />
+      <button id="next" aria-label="Next frame">+1</button>
+      <output></output>
+    </section>
+    <nav id="phases" aria-label="Swing phases"></nav>
+    <section id="actions">
+      <label
+        >Model opacity <input id="opacity" type="range" min="0" max="1" value="0.55" step="0.01"
+      /></label>
+      <label><input type="checkbox" checked id="chalk" /> Box and plate</label>
+      <label><input type="checkbox" id="joints" /> Joint paths</label>
+      <label><input type="checkbox" id="marks" /> Reference points</label>
+      <button id="next-mark" hidden>Next marked frame</button>
+    </section>
+    <p id="status" role="status">
+      Open your local 3rd HR.mp4 to compare the motion. The clip stays on this device.
+    </p>
+    <p>
+      Green lines trace the box and plate. Yellow dots mark the ankles and helmet in the high view
+      and the grip and bat tip in the two close-ups. Camera settings and slow-motion speeds are
+      estimates. Joint paths show the lead side in cyan and the back side in orange. The umpire
+      camera tracks the chalk. In Compare angles, select a tile to enlarge it. Model-only tiles show
+      phases outside that camera's recording.
+    </p>
+    <script type="module">
+      import * as T from 'three';
+      import {
+        angles,
+        cameraFor,
+        joints,
+        pixels,
+        distortion,
+        trackMask,
+        fps,
+        landmarks,
+        outline,
+        referenceSwing,
+      } from './seagerReference.mjs';
+      import { athlete } from '../../src/features/simulation/athlete.ts';
+      import { connect, models, v } from '../../src/features/simulation/diamond3d.ts';
+      import { box, plateWidth } from '../../src/features/simulation/homePlate.ts';
+      const $ = (s) => document.querySelector(s);
+      const video = $('video'),
+        canvas = $('canvas'),
+        frame = $('#frame'),
+        choose = $('#angle');
+      const renderer = new T.WebGLRenderer({ canvas, alpha: true, antialias: true });
+      renderer.setSize(1280, 720, false);
+      const scene = new T.Scene(),
+        m = models();
+      const sun = new T.DirectionalLight(0xffffff, 2.1);
+      sun.position.set(5, 16, -6);
+      scene.add(new T.HemisphereLight(0xffffff, 0xe9eeee, 1.9), sun);
+      const hitter = athlete(scene, m, { id: 140, code: 'TEX' }, true, 'hitter', true);
+      const handle = m.tube(scene, '#f9d161', 0.054, 0.11);
+      const barrel = m.tube(scene, '#ffd964', 0.112);
+      const chalk = new T.Group();
+      scene.add(chalk);
+      const h = plateWidth / 2;
+      for (const pts of [
+        outline(box, 1),
+        outline(box, -1),
+        [v(-h), v(h), v(h, 0, h), v(0, 0, 2 * h), v(-h, 0, h), v(-h)],
+      ]) {
+        // Subdivide straight chalk so the wide umpire lens can bend the edges.
+        const vertices = pts
+          .slice(1)
+          .flatMap((end, i) =>
+            Array.from({ length: 33 }, (_, j) => pts[i].clone().lerp(end, j / 32)),
+          );
+        const shape = new T.Line(
+          new T.BufferGeometry().setFromPoints(vertices),
+          new T.LineBasicMaterial({ color: 0x65ffc2 }),
+        );
+        chalk.add(shape);
+      }
+      // Only the perspective lens uses radial distortion. Keep all world coordinates shared.
+      scene.traverse(({ material }) => {
+        if (!material) return;
+        material.onBeforeCompile = (shader) => {
+          shader.vertexShader = shader.vertexShader.replace(
+            '#include <project_vertex>',
+            `
+            #include <project_vertex>
+            if (projectionMatrix[2][3] < 0.0 && gl_Position.w > 0.) {
+              vec2 px = vec2(640.,360.) * gl_Position.xy / gl_Position.w;
+              gl_Position.xy *= 1.0 + ${distortion} * min(dot(px,px), 950000.);
+            }
+          `,
+          );
+        };
+      });
+      const dots = document.createElement('canvas');
+      dots.width = 1280;
+      dots.height = 720;
+      canvas.after(dots);
+      const ctx = dots.getContext('2d');
+      const phases = [
+        ['Stance', -0.85],
+        ['Load', -0.55],
+        ['Leg lift', -0.4],
+        ['Stride', -0.33],
+        ['Plant', -0.116],
+        ['Launch', -0.079],
+        ['Contact', 0],
+        ['Extension', 0.071],
+        ['Finish', 0.24],
+        ['Wrap', 0.32],
+      ];
+      let angle,
+        camera,
+        points,
+        phase,
+        raf,
+        loaded = false;
+      let comparing = false;
+      function crop(view, a, enlarge) {
+        view.classList.toggle('detail', enlarge && (a === angles[0] || !!a.crop));
+        const [zoom, x, y] = a.crop ?? [2.1, 6, 29];
+        view.style.setProperty('--zoom', zoom);
+        view.style.setProperty('--origin', x + '% ' + y + '%');
+      }
+      const views = angles.map((a, i) => {
+        choose.add(new Option(a.name, i));
+        const tile = document.createElement('button');
+        tile.className = 'tile';
+        const clip = document.createElement('video');
+        clip.muted = true;
+        clip.playsInline = true;
+        const overlay = document.createElement('canvas');
+        overlay.width = 640;
+        overlay.height = 360;
+        const lines = overlay.cloneNode();
+        const caption = document.createElement('span');
+        tile.append(clip, overlay, lines, caption);
+        $('#others').append(tile);
+        crop(tile, a, true);
+        tile.onclick = () => {
+          choose.selectedIndex = i;
+          switchAngle();
+        };
+        const context = overlay.getContext('2d');
+        return {
+          a,
+          tile,
+          clip,
+          overlay,
+          caption,
+          context,
+          lines: lines.getContext('2d'),
+          lens: cameraFor(a),
+        };
+      });
+      function drawJoints(ctx, lens, limbs) {
+        ctx.save();
+        const scale = ctx.canvas.width / 1280;
+        ctx.scale(scale, scale);
+        ctx.lineWidth = 3;
+        for (const [i, limb] of limbs.entries()) {
+          const coords = limb.map((p) => pixels(lens, p));
+          ctx.strokeStyle = i ? '#ff9349' : '#51eaff';
+          ctx.beginPath();
+          for (const [x, y] of coords) ctx.lineTo(x, y);
+          ctx.stroke();
+          for (const [x, y] of coords) {
+            ctx.fillStyle = '#081022';
+            ctx.beginPath();
+            ctx.arc(x, y, 5, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+      function render(lens, n) {
+        if (lens.isPerspectiveCamera) trackMask(lens, n);
+        renderer.render(scene, lens);
+      }
+      function comparisons(t, limbs) {
+        for (const { a, tile, clip, overlay, caption, context, lens, lines } of views) {
+          tile.hidden = a === angle;
+          if (tile.hidden) continue;
+          const index = Math.round(a.hit + t * fps * a.rate);
+          const available = index >= a.start && index <= a.end;
+          const show = available && loaded;
+          tile.disabled = !available;
+          caption.textContent = a.name + (available ? ' · ' + index : ' · model only');
+          clip.hidden = !show;
+          if (show) {
+            if (clip.src !== video.src) clip.src = video.src;
+            if (Math.floor(clip.currentTime * fps) !== index)
+              clip.currentTime = (index + 0.3) / fps;
+          }
+          render(lens, index);
+          overlay.style.opacity = show ? $('#opacity').value : 1;
+          context.clearRect(0, 0, 640, 360);
+          context.drawImage(canvas, 0, 0, 640, 360);
+          lines.clearRect(0, 0, 640, 360);
+          if (limbs) drawJoints(lines, lens, limbs);
+        }
+      }
+      const toFrame = (t) => Math.round(angle.hit + t * fps * angle.rate);
+      for (const [name, t] of phases) {
+        const b = document.createElement('button');
+        b.textContent = name;
+        b.onclick = () => seek(toFrame(t));
+        $('#phases').append(b);
+      }
+      function paint() {
+        const n = frame.valueAsNumber,
+          t = phase ?? (n - angle.hit) / (fps * angle.rate);
+        const { pose, grip, axis } = referenceSwing(t);
+        const limbs = $('#joints').checked ? joints(pose) : null;
+        hitter.pose(pose);
+        const at = (d) => grip.clone().addScaledVector(axis, d);
+        connect(handle, at(-0.4), at(1.85));
+        connect(barrel, at(1.85), at(2.47));
+        chalk.visible = $('#chalk').checked;
+        if (comparing) comparisons(t, limbs);
+        render(camera, n);
+        canvas.style.opacity = loaded ? $('#opacity').value : 1;
+        $('output').value =
+          'Frame ' + n + ' · ' + (n / fps).toFixed(3) + ' s · ' + Math.round(t * 1000) + ' ms';
+        const matches = points.find(([index]) => index === n);
+        $('#next-mark').hidden = !points.length || !$('#marks').checked;
+        ctx.clearRect(0, 0, 1280, 720);
+        if (limbs) drawJoints(ctx, camera, limbs);
+        if (matches && $('#marks').checked)
+          for (const pt of matches.slice(1))
+            if (pt) {
+              ctx.beginPath();
+              ctx.arc(...pt, 3.5, 0, Math.PI * 2);
+              ctx.fillStyle = '#ffda3b';
+              ctx.fill();
+              ctx.strokeStyle = '#151008';
+              ctx.stroke();
+            }
+        for (const [i, b] of [...$('#phases').children].entries()) {
+          const f = toFrame(phases[i][1]);
+          b.disabled = f < angle.start || f > angle.end;
+          b.setAttribute('aria-pressed', String(n === f));
+        }
+        $('#prev').disabled = n === angle.start;
+        $('#next').disabled = n === angle.end;
+      }
+      function stop() {
+        cancelAnimationFrame(raf);
+        raf = undefined;
+        video.pause();
+        $('#play').textContent = 'Play';
+      }
+      function seek(n, exactPhase) {
+        stop();
+        phase = exactPhase;
+        frame.value = n;
+        if (loaded) video.currentTime = (frame.valueAsNumber + 0.3) / fps;
+        paint();
+      }
+      function switchAngle() {
+        const old = phase ?? (angle ? (frame.valueAsNumber - angle.hit) / (fps * angle.rate) : 0);
+        angle = angles[choose.selectedIndex];
+        camera = views[choose.selectedIndex].lens;
+        frame.min = angle.start;
+        frame.max = angle.end;
+        points = landmarks(angle);
+        $('#detail').hidden = angle !== angles[0] && !angle.crop;
+        $('#marks').disabled = !points.length;
+        crop($('main'), angle, $('#detail').getAttribute('aria-pressed') === 'true');
+        const target = toFrame(old);
+        // Changing the primary angle keeps subframe pose time. Only its
+        // source video rounds to the nearest available frame.
+        if (target < angle.start || target > angle.end) seek(angle.hit);
+        else seek(target, old);
+      }
+      $('#play').onclick = async () => {
+        if (raf !== undefined) {
+          seek(frame.valueAsNumber);
+          return;
+        }
+        if (frame.valueAsNumber >= angle.end) seek(angle.start);
+        const from = frame.valueAsNumber;
+        if (loaded && !comparing) {
+          video.playbackRate = 0.5;
+          await video.play();
+        }
+        const start = performance.now();
+        $('#play').textContent = 'Pause';
+        function tick(now) {
+          // In comparison mode let each local decoder catch up before stepping.
+          const pending =
+            comparing &&
+            loaded &&
+            (video.seeking ||
+              views.some(({ clip, tile }) => !tile.hidden && !clip.hidden && clip.seeking));
+          const n = comparing
+            ? frame.valueAsNumber + (pending ? 0 : 1)
+            : loaded
+              ? Math.floor(video.currentTime * fps)
+              : Math.floor(from + ((now - start) * fps) / 2000);
+          if (n >= angle.end) {
+            seek(angle.end);
+            return;
+          }
+          if (n !== frame.valueAsNumber) {
+            phase = undefined;
+            frame.value = n;
+            if (comparing && loaded) video.currentTime = (n + 0.3) / fps;
+            paint();
+          }
+          raf = requestAnimationFrame(tick);
+        }
+        raf = requestAnimationFrame(tick);
+      };
+      choose.onchange = switchAngle;
+      frame.oninput = () => seek(frame.valueAsNumber);
+      $('#prev').onclick = () => seek(frame.valueAsNumber - 1);
+      $('#next').onclick = () => seek(frame.valueAsNumber + 1);
+      $('#next-mark').onclick = () =>
+        seek((points.find(([index]) => index > frame.valueAsNumber) ?? points[0])[0]);
+      $('#detail').onclick = (e) => {
+        e.currentTarget.setAttribute('aria-pressed', String($('main').classList.toggle('detail')));
+      };
+      $('#compare').onclick = (e) => {
+        stop();
+        comparing = document.body.classList.toggle('compare');
+        e.currentTarget.setAttribute('aria-pressed', String(comparing));
+        paint();
+      };
+      $('#joints').onchange =
+        $('#marks').onchange =
+        $('#chalk').onchange =
+        $('#opacity').oninput =
+          paint;
+      $('#video-file').onchange = (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        stop();
+        loaded = false;
+        for (const { clip } of views) {
+          clip.removeAttribute('src');
+          clip.load();
+        }
+        if (video.src) URL.revokeObjectURL(video.src);
+        video.src = URL.createObjectURL(file);
+      };
+      video.onloadedmetadata = () => {
+        if (Math.abs(video.duration - 29.213) > 0.4) {
+          $('#status').textContent = 'This calibration needs the 29.21 second cut of 3rd HR.mp4.';
+          URL.revokeObjectURL(video.src);
+          video.removeAttribute('src');
+          video.load();
+          paint();
+          return;
+        }
+        loaded = true;
+        $('#status').textContent = 'Local video loaded. The clip stays on this device.';
+        seek(frame.valueAsNumber, phase);
+      };
+      video.onerror = () => {
+        $('#status').textContent = 'This browser could not play the selected file.';
+      };
+      window.addEventListener('pagehide', () => {
+        stop();
+        if (video.src) URL.revokeObjectURL(video.src);
+        renderer.dispose();
+      });
+      const params = new URLSearchParams(location.search);
+      const requested = Number(params.get('frame'));
+      const selected = angles.findIndex((a) => requested >= a.start && requested <= a.end);
+      if (selected >= 0) choose.selectedIndex = selected;
+      switchAngle();
+      if (selected >= 0) seek(requested);
+      if (params.has('compare')) $('#compare').click();
+    </script>
+  </body>
+</html>

@@ -2,6 +2,7 @@ import { v, type V } from './diamond3d.ts';
 import { armLength, shouldersOf, type Pose } from './athlete.ts';
 import { arrival, clamp, ease, mix } from './motion.ts';
 import { batterPose } from './play3d.ts';
+import { battingMotionFor } from './batting.ts';
 import type { Pitch } from './types';
 
 export const firstBase = v(90 / Math.SQRT2, 0, -90 / Math.SQRT2);
@@ -103,6 +104,7 @@ function run(p: Pose, dt: number, left: boolean, trot: boolean) {
       pivot,
     );
     p.shoes[i] = turnTo(p.shoes[i], angle, step);
+    if (p.shoeRoll) p.shoeRoll[i] *= 1 - step;
     if (p.shoePitch) p.shoePitch[i] = mix(p.shoePitch[i], lift * (1.03 - 0.78 * swing), step);
     const pump = -d * Math.sin(phase);
     const shoulder = sockets[i];
@@ -136,10 +138,18 @@ export function hitterMotion(
   bunt: boolean,
   advance = false,
   batTime = time,
+  batterId?: number,
 ) {
   const release = bunt ? 0.13 : p?.flight?.homer ? 0.5 : swingRelease;
   const dt = p?.flight || advance ? Math.max(0, time - (p ? arrival(p) : 0) - release) : 0;
-  const { pose, grip, axis } = batterPose(p, batTime - dt, left, bunt);
+  const { pose, grip, axis } = batterPose(
+    p,
+    batTime - dt,
+    left,
+    bunt,
+    true,
+    battingMotionFor(batterId),
+  );
   if (dt > 0) {
     // Release the handle before the bat starts tumbling independently.
     const held = axis.clone();
