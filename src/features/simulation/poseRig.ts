@@ -6,7 +6,7 @@ import { rigValues } from './rigData.mjs';
 import type { SwingKey } from './batting.ts';
 
 export type RigTracks = Record<string, SwingKey[]>;
-export type RigLocks = { hands?: boolean; rightFoot?: boolean; leftFoot?: boolean };
+export type RigLocks = { hands?: boolean; rightFoot?: boolean; leftFoot?: boolean; ikTargets?: boolean };
 export type RigFrame = { position: V; rotation: T.Quaternion; parentRotation: T.Quaternion };
 export type RigPose = { frames: Record<string, RigFrame>; spineLength: number; warnings: string[] };
 type Swing = { pose: Pose; grip: V; axis: V };
@@ -119,12 +119,13 @@ export function applyRig(swing:Swing, tracks:RigTracks|undefined, locks:RigLocks
     const leg=[side+'Hip',side+'Knee',side+'Ankle'];
     const arm=[side+'Shoulder',side+'Elbow',side+'Wrist'];
     if(locks?.[side==='right'?'rightFoot':'leftFoot'])lockChain(frames,base,leg,base[leg[2]].position,warnings);
+    else if(locks?.ikTargets)lockChain(frames,base,leg,frames[leg[2]].position.clone(),warnings);
     if(locks?.hands){
       const old=base[arm[2]].position.clone().sub(swing.grip).dot(swing.axis);
       lockChain(frames,base,arm,bat.position.clone().addScaledVector(axis,old),warnings);
       // Grip lock keeps the hand's local Y on the handle; roll remains editable.
       frames[arm[2]].rotation=aimSegment(frames[arm[2]].rotation,v(),axis);
-    }
+    }else if(locks?.ikTargets)lockChain(frames,base,arm,frames[arm[2]].position.clone(),warnings);
   }
   const p:Pose={...swing.pose,rig:{frames,spineLength:original.spineLength,warnings},fitted:true,
     hip:frames.pelvis.position,shoulders:frames.chest.position,
