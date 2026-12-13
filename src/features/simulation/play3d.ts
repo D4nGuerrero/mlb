@@ -121,9 +121,12 @@ export function batterPose(
   hip.z -= square * 0.21;
   hip.y -= (0.16 * low + 0.22 * Math.max(0, low)) * reach;
   if (!full) hip.y += 0.12 * ease(-0.09, 0.26, t);
-  const lean = spine.x + reach * (0.17 + 0.22 * outside + 0.09 * low) - 0.3 * recoil;
-  const back = spine.z;
-  const shoulders = hip.clone().add(v(lean, Math.sqrt(1.74 ** 2 - lean ** 2 - back ** 2), back));
+  // Edited motion tracks can request more lean than the fixed spine allows.
+  let lean = spine.x + reach * (0.17 + 0.22 * outside + 0.09 * low) - 0.3 * recoil;
+  let back = spine.z;
+  const horizontalLean = Math.hypot(lean, back);
+  if (horizontalLean > 1.73) { lean *= 1.73 / horizontalLean; back *= 1.73 / horizontalLean; }
+  const shoulders = hip.clone().add(v(lean, Math.sqrt(Math.max(0, 1.74 ** 2 - lean ** 2 - back ** 2)), back));
   // Shorten the reach into the opposite box on low/outside pitches.
   shoulders.z -= reach * (0.08 + 0.38 * Math.max(0, outside) + 0.13 * Math.max(0, low));
   const yaw = turn.y + 1.5 * square;
