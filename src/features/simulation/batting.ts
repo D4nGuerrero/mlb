@@ -7,6 +7,9 @@ import { v } from './diamond3d.ts';
 // skeleton here and reflect the whole pose for the original lefty.
 export type SwingKey = [time: number, x: number, y: number, z: number];
 export interface BattingMotion {
+  // Optional anatomical corrections in the reference player's local joint frames.
+  rig?: import('./poseRig.ts').RigTracks;
+  rigLocks?: import('./poseRig.ts').RigLocks;
   name: string;
   hand: 'L' | 'R';
   height: number;
