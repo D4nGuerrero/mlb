@@ -44,3 +44,11 @@ body.editing #workspace {
 .studio-key.selected,.studio-key:hover { background:#65e5b4; border-color:#d5ffef; }
 .studio-key:focus-visible { outline: 2px solid white; outline-offset: 3px; }
 @media(max-width:1000px) { body.editing #workspace { grid-template-columns: minmax(0,1fr); } .studio-inspector { grid-column:1; } }
+
+#studio [hidden] { display: none !important; }
+.studio-locks { display: grid; gap: 4px; margin: 6px 0; }
+.studio-locks label { font-size: 11px; color: #cbd5e1; }
+.studio-toolbar label { font-size: 11px; }
+.studio-toolbar select { padding: 4px 6px; font-size: 11px; }
+.studio-warning { color: #ffb984; }
+[data-anatomy-controls] { display: grid; gap: 8px; }
