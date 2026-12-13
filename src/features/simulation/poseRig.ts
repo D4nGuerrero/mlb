@@ -16,15 +16,15 @@ const direction = (a: V,b: V) => {
   const d=b.clone().sub(a);
   return d.lengthSq()>1e-10?identity().setFromUnitVectors(up,d.normalize()):identity();
 };
-const rot = (xyz: number[]) => identity().setFromEuler(new T.Euler(...[xyz[0],xyz[1],xyz[2]].map(T.MathUtils.degToRad) as [number,number,number],'XYZ'));
+const rot = (xyz: number[]) => identity().setFromEuler(new T.Euler(T.MathUtils.degToRad(xyz[0]),T.MathUtils.degToRad(xyz[1]),T.MathUtils.degToRad(xyz[2]),'XYZ'));
 const sideNames=['right','left'] as const;
 
 // These frames are derived from the procedural pose, not a second animation.
 export function rigFrames({pose:p,grip,axis}: Swing): RigPose {
   if(p.rig)return p.rig;
   const frames: Record<string,RigFrame>={};
-  const add=(name:string,position:V,rotation:T.Quaternion,parent?:string)=>{
-    frames[name]={position:position.clone(),rotation:rotation.clone(),parentRotation:parent?frames[parent].rotation.clone():identity()};
+  const add=(name:string,position:V,rotation:T.Quaternion,_parent?:string)=>{
+    frames[name]={position:position.clone(),rotation:rotation.clone(),parentRotation:rotation.clone()};
   };
   const chest=torsoRotation(p);
   const pelvis=p.pelvisYaw===undefined?chest.clone():identity().setFromAxisAngle(up,p.pelvisYaw);
@@ -38,7 +38,7 @@ export function rigFrames({pose:p,grip,axis}: Swing): RigPose {
     add(side+'Elbow',elbow,direction(elbow,hand),side+'Shoulder');
     const glove=new T.Object3D();glove.position.copy(hand);gripBat(glove,elbow,axis);
     add(side+'Wrist',hand,glove.quaternion,side+'Elbow');
-    const hip=v(i?.294:-.294,-.119,0).applyQuaternion(pelvis).add(p.hip);
+    const hip=v(i ? .294 : -.294,-.119,0).applyQuaternion(pelvis).add(p.hip);
     const knee=kneeOf(p,i,hip),foot=p.feet[i];
     add(side+'Hip',hip,direction(hip,knee),'pelvis');
     add(side+'Knee',knee,direction(knee,foot),side+'Hip');
@@ -88,7 +88,6 @@ function lockChain(frames:RigPose['frames'],base:RigPose['frames'],names:string[
   c.position.copy(target);
   a.rotation=aimSegment(a.rotation,a.position,b.position);
   b.rotation=aimSegment(b.rotation,b.position,c.position);
-  b.parentRotation.copy(a.rotation);c.parentRotation.copy(b.rotation);
 }
 
 export function applyRig(swing:Swing, tracks:RigTracks|undefined, locks:RigLocks|undefined,t:number):Swing{
