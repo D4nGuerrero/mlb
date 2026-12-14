@@ -1,6 +1,24 @@
+import { copyFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
+
+// GitHub Pages has no file for a client route, so the first direct visit 404s.
+// Serving a copy of the app as 404.html lets React Router handle that URL.
+function githubPagesFallback() {
+  let outDir = ''
+  return {
+    name: 'github-pages-spa-fallback',
+    apply: 'build',
+    configResolved(config) {
+      outDir = config.build.outDir
+    },
+    closeBundle() {
+      copyFileSync(resolve(outDir, 'index.html'), resolve(outDir, '404.html'))
+    },
+  }
+}
 
 const base = '/mlb/'
 
@@ -80,6 +98,7 @@ export default defineConfig({
         navigateFallback: 'index.html',
       },
     }),
+    githubPagesFallback(),
   ],
   server: {
     proxy: mlbDataGraphProxy,
