@@ -1,4 +1,4 @@
-/** Vite base path, e.g. `/` locally or `/mlb-stat-underground/` on GitHub Pages. */
+/** Vite base path, e.g. `/` locally or `/mlb/` on GitHub Pages. */
 export const BASE_URL = import.meta.env.BASE_URL;
 
 /** BrowserRouter basename (no trailing slash). */

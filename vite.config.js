@@ -2,7 +2,7 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
-const base = '/mlb-stat-underground/'
+const base = '/mlb/'
 
 // Same-origin proxy so the browser can reach data-graph.mlb.com (no CORS).
 const mlbDataGraphProxy = {
