@@ -88,7 +88,7 @@ function buildPlay(event: Play) {
 export type GroundPlay = NonNullable<ReturnType<typeof buildPlay>>;
 const plans = new WeakMap<Play, GroundPlay | undefined>();
 export function groundPlay(event?: Play) {
-  if (!event) return;
+  if (!event || event.fielding) return;
   if (!plans.has(event)) plans.set(event, buildPlay(event));
   return plans.get(event);
 }
@@ -98,6 +98,12 @@ export function clipTiming(event: Play) {
   const at = p ? arrival(p) : 0;
   const plan = groundPlay(event);
   const bases = basePlan(event);
+  if (event.fielding) {
+    const f = event.fielding;
+    const reveal = f.call + 0.14;
+    const end = Math.max(reveal + 1.04, bases?.end ?? 0);
+    return { reveal: at + reveal, end: at + end };
+  }
   if (plan)
     return {
       reveal: at + plan.call,
@@ -110,7 +116,8 @@ export function clipTiming(event: Play) {
     };
   const focus = bases?.focus;
   const decision = focus && (focus.steal || focus.out || focus.tag) ? focus.touch : 0;
-  return { reveal: at + decision, end: Math.max(p ? endTime(p) : 0, at + (bases?.end ?? 0)) };
+  const hold = focus?.tag && focus.to === 4 ? at + decision + 1.18 : 0;
+  return { reveal: at + decision, end: Math.max(p ? endTime(p) : 0, at + (bases?.end ?? 0), hold) };
 }
 
 export function fieldCaption(plan: GroundPlay, t: number) {

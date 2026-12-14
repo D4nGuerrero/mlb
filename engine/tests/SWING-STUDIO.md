@@ -1,35 +1,35 @@
-# Seager swing studio
+# Swing Studio
 
-Open `/mlb-stat-underground/engine/tests/seager.html?compare&edit` in the Vite development server. Load the existing 29.21-second local reference clip if you have it. The video is not uploaded.
+Open [Corey Seager in Swing Studio](seager.html?edit&frame=122) under the Vite server's `/mlb-stat-underground/engine/tests/` path. Open video accepts the local 29.21-second cut of **3rd HR.mp4**. The video stays on this device. The model works without it.
 
-## Editing
+## Match a pose
 
-- Select a frame or click a diamond in the animation timeline. Key times are seconds relative to contact; the timeline labels show milliseconds.
-- Select a motion track. Numeric inputs and sliders edit the canonical motion, and automatically insert a key at an interpolated time. The independent 3D preview has orbit and preset views. Click a colored handle to select a supported target; drag its gizmo or use the inspector.
-- The pelvis/chest rotation gizmo edits the focused yaw field. Grip and elbow handles are approximate targets that pass through the existing solver. Contact and some phase boundaries are protected.
-- Use Undo/Redo, Reset track, or Reset swing. Browser drafts persist across reloads; reset restores the currently loaded source motion.
-- Export JSON for a portable draft, or Copy TS for the full simulator motion module. Save to source opens a browser file picker where supported; choose the existing `src/features/simulation/motions/corey-seager.ts` file. Otherwise replace that file with the downloaded TypeScript. Review the diff before committing. This does not commit to Git automatically.
-- Mark footage lets you select a landmark and click its actual position in the main video. Yellow points are observations; white outlines and pink residual lines show the projected model. Observations are local per camera/frame and can be exported. RMS is in source-image pixels, not a biomechanical measurement.
+1. Use **Frame** to jump across cuts, or choose a swing phase. Try 103 for contact, 122 for the live finish, 505 for center field, 686 for the high angle, 1132 for the umpire and 1378 for the side close-up. The arrows step one frame. Hold Shift to step five.
+2. Turn on **Joints**. Cyan is Seager's front side (right), orange his back side (left). **Compare** shows all five cameras synchronized to one pose. Click a thumbnail to promote it. A 3D label means the clip has no recorded frame at that instant. Switching angles preserves exact pose time even when video frames round differently.
+3. Start with **Motion tracks** for the overall swing. **Hip position** moves the pelvis. **Pelvis tilt** raises the lead hip or tips the belt. **Hip & chest turn** controls yaw and rear foot pivot. **Front leg** swivels the knee without changing leg length or ankle position. **Stride** positions the front ankle through plant. **Foot pivot** turns the cleat over the heel after contact. **Back leg** controls knee drive, toe drag and distance from the plate.
+4. For a local correction, choose **Body parts**. Select a joint on the reference, in the 3D window or from the front/back rows. **Move** (G) lets you drag it over the video at its current camera depth. Check another angle before adjusting depth. **Rotate** (R) turns a joint and its descendants. Drag the colored 3D controls or enter numeric values. Drag empty space to orbit, right-drag to pan and scroll to zoom.
+5. Click the timeline to seek. Edits create a key at the current time. Diamonds and the previous/next key buttons jump to exact keys. **All tracks** expands the current editor's lanes. **Ghosts** shows neighboring correction keys. Undo and redo use Ctrl or Cmd + Z and Shift + Ctrl or Cmd + Z.
 
-## Anatomical pose mode
+## How the controls interact
 
-The default Body parts tab exposes independent local XYZ move and rotation corrections for 16 anatomical targets (including the bat). The Motion tracks tab retains the previous procedural editor. Select a body part with the dropdown or its colored marker, then choose Move or Rotate. All changes are additive to the procedural pose and are saved with the same motion file.
+Motion tracks use canonical right-handed coordinates. The renderer mirrors the skeleton for the left-handed batter. Corrections use the reference player's local joint axes in degrees and feet. Local/world changes the orientation of the gizmo. Local Y runs down the bone for a hip, knee, shoulder or elbow. Chest tilt rotates around the pelvis. The solver controls the bat at contact and the planted ankle, so some track fields are only available during specific phases.
 
-- Rotation is hierarchical FK: parent joints carry their descendants; e.g. shoulder rotation moves the elbow and wrist. Local Y follows the limb segment for shoulder/elbow/hip/knee, so it controls axial twist.
-- Local/world selects the gizmo coordinate space. Numeric values remain local correction offsets (feet/degrees). Chest rotation pivots around the pelvis.
-- Free translation can deliberately change limb lengths or detach a hand. Enable IK wrist/ankle targets to solve the limb to an edited endpoint, or use the independent grip/foot locks. Foot locks hold that instant's procedural foot position, not an absolute position for the entire swing. Grip lock follows the bat. Unreachable targets prioritize endpoints and display a reach warning.
-- Turn on All joint axes to inspect rotation, and Adjacent key ghosts to see neighboring poses on the selected correction track.
-- Corrections fade to the baseline over 80 ms outside their keyed range. Zero this correction inserts a zero-offset key; Reset correction track restores the loaded source.
-- Anatomical corrections are authored for the reference player's batting side; the opposite-handed fallback remains procedural. They are applied to full swings, not bunt/take motions. Manual overrides can alter pitch contact; this is intentional and should be checked in the reference view.
+Body-part corrections affect full swings on the original batting side. They fade to the procedural pose over 80 ms outside their keyed range. Free movement can stretch bones or separate hands from the bat. In **Constraints**, pin an ankle to its original position at each frame, pin hands to the moving grip, or enable arm and leg inverse kinematics to reach an edited endpoint. An unreachable target triggers a warning. **Zero offset** adds a neutral key. **Reset track** restores that channel from source.
 
-## Tests
+Use the sliders menu beside **Compare** to show the chalk, inspect observations or **Mark footage**. Choose a landmark and click its location in the video. Yellow dots are observations, white circles are projections, and pink lines show disagreement. Export marks saves local observations separately from the motion. RMS is a distance in source pixels. Camera fits, proportions and replay rates are estimates.
+
+## Keep or share edits
+
+Browser drafts autosave locally. **File → Preview source** opens a separate practice session that ignores your motion draft and does not overwrite it. Older drafts get neutral front-leg and pelvis-tilt tracks. Use **Export JSON** for a portable backup before resetting an older draft to the latest source.
+
+**Save to source** (Ctrl or Cmd + S) opens a file picker if supported. Choose [corey-seager.ts](../../src/features/simulation/motions/corey-seager.ts). Other browsers download the module. **Copy TypeScript** copies the same module. Saving a file does not commit it. Check the diff and rerun the tests, especially after moving the bat or changing the grip. Play, replay and controlled contact share the profile.
+
+## Verification
 
 ```sh
 node --test engine/tests/swingStudioData.test.mjs
 node --experimental-strip-types --test engine/tests/poseRig.test.ts
+node --experimental-strip-types engine/tests/animation.mjs
+node --experimental-strip-types engine/tests/hitting.mjs
 npm run check:sim
 ```
-
-Manually verify playback, frame seeking, angle switching, gizmo editing, reset, reload, and saving in a browser with the exact source video.
-
-Camera fits, slow-motion rates, body proportions and hand/bend-hint targets remain approximate. The editor supports independent axial corrections, but the existing procedural meshes are not a skinned human model. It does not automatically optimize the motion. It is a manual calibration tool using the existing procedural athlete.

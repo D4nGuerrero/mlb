@@ -1,19 +1,50 @@
-import { batSlope } from './stick.ts';
+import {
+  aimedBat,
+  bat,
+  contactLimit,
+  drawBat,
+  loadTime,
+  timingStrip,
+  type TimingWindow,
+} from './batGuide.ts';
 import { PerspectiveCamera } from 'three';
 import { v, type V } from './diamond3d.ts';
-import { arrival, clamp, flightTime, release } from './motion.ts';
+import { arrival, clamp, ease, flightTime, release } from './motion.ts';
 import { batterPose } from './play3d.ts';
 import { battingMotionFor } from './batting.ts';
+import { assistance, pitchSeconds, realSeconds, type Difficulty } from './difficulty.ts';
 import { startPoint, type PitchingMotion } from './pitching.ts';
 import type { Aim, BatInput, Pitch, Vec3 } from './types';
 
-export const hitterCamera = new PerspectiveCamera(15.4, 16 / 9, 0.3, 1100);
-hitterCamera.position.set(0, 4.55, 17);
-hitterCamera.lookAt(0, 3.1, 0);
-hitterCamera.updateMatrixWorld();
+export const hitterLenses = ['Wide', 'Zone', 'Offset', 'Classic', '1st person', 'Catcher'] as const;
+export type HitterLens = (typeof hitterLenses)[number];
 
-// Plate view, unless the hitter view publishes the batter's eye camera.
-const aimCamera = hitterCamera.clone();
+function plateView(fov: number, height: number, distance: number, aimHeight: number, offset = 0) {
+  const camera = new PerspectiveCamera(fov, 16 / 9, 0.3, 1100);
+  camera.position.set(offset, height, distance);
+  camera.lookAt(offset * 0.42, aimHeight, 0);
+  camera.updateMatrixWorld();
+  return camera;
+}
+
+// Fit in field feet using both ends of the plate, the front chalk and the rubber.
+// The low eye height keeps a pitch at the letters above the horizon as it approaches.
+const views = {
+  Wide: plateView(41.3, 3.05, 11.8, 3.21),
+  Zone: plateView(27, 3.1, 12, 3.0),
+  Classic: plateView(15.4, 4.55, 17, 3.1),
+  offsetRight: plateView(36, 3.2, 13, 3.16, -1.3),
+  offsetLeft: plateView(36, 3.2, 13, 3.16, 1.3),
+};
+export function plateCamera(
+  lens: Exclude<HitterLens, '1st person' | 'Catcher'>,
+  batsLeft: boolean,
+) {
+  return lens === 'Offset' ? (batsLeft ? views.offsetLeft : views.offsetRight) : views[lens];
+}
+
+// Use the rendered camera for both the forward projection and the pointer ray.
+const aimCamera = views.Wide.clone();
 export function useAimCamera(source: PerspectiveCamera) {
   aimCamera.position.copy(source.position);
   aimCamera.quaternion.copy(source.quaternion);
@@ -25,33 +56,47 @@ export function useAimCamera(source: PerspectiveCamera) {
   aimCamera.updateMatrixWorld();
 }
 
-export const loadTime = 0.135;
+export { loadTime };
 
 // Map the pitch clock to real seconds relative to the plate. Only incoming
 // flight runs slowly. Switch back to 1x at impact, even on an early hit.
-export function swingClock(p: Pitch, time: number, rate: number, live = true) {
-  const last = p.aim?.track?.at(-1);
-  const hit = p.impact?.time ?? (last ? last[0] * rate : 0);
-  const elapsed = live || p.aim?.track ? clamp(time - arrival(p), -flightTime(p), hit) : hit;
-  return time + elapsed * (1 / rate - 1);
+export function swingClock(p: Pitch, time: number, rate: number) {
+  const hit = p.impact?.time ?? contactLimit(p);
+  const elapsed = clamp(time - arrival(p), -flightTime(p), hit);
+  return time + (realSeconds(elapsed, rate, p.difficulty) - elapsed);
 }
 
 export function advancePitch(p: Pitch, time: number, dt: number, rate: number) {
-  const stop = arrival(p) + (p.impact?.time ?? 0);
+  const plate = arrival(p);
+  const end = p.impact?.time ?? contactLimit(p);
+  const stop = plate + end;
   if (time >= stop || time + dt <= release) return time + dt;
   const start = Math.max(release, time);
-  const flight = (dt - (start - time)) * rate;
-  return start + flight <= stop ? start + flight : stop + (flight - (stop - start)) / rate;
+  const next = realSeconds(start - plate, rate, p.difficulty) + dt - (start - time);
+  const limit = realSeconds(end, rate, p.difficulty);
+  return next >= limit ? stop + (next - limit) : plate + pitchSeconds(next, rate, p.difficulty);
 }
 
 export function cueTime(p: Pitch, rate: number) {
-  return arrival(p) - loadTime * rate;
+  return arrival(p) + pitchSeconds(-loadTime, rate, p.difficulty);
 }
 export type Target = { x: number; y: number; tilt?: number };
 export const limitAim = (x: number, y: number) => ({
   x: clamp(x, -1.43, 1.43),
   y: clamp(y, 0.78, 4.28),
 });
+// Per-pitch randomness, independent of frame rate and the engine's RNG.
+// Differences of two uniforms favor small errors but allow a clean miss.
+export function directionalAim(pitch: Pitch, seed: number, step: number): Target {
+  let state = (seed ^ Math.imul(step, 0x9e3779b9)) >>> 0;
+  function random() {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let n = Math.imul(state ^ (state >>> 15), state | 1);
+    n ^= n + Math.imul(n ^ (n >>> 7), n | 61);
+    return ((n ^ (n >>> 14)) >>> 0) / 4294967296;
+  }
+  return limitAim(pitch.x + (random() - random()) * 0.46, pitch.z + (random() - random()) * 0.4);
+}
 export function aimAt(u: number, w: number) {
   const eye = aimCamera.position;
   const ray = v(2 * u - 1, 1 - 2 * w, 0.5)
@@ -79,8 +124,9 @@ export function swingInput(
 ): BatInput {
   const p = { ...pitch, aim, call: 'Swinging strike', flight: null };
   const swing = battingMotionFor(batterId);
-  const rate = aim.rate ?? 1;
-  const half = Math.ceil(40 / rate);
+  const factor = assistance(pitch.difficulty);
+  const rate = (aim.rate ?? 1) / factor;
+  const half = Math.ceil((40 * factor) / (aim.rate ?? 1));
   const frames: [Vec3, Vec3][] = Array.from({ length: 2 * half + 1 }, (_, i) => {
     const { grip, axis } = batterPose(
       p,
@@ -90,53 +136,65 @@ export function swingInput(
       false,
       swing,
     );
-    return [grip.toArray(), grip.clone().addScaledVector(axis, 2.47).toArray()];
+    return [grip.toArray(), grip.clone().addScaledVector(axis, bat.cap).toArray()];
   });
-  return { step, swing: { aim, frames, release: startPoint(left, motion).toArray() } };
+  return {
+    step,
+    difficulty: pitch.difficulty,
+    swing: { aim, frames, release: startPoint(left, motion).toArray() },
+  };
 }
 
-export function timing(offset: number) {
+export function timing(offset: number, difficulty?: Difficulty) {
   const ms = Math.round(offset * 1000);
-  return Math.abs(ms) <= 12 ? 'On time' : Math.abs(ms) + ' ms ' + (ms < 0 ? 'early' : 'late');
+  return Math.abs(ms) <= 12 * assistance(difficulty)
+    ? 'On time'
+    : Math.abs(ms) + ' ms ' + (ms < 0 ? 'early' : 'late');
 }
 
 export function guide(
   c: CanvasRenderingContext2D,
-  aim: Target,
+  aim: Target | null,
   left: boolean,
   p: Pitch | null,
   time: number,
   assist: boolean,
   rate = 1,
-  live = true,
+  batterId?: number,
+  window?: TimingWindow | null,
+  difficulty?: Difficulty,
 ) {
   c.clearRect(0, 0, 1440, 810);
-  if (p && time >= arrival(p) + (p.impact?.time ?? 0.026)) return;
+  if (p && time >= arrival(p) + (p.impact?.time ?? contactLimit(p))) return;
   c.save();
-  const top = project(v(-0.85, 3.5, 0)),
-    bottom = project(v(0.85, 1.5, 0));
+  // Project the actual plate plane, including foreshortening from either side.
+  const line = (x: number, y: number, endX: number, endY: number) => {
+    const a = project(v(x, y, 0)),
+      b = project(v(endX, endY, 0));
+    c.moveTo(a.x, a.y);
+    c.lineTo(b.x, b.y);
+  };
+  c.save();
+  if (p) c.globalAlpha = 1 - 0.75 * ease(release - 0.45, release, time);
   c.strokeStyle = 'rgba(255,255,255,.56)';
   c.lineWidth = 2.2;
   c.beginPath();
-  c.roundRect(top.x, top.y, bottom.x - top.x, bottom.y - top.y, 5);
+  for (const edge of [-0.85, 0.85]) line(edge, 1.5, edge, 3.5);
+  for (const edge of [1.5, 3.5]) line(-0.85, edge, 0.85, edge);
   c.stroke();
   c.setLineDash([6, 9]);
   c.strokeStyle = 'rgba(255,255,255,.22)';
+  c.beginPath();
   for (const k of [1, 2]) {
-    const x = top.x + ((bottom.x - top.x) * k) / 3,
-      y = top.y + ((bottom.y - top.y) * k) / 3;
-    c.beginPath();
-    c.moveTo(x, top.y);
-    c.lineTo(x, bottom.y);
-    c.moveTo(top.x, y);
-    c.lineTo(bottom.x, y);
-    c.stroke();
+    const x = -0.85 + (1.7 * k) / 3,
+      y = 1.5 + (2 * k) / 3;
+    line(x, 1.5, x, 3.5);
+    line(-0.85, y, 0.85, y);
   }
-  c.setLineDash([]);
+  c.stroke();
+  c.restore();
   if (p && time >= release) {
-    const through = clamp((time - release) / flightTime(p));
-    const trigger = (cueTime(p, rate) - release - (p.pad ? 0.033 * rate : 0)) / flightTime(p);
-    if (assist && time < arrival(p) - 0.028 * rate) {
+    if (assist && time < arrival(p) + pitchSeconds(-0.028, rate, p.difficulty)) {
       const cross = project(v(p.x, p.z, 0));
       c.beginPath();
       c.arc(cross.x, cross.y, 22, 0, 2 * Math.PI);
@@ -146,20 +204,19 @@ export function guide(
       c.stroke();
       c.setLineDash([]);
     }
-    // Timing strip marks when to START the swing, not when the ball arrives.
-    c.fillStyle = 'rgba(3,12,23,.82)';
-    c.beginPath();
-    c.roundRect(454, 727, 532, 56, 22);
-    c.fill();
-    c.fillStyle = '#607387';
-    c.fillRect(480, 752, 480, 6);
-    const onTime = 480 + 480 * trigger;
-    c.fillStyle = '#f8d844';
-    c.fillRect(onTime - 19, 743, 38, 24);
-    c.fillStyle = 'white';
-    c.beginPath();
-    c.arc(480 + through * 480, 755, 10, 0, 2 * Math.PI);
-    c.fill();
+    const plateVisible = project(v(0, 0, 0)).y < 810;
+    timingStrip(
+      c,
+      window ?? null,
+      p,
+      time - arrival(p),
+      plateVisible ? (left ? 'left' : 'right') : 'bottom',
+    );
+  }
+  // Directional reveals the chosen PCI only after the player commits.
+  if (!aim) {
+    c.restore();
+    return;
   }
   const key = p?.aim?.track?.at(-1);
   if (key) {
@@ -175,70 +232,13 @@ export function guide(
     c.fillText('R   ' + status, 52, 754);
     c.fillRect(52, 764, 208 * clamp((phase + 0.265) / 0.36), 4);
   }
-  if (
-    !p?.aim ||
-    p.aim.track ||
-    swingClock(p, time, p.aim.rate ?? 1, live) < arrival(p) + p.aim.offset - 0.05
-  ) {
-    const center = project(v(aim.x, aim.y, 0));
-    const slope = batSlope(aim.y, aim.tilt);
-    c.translate(center.x, center.y);
-    c.rotate(left ? slope : -slope);
-    drawBat(c, left);
-  }
-  c.restore();
-}
-export function drawBat(c: CanvasRenderingContext2D, left: boolean) {
-  c.save();
-  // Local +X points to the end cap. Mirror the entire taper and knob
-  // around the sweet spot when the hitter changes boxes.
-  if (left) c.scale(-1, 1);
-  const fade = c.createLinearGradient(-302, 0, 112, 0);
-  fade.addColorStop(0, '#ffef7aaa');
-  fade.addColorStop(0.35, '#ffe34dbb');
-  fade.addColorStop(0.76, '#fff378');
-  fade.addColorStop(1, '#ffef60');
-  c.shadowBlur = 6;
-  c.shadowColor = '#382701';
-  c.lineWidth = 3.5;
-  c.strokeStyle = fade;
-  c.fillStyle = '#ffdf361c';
-  c.beginPath();
-  c.moveTo(112, -21);
-  c.quadraticCurveTo(112, -37, 96, -37);
-  c.lineTo(-40, -37);
-  c.bezierCurveTo(-123, -37, -142, -12, -219, -12);
-  c.lineTo(-281, -12);
-  c.bezierCurveTo(-288, -12, -285, -23, -292, -23);
-  c.lineTo(-299, -23);
-  c.quadraticCurveTo(-305, -23, -305, -16);
-  c.lineTo(-305, 16);
-  c.quadraticCurveTo(-305, 23, -299, 23);
-  c.lineTo(-292, 23);
-  c.bezierCurveTo(-285, 23, -288, 12, -281, 12);
-  c.lineTo(-219, 12);
-  c.bezierCurveTo(-142, 12, -123, 37, -40, 37);
-  c.lineTo(96, 37);
-  c.quadraticCurveTo(112, 37, 112, 21);
-  c.closePath();
-  c.fill();
-  c.stroke();
-  c.lineWidth = 2;
-  c.strokeStyle = '#fff78580';
-  c.beginPath();
-  for (let x = -277; x < -219; x += 12) {
-    c.moveTo(x, -11);
-    c.lineTo(x + 10, 11);
-  }
-  c.stroke();
-  c.shadowBlur = 13;
-  c.shadowColor = '#ffca00';
-  c.fillStyle = '#ffe431';
-  c.beginPath();
-  c.arc(0, 0, 17, 0, 2 * Math.PI);
-  c.fill();
-  c.lineWidth = 2;
-  c.strokeStyle = '#fff59b';
-  c.stroke();
+  const clock = p && swingClock(p, time, p.aim?.rate ?? rate);
+  const phase = key?.[1] ?? (p?.aim && clock ? clock - arrival(p) - p.aim.offset : -1);
+  // Use the solved target while aiming, then track the actual moving bat.
+  const segment =
+    p?.aim && phase >= -0.037 && clock !== null
+      ? batterPose(p, clock, left, false, false, battingMotionFor(batterId))
+      : aimedBat(aim, left, batterId);
+  drawBat(c, segment, project, aimCamera.position, undefined, p?.difficulty ?? difficulty);
   c.restore();
 }

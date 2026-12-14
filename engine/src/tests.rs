@@ -62,6 +62,27 @@ fn game_invariants_over_many_seeds() {
 }
 
 #[test]
+fn live_defense_game_invariants() {
+    for seed in 0..200 {
+        let cfg = Settings {
+            teams: league().schedule[seed],
+            live_defense: true,
+            ..Default::default()
+        };
+        let g = play(
+            league(),
+            &cfg,
+            seed as u64,
+            true,
+            false,
+            (u32::MAX, u32::MAX),
+            &[],
+        );
+        assert_consistent(&g);
+    }
+}
+
+#[test]
 fn prefix_and_replay() {
     let input = json!({"mode":"game","settings":{"seed":2026,"leadoff":[12,11],"starters":[2,3]}});
     let full = request(input.clone());

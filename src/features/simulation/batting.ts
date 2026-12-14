@@ -15,9 +15,11 @@ export interface BattingMotion {
   height: number;
   rearToe: number;
   rearLeg: SwingKey[];
+  leadLeg?: SwingKey[];
   leadFoot: SwingKey[];
   leadPivot: SwingKey[];
   hips: SwingKey[];
+  pelvisTilt?: SwingKey[];
   spine: SwingKey[];
   turns: SwingKey[];
   gather: SwingKey[];

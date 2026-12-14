@@ -26,7 +26,7 @@ const APIDocs = lazy(() => import('./pages/APIDocs.jsx'));
 const PlayerPage = lazy(() => import('./pages/PlayerPage.jsx'));
 const StatLeaders = lazy(() => import('./pages/StatLeaders.jsx'));
 const Standings = lazy(() => import('./pages/Standings.jsx'));
-const BaseballSimulator = lazy(() => import('./features/simulation/Simulator'));
+const UndergroundBaseball = lazy(() => import('./features/simulation/UndergroundBaseball'));
 const TeamPage = lazy(() => import('./pages/TeamPage.jsx'));
 const Debug = lazy(() => import('./pages/Debug.jsx'));
 const ProspectWatch = lazy(() => import('./pages/ProspectWatch.jsx'));
@@ -56,7 +56,7 @@ const PRIMARY_NAV = [
 ];
 
 const MORE_NAV = [
-  { to: '/games', icon: Gamepad2, label: 'Games', description: 'Puzzles, trivia, and the sim' },
+  { to: '/games', icon: Gamepad2, label: 'Games', description: 'Underground Baseball, puzzles and trivia' },
   { to: '/postseason', icon: Trophy, label: 'Postseason', description: 'MLB, minors, and LMB playoffs' },
   { to: '/draft', icon: ClipboardList, label: 'Draft Tracker', description: 'Browse draft classes' },
   { to: '/docs', icon: FileText, label: 'API Docs', description: 'Stats API reference' },
@@ -71,7 +71,7 @@ const ROUTE_TITLES = [
   { test: (path) => path.startsWith('/standings'), title: 'Standings' },
   { test: (path) => path.startsWith('/prospects'), title: 'Prospects' },
   { test: (path) => path.startsWith('/games'), title: 'Games' },
-  { test: (path) => path.startsWith('/simulator'), title: 'Simulator' },
+  { test: (path) => ['/underground-baseball', '/simulator'].includes(path), title: 'Underground Baseball' },
   { test: (path) => path.startsWith('/draft'), title: 'Draft Tracker' },
   { test: (path) => path.startsWith('/docs'), title: 'API Docs' },
   { test: (path) => path.startsWith('/settings'), title: 'Settings' },
@@ -81,7 +81,7 @@ const ROUTE_TITLES = [
   { test: (path) => path.startsWith('/team/'), title: 'Team' },
 ];
 
-const MORE_PATHS = new Set([...MORE_NAV.map((item) => item.to), '/simulator']);
+const MORE_PATHS = new Set([...MORE_NAV.map((item) => item.to), '/underground-baseball', '/simulator']);
 
 function useIsMobileLayout() {
   const [isMobile, setIsMobile] = useState(() =>
@@ -331,7 +331,8 @@ function App() {
           <Route path="/stats" element={<StatsApp />} />
           <Route path="/leaders" element={<StatLeaders />} />
           <Route path="/standings" element={<Standings />} />
-          <Route path="/simulator" element={<BaseballSimulator />} />
+          <Route path="/underground-baseball" element={<UndergroundBaseball />} />
+          <Route path="/simulator" element={<UndergroundBaseball />} />
           <Route path="/games" element={<Games />} />
           <Route path="/prospects" element={<ProspectWatch />} />
           <Route path="/draft" element={<DraftTracker />} />

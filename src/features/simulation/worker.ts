@@ -1,6 +1,6 @@
 import wasmUrl from './diamond.wasm?url';
-import type { Request } from './types';
-import { examplePlay } from './preview';
+import type { Game, Request } from './types';
+import { findPreview } from './preview';
 
 interface Engine {
   memory: WebAssembly.Memory;
@@ -17,7 +17,19 @@ async function load() {
 }
 
 function run(engine: Engine, data: Exclude<Request, { mode: 'preview' }>) {
-  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  // Hitting, pitch-by-pitch play, previews and fast-forward use the same
+  // possession solver. The season and benchmark tabs keep the calibrated model.
+  const request =
+    data.mode === 'game'
+      ? {
+          mode: data.mode,
+          settings: { ...data.settings, live_defense: true },
+          steps: data.steps,
+          pa: data.pa,
+          inputs: data.inputs,
+        }
+      : data;
+  const bytes = new TextEncoder().encode(JSON.stringify(request));
   const start = engine.reserve(bytes.length);
   new Uint8Array(engine.memory.buffer, start, bytes.length).set(bytes);
   const startTime = performance.now();
@@ -29,16 +41,27 @@ function run(engine: Engine, data: Exclude<Request, { mode: 'preview' }>) {
   return result;
 }
 
+function throughHalf(engine: Engine, data: Extract<Request, { mode: 'game' }>, half: number): Game {
+  const game: Game = run(engine, data);
+  const steps = game.events.findIndex((e) => 2 * e.inning + e.side > half);
+  return steps >= 0 ? run(engine, { ...data, steps }) : game;
+}
+
 let ready: Promise<Engine> | undefined;
 self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
     const engine = await (ready ??= load());
     const result =
       data.mode === 'preview'
-        ? examplePlay(data.settings, data.result, (settings) =>
-            run(engine, { mode: 'game', settings }),
+        ? findPreview(
+            data.settings,
+            data.query,
+            (settings) => run(engine, { mode: 'game', settings }),
+            data.previous,
           )
-        : run(engine, data);
+        : data.mode === 'game' && data.throughHalf !== undefined
+          ? throughHalf(engine, data, data.throughHalf)
+          : run(engine, data);
     self.postMessage({ mode: data.mode, result });
   } catch (error) {
     ready = undefined;

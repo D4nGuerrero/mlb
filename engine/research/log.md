@@ -94,8 +94,57 @@ An early fit reached 2.70 pixels RMS on the high shot while the back knee briefl
 | Fitted marks at source resolution | Count | RMS pixels | Maximum pixels |
 | --- | ---: | ---: | ---: |
 | High view, ankles and helmet, original swing at the same reference pitch | 24 | 10.12 | 19.15 |
-| High view, ankles and helmet, revised swing | 24 | 3.26 | 5.65 |
-| Center field, grip and bat tip | 6 | 18.84 | 36.02 |
-| Side close-up, grip and bat tip | 10 | 29.78 | 71.70 |
+| High view, ankles and helmet, before studio revision | 24 | 3.42 | 5.65 |
+| High view, ankles and helmet, final | 24 | 3.48 | 5.65 |
+| Live 103–117, rear knee and cleat before the back-leg adjustment | 31 | 7.33 | 11.86 |
+| Live 103–117, rear knee and cleat after the back-leg adjustment | 31 | 3.64 | 7.08 |
+| Live 103–117, rear knee and cleat after the center-field pass | 31 | 4.01 | 7.66 |
+| Center field, grip and bat tip, before studio revision | 6 | 18.84 | 36.02 |
+| Center field, grip and bat tip, fixed camera | 6 | 13.25 | 20.80 |
+| Center field, grip and bat tip, revised angle and pan | 6 | 10.26 | 13.32 |
+| Side close-up, grip and bat tip, before studio revision | 10 | 29.80 | 71.70 |
+| Side close-up, grip and bat tip, final | 10 | 22.69 | 49.03 |
 
-The close-ups have different magnifications. The largest remaining discrepancy is the side-view bat tip before contact near frame 1359. These are within-clip fitting errors. Occlusion, estimated replay speeds and lens motion limit depth and timing accuracy. Independent recordings would be needed to measure generalization. Controlled swings now sample the revised bat path. Scripted slow and fast stick ramps produced 35.7 and 82.8 mph bat speeds and 64.1 and 120.1 mph exit speeds. Those figures test the input response. The automatic game and season probability models were unchanged.
+The studio revision added belt tilt and a lead-knee swivel about the hip–ankle line. At that stage the knee moved from x = 553 to x = 536 in live frame 122. The old stationary-ankle test failed during the front shoe roll. The new test checks a fixed outside heel on the ground plane every two milliseconds and samples the toe, heel and both knees at frames 110, 115, 122 and 132. The tradeoff was 0.06 pixels more high-angle RMS.
+
+The next pass targeted the rear knee moving inside the toe in live frames 103–117. The old foot pivot finished too early, making the cleat appear nearly vertical. Delaying the final turn and changing knee drive and toe travel preserved a diagonal heel-to-toe line. The live fit uses 15 estimated knee centers and eight pairs of heel and toe points. The pitcher's shoe partly hides the foot through 109, so those frames have no foot observations. The largest residual is near 105. Center-field frame 529 and umpire frame 1150 show the same instant as live 109. The pose checks cover both projections.
+
+In center field, fixed chalk and backstop features shifted 47.8 pixels right from contact through frame 587. Swing Studio tracks this pan independently of the pose. With both swings projected through the revised camera, the rear knee moved from 8 to 26 pixels inside the toe at 509 and from 31 to 40 at 529. These distances measure the model's silhouette. The earlier knee drive cost 0.37 pixels RMS in the live view. Holding the pivot and ending toe travel by 560 removed a second heel lift of about one inch. Tests check the heel, ankle and toe in world space through 587.
+
+A tighter bat fit reached 9.57 pixels RMS in center field and 21.60 in the side close-up, but the hands rose about four inches between −80 and −60 ms. Smoothing the grip path removed that bob. The test now limits vertical excursion between −80 and −40 ms to 0.13 feet on this pitch.
+
+The close-ups have different magnifications. The largest remaining discrepancy is the side-view bat tip before contact near frame 1359. These are within-clip fitting errors. Occlusion, estimated replay speeds and lens motion limit depth and timing accuracy. Independent recordings would be needed to measure generalization. Scripted slow and fast stick ramps produced 36.6 and 84.6 mph bat speeds and 65.3 and 122.4 mph exit speeds. Those figures test the input response. The automatic game and season probability models were unchanged.
+
+## Live defense and hitting feedback in Underground Baseball
+
+The original game picked outcomes before staging most catches. We tested whether computing the first reachable point of the flight and the time of possession could give the animation and scorer the same answer. Live games now sample the flight, carom and roll every 40 ms with an extra sample before landing. A throw can only start after the pickup and exchange. The renderer uses the recorded endpoints for every transfer and throw.
+
+The first version assigned too many sliding stops as soon as a ball reached maximum extension. Checking whether a normal pickup would be possible 140 ms later reduced unnecessary slides. Delaying each defender's catch test individually could also leave a late defender eligible while a closer one waited. Ranking by spare running distance let a fast infielder take a shallow fly away from a closer outfielder. We now prefer the shortest route among defenders who can settle, then wait for the descending ball.
+
+- The synthetic eight-second regression covers three left-field trajectories and 100 seeds each. All 300 ended in LF catches with at least a second to spare after setting up.
+- In 275 games with seeds 1 through 275 and team indices `seed % 30` and `(seed + 1) % 30`, 150 non-homer flights lasted at least 6.8 seconds. There were 149 normal catches and one wall catch. Reconstructing an individual controlled play requires its seed and input trace.
+- In 225 NYY at BOS games with seeds 1 through 225 and live defense enabled, the two teams averaged 4.27 runs per team-game and hit .252 combined. Position speeds, reads, roll resistance, arm strengths and wall responses are heuristics. These spot checks do not establish league-wide accuracy. The published season results still apply to the original defense model.
+- [Fielding checks](../tests/fielding.mjs) compare pickup against the actual glove, release against the throwing hand, receiving position against the next glove and the clock against runner arrival. The 30-game sample and selected scenarios covered 1,515 plays and 1,185 throws.
+- The original swing card used aim at the plate even when the collision happened at a different depth. [Hitting checks](../tests/hitting.mjs) verify the projected bat coordinate and contact radius against saved impact geometry. They cover 70 centered and 140 off-center contacts. The timing strip is a pre-swing estimate. The continuous Rust collision still evaluates the actual input.
+
+## Hitter camera and perceived late break
+
+The same world trajectory can look much steeper near the plate from a high camera. The previous view also enlarged the early pitch and reduced that enlargement over the last 240 ms. To separate these effects, we projected one unchanged four-seam pitch from seed 42, teams [18, 3], live defense enabled, first step, family 0. In the last 25 ms its height fell from 41.73 to 38.79 inches. The ball center moved down 73.5 pixels in Classic and 13.8 pixels in Wide on the 1440 × 810 canvas. Other pitch locations and movement profiles give different results.
+
+Wide uses a 41.3° vertical field of view, 3.05 feet above ground, 11.8 feet behind the front of home plate. In the supplied 1024 × 576 clip the front edge, plate tip, front chalk and rubber were near rows 495, 522, 462 and 321. Their projections in Wide are 494.7, 521.5, 462.9 and 321.7. These are calibration landmarks from one view. They do not establish the source camera parameters uniquely.
+
+All hitter lenses now project the same 0.121-foot ball radius from release. Wide projects the sample's diameter from 2.8 to 15.7 pixels at reference resolution. A thin contrast edge helps against a white uniform. The ground shadow follows the ball’s horizontal coordinates and softens with height. It is a depth cue, independent of the stadium light direction. [Hitting checks](../tests/hitting.mjs) cover field landmarks, apparent diameter, aim inversion, mirrored Offset views and unchanged simulation results for a slower take.
+
+## Hitting difficulty
+
+We tested whether a wider barrel and more time near the plate could help players with aim and timing errors while preserving the pitch path, bat speed and ability to miss. Easy multiplies barrel width and time in the zone by 1.5. Arcade doubles them. The first implementation left the last section of the collision surface at standard width. A measured disagreement of 0.056 feet near the end of the Easy bat exposed the bug. Tests now cover the last ring and axial reach.
+
+The [hitting regression](../tests/hitting.mjs) repeats the seed 42 four-seam pitch above with 13 vertical aim offsets from −0.36 to +0.36 feet and 21 timing offsets from −100 to +100 ms, for 273 swings per cell. Each cell lists total contacts and fair balls.
+
+| Pitch speed | Realistic | Easy | Arcade |
+| --- | --- | --- | --- |
+| 1× | 49 / 23 | 76 / 38 | 105 / 47 |
+| 0.3× | 111 / 49 | 178 / 86 | 230 / 125 |
+| 0.2× | 150 / 71 | 210 / 113 | 245 / 148 |
+
+These counts measure forgiveness on one pitch. Human timing, horizontal aim, other pitches and fielding will affect in-game outcomes. The checks also compare clock progression at 30, 60 and 144 Hz, simulated controller flicks and checks, and replay of inputs that change difficulty between pitches.

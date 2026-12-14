@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Infield play review</title>
+    <title>Fielding review</title>
     <style>
       body {
         background: #080f20;
@@ -81,15 +81,15 @@
   </head>
   <body>
     <header>
-      <h1>Infield play review</h1>
+      <h1>Fielding review</h1>
       <a href="./swing.html">Swing review</a>
       <select aria-label="Scenario">
         <option>6–3 groundout</option>
         <option>Close out</option>
         <option>Infield single</option>
-        <option data-seed="39">5–3 groundout</option>
-        <option data-seed="37">4–3 groundout</option>
-        <option data-seed="40">3U groundout</option>
+        <option>5–3 groundout</option>
+        <option>4–3 groundout</option>
+        <option>3U groundout</option>
       </select>
       <select aria-label="Batting side">
         <option>Right</option>
@@ -98,13 +98,17 @@
       <select aria-label="Camera"></select>
     </header>
     <main>Loading sample…</main>
-    <dialog aria-label="Enlarged frame"><button aria-label="Close enlarged frame"></button></dialog>
+    <dialog aria-label="Enlarged frame">
+      <button aria-label="Close enlarged frame"></button>
+    </dialog>
     <script type="module">
       import Worker from '../../src/features/simulation/worker.ts?worker';
-      import { createBroadcast, cameras } from '../../src/features/simulation/broadcast.ts';
+      import {
+        createBroadcast,
+        cameras,
+      } from '../../src/features/simulation/broadcast.ts';
       import { arrival } from '../../src/features/simulation/motion.ts';
-      import { groundPlay } from '../../src/features/simulation/infield.ts';
-      import { firstTouch } from '../../src/features/simulation/runner.ts';
+      import { defensePlays } from '../../src/features/simulation/preview.ts';
       import { drawInfield } from '../../src/features/simulation/infield2d.ts';
       import { colors } from '../../src/features/simulation/uniform.ts';
       const worker = new Worker();
@@ -113,36 +117,38 @@
       const row = document.querySelector('main');
       const view = document.createElement('canvas');
       const settings = { teams: [18, 3], seed: 37 };
-      for (const name of [...cameras, '2D fallback']) cam.add(new Option(name, name));
+      for (const name of [...cameras, '2D fallback'])
+        cam.add(new Option(name, name));
+      for (const name of defensePlays) scenario.add(new Option(name, name));
       let engine, teams, sample;
       const flat = document.createElement('canvas');
       flat.width = 1080;
       flat.height = 560;
       function draw(event) {
-        const play = groundPlay(event);
-        const { pickup, transfer, release, caught, call } = play;
+        const { reaction, set, pickup, throws, solo, first, call, style } =
+          event.fielding;
         const frames = [
-          [0.72, 'Charge'],
+          [reaction, 'First step'],
+          [(reaction + set) / 2, 'Route'],
+          ...(pickup - set > 0.25 ? [[set, 'Set']] : []),
           [pickup - 0.12, 'Approach'],
-          [pickup, 'Pickup'],
-          [transfer, play.solo ? 'Secure ball' : 'Transfer'],
-          ...(play.solo
+          [pickup, style],
+          ...throws.flatMap(({ release, caught, bag }) => [
+            [release - 0.24, 'Transfer'],
+            [release, 'Release'],
+            [(release + caught) / 2, 'Throw'],
+            [caught, bag ? 'Ball at base' : 'Cutoff'],
+          ]),
+          ...(solo
             ? [
-                [0.8 * transfer + 0.2 * caught, 'Turn'],
-                [(transfer + caught) / 2, 'To first'],
-                [caught - 0.3, 'Approach bag'],
-                [caught - 0.1, 'Last stride'],
+                [(pickup + call) / 2, 'To first'],
+                [call, 'Step on bag'],
               ]
-            : [
-                [release - 0.16, 'Plant'],
-                [release, 'Release'],
-                [(release + caught) / 2, 'Throw'],
-                [caught - 0.16, 'Stretch'],
-              ]),
-          [caught, 'Ball at first'],
-          [firstTouch, 'Foot on bag'],
-          [call + 0.32, 'Call'],
-          [play.finish - 0.1, 'Run through'],
+            : []),
+          ...(solo || throws.at(-1)?.bag === 1
+            ? [[first, 'Runner at first']]
+            : []),
+          [call + 0.32, event.result],
         ];
         frames.sort(([a], [b]) => a - b);
         row.replaceChildren();
@@ -152,7 +158,8 @@
             if (cam.value === '2D fallback') {
               drawInfield(
                 flat.getContext('2d'),
-                play,
+                undefined,
+                event,
                 t,
                 hand.value === 'Left',
                 colors(teams[event.side], event.side === 0),
@@ -160,7 +167,14 @@
               );
               return flat;
             }
-            engine.draw(event.side, false, hand.value === 'Left', event, time, cam.value);
+            engine.draw(
+              event.side,
+              false,
+              hand.value === 'Left',
+              event,
+              time,
+              cam.value,
+            );
             return view;
           };
           const frame = document.createElement('canvas');
@@ -179,11 +193,10 @@
         }
       }
       function request() {
-        const seed = scenario.selectedOptions[0].dataset.seed;
         worker.postMessage({
           mode: 'preview',
-          result: seed ? 'Groundout' : scenario.value,
-          settings: seed ? { ...settings, seed: Number(seed) } : settings,
+          result: scenario.value,
+          settings,
         });
       }
       worker.onmessage = ({ data }) => {

@@ -2,7 +2,7 @@ import { Quaternion } from 'three';
 import { v } from './diamond3d.ts';
 import { arrival, clamp, flightRate, pocketTime } from './motion.ts';
 import { pitchRotation, type PitchingMotion } from './pitching.ts';
-import type { Pitch } from './types';
+import type { FieldPlay, Pitch } from './types';
 
 type Transfer = { release: number; caught: number; solo?: boolean; pickup?: number };
 
@@ -14,7 +14,7 @@ export function ballRotation(
   time: number,
   left: boolean,
   motion: PitchingMotion,
-  transfer?: Transfer,
+  transfer?: Transfer | FieldPlay,
   received = true,
 ) {
   const t = time - arrival(p);
@@ -45,8 +45,11 @@ export function ballRotation(
     const angle = (rpm.length() * elapsed * Math.PI) / 30;
     q.premultiply(new Quaternion().setFromAxisAngle(rpm.normalize(), angle));
   }
-  if (transfer && !transfer.solo && t > transfer.release) {
-    const air = clamp(t - transfer.release, 0, transfer.caught - transfer.release);
+  const throws =
+    !transfer || transfer.solo ? [] : 'throws' in transfer ? transfer.throws : [transfer];
+  for (const leg of throws) {
+    const air = clamp(t - leg.release, 0, leg.caught - leg.release);
+    if (!air) break;
     q.premultiply(new Quaternion().setFromAxisAngle(v(1, 0, 0), (air * 1650 * Math.PI) / 30));
   }
   return q;

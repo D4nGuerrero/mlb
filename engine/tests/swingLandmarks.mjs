@@ -1,8 +1,11 @@
+import { Euler, Quaternion } from 'three';
 import { headCenter } from '../../src/features/simulation/athlete.ts';
-import { joints, landmarks, pixels } from './seagerReference.mjs';
+import { v } from '../../src/features/simulation/diamond3d.ts';
+import { joints, landmarkIds, landmarks, pixels } from './seagerReference.mjs';
 
 export const landmarkNames = [
   ['leadAnkle','Lead ankle'], ['rearAnkle','Rear ankle'], ['leadKnee','Lead knee'],
+  ['rearHeel','Rear heel'], ['rearToe','Rear toe'],
   ['rearKnee','Rear knee'], ['leadHip','Lead hip'], ['rearHip','Rear hip'],
   ['leadShoulder','Lead shoulder'], ['rearShoulder','Rear shoulder'],
   ['leadElbow','Lead elbow'], ['rearElbow','Rear elbow'], ['leadHand','Lead hand'],
@@ -14,7 +17,7 @@ const names = new Set(landmarkNames.map(([id])=>id));
 function validPoint(p){return Array.isArray(p)&&p.length===2&&p.every(Number.isFinite)&&p[0]>=0&&p[0]<=1280&&p[1]>=0&&p[1]<=720;}
 function base(angle, frame){
   const row=landmarks(angle).find(k=>k[0]===frame);
-  const ids=angle.points==='body'?['leadAnkle','rearAnkle','helmet']:['grip','barrel'];
+  const ids=landmarkIds[angle.points] ?? [];
   return Object.fromEntries(ids.flatMap((id,i)=>row?.[i+1]?[[id,row[i+1]]]:[]));
 }
 export function createObservations(){
@@ -46,10 +49,17 @@ export function createObservations(){
   }
   return {get,set,frames,exportData:()=>JSON.stringify(custom,null,2)};
 }
-function modelPoints({pose,grip,axis}){
+export function modelPoints({pose,grip,axis}){
   const [lead,rear]=joints(pose);
+  // Seager bats left-handed. Use the edited ankle frame if a correction
+  // is active so the residuals follow the same cleat as the renderer.
+  const rotation = pose.rig?.frames.leftAnkle.rotation ?? new Quaternion().setFromEuler(
+    new Euler(pose.shoePitch[1], pose.shoes[1], pose.shoeRoll[1], 'YXZ'),
+  );
+  const sole = z => v(0,-0.153,z).applyQuaternion(rotation).add(rear[5]);
   const labels=['Hand','Elbow','Shoulder','Hip','Knee','Ankle'];
   return {...Object.fromEntries(labels.flatMap((label,i)=>[['lead'+label,lead[i]],['rear'+label,rear[i]]])),
+    rearHeel:sole(-0.24), rearToe:sole(0.54),
     helmet:headCenter(pose),grip,barrel:grip.clone().addScaledVector(axis,2.47)};
 }
 // Residuals are in source-image pixels, not a biomechanical accuracy score.

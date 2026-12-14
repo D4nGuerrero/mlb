@@ -26,6 +26,20 @@ export function baseball(parent: T.Scene, redraw: () => void) {
   );
   proxy.add(seam);
   ball.add(proxy);
+  // Only the back faces show around the edge of the opaque ball. This keeps a
+  // white pitch legible over a white jersey without painting over the seams.
+  const edge = new T.Mesh(
+    proxy.geometry,
+    new T.MeshBasicMaterial({
+      color: 0x10171f,
+      side: T.BackSide,
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+    }),
+  );
+  edge.visible = false;
+  ball.add(edge);
   let disposed = false;
   const loader = new GLTFLoader();
   loader.load(
@@ -47,7 +61,9 @@ export function baseball(parent: T.Scene, redraw: () => void) {
           if (mat instanceof T.MeshStandardMaterial && mat.map) {
             mat.metalness = 0;
             mat.emissiveMap = mat.map;
-            mat.emissive.setRGB(0.65, 0.65, 0.65);
+            // The leather texture averages down to gray at pitching distance.
+            // Light the texture itself so the white stays legible and the seams stay red.
+            mat.emissive.setRGB(1.5, 1.5, 1.5);
           }
         }
       });
@@ -62,6 +78,7 @@ export function baseball(parent: T.Scene, redraw: () => void) {
   );
   return {
     ball,
+    edge,
     dispose: () => {
       disposed = true;
       ball.removeFromParent();
@@ -70,7 +87,7 @@ export function baseball(parent: T.Scene, redraw: () => void) {
   };
 }
 
-function disposeModel(root: T.Object3D) {
+export function disposeModel(root: T.Object3D) {
   const textures = new Set<T.Texture>();
   root.traverse((part) => {
     if (!(part instanceof T.Mesh)) return;

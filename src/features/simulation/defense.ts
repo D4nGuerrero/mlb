@@ -16,7 +16,7 @@ const axis = (angle: number) => v(Math.sin(angle), 0, Math.cos(angle));
 
 // Build targets in the player's frame, in feet. Right hand is index zero.
 // The actor uses the same reach and elbow solver as the pitcher and hitter.
-function body(origin: V, facing: V, height: number, lean: number, spread: number): Pose {
+export function body(origin: V, facing: V, height: number, lean: number, spread: number): Pose {
   const side = across(facing);
   const hip = origin.clone().setY(height);
   const shoulders = hip.clone().addScaledVector(facing, lean);
@@ -61,7 +61,7 @@ function body(origin: V, facing: V, height: number, lean: number, spread: number
   };
 }
 
-function limitReach(p: Pose) {
+export function limitReach(p: Pose) {
   const sockets = shouldersOf(p);
   for (const [i, hand] of p.hands.entries()) {
     const delta = hand
@@ -87,7 +87,7 @@ function approach(a: V, b: V, time: number, from: number, to: number) {
   };
 }
 
-function steps(p: Pose, walk: ReturnType<typeof approach>) {
+export function steps(p: Pose, walk: ReturnType<typeof approach>) {
   const { weight, distance, direction } = walk;
   const phase = (distance * Math.PI) / 4.1;
   for (const [i, foot] of p.feet.entries()) {
@@ -266,16 +266,43 @@ function unassisted(plan: GroundPlay, t: number) {
   return limitReach(p);
 }
 
-function callAtFirst(plan: GroundPlay, t: number) {
-  const signal =
-    ease(plan.call - 0.06, plan.call + 0.24, t) - ease(plan.call + 0.73, plan.call + 1.06, t);
+export const callAmount = (age: number) => ease(0, 0.18, age) - ease(0.72, 1.03, age);
+
+export function signalCall(p: Pose, safe: boolean, age: number) {
+  const amount = callAmount(age);
+  if (!amount) return;
+  const spread = safe ? ease(0.2, 0.45, age) : 0;
+  const punch = ease(0.16, 0.31, age) - 0.23 * ease(0.32, 0.45, age);
+  p.signal = { safe, amount, spread };
+  const facing = axis(p.yaw),
+    side = across(facing);
+  const sockets = shouldersOf(p);
+  for (const i of safe ? [0, 1] : [0]) {
+    const d = i === 0 ? -1 : 1;
+    // Sweep along an arc to keep the arms extended through the safe sign.
+    const angle = (spread * Math.PI) / 2;
+    const reach = safe ? 2.08 * Math.cos(angle) : 0.76 + punch * 1.04;
+    const width = safe ? 2.08 * Math.sin(angle) - 0.31 * (1 - spread) : -0.31;
+    const target = sockets[i]
+      .clone()
+      .addScaledVector(facing, reach)
+      .addScaledVector(side, d * width);
+    target.y += safe ? -0.12 * (1 - spread) : 0.42 + 0.12 * punch;
+    p.hands[i].lerp(target, amount);
+    const guide = sockets[i].clone().addScaledVector(side, d * (safe ? 0.65 : 0.38));
+    guide.y -= safe ? 0.38 : 0.85;
+    p.elbows[i].lerp(guide, amount);
+  }
+}
+
+export function callAtFirst(plan: Pick<GroundPlay, 'call' | 'caught' | 'safe'>, t: number) {
+  const signal = callAmount(t - plan.call);
   const set = ease(plan.caught - 1.1, plan.caught - 0.26, t);
   const toBag = yaw(firstBase.clone().sub(umpiresSpot));
   // Set the feet toward the baseline. Open the shoulders on the safe call
   // so both arms remain visible while the head stays trained on the bag.
   const stance = toBag + 0.28;
   const facing = axis(stance + (plan.safe ? 0.64 : 0.34) * signal);
-  const side = across(facing);
   const p = body(
     umpiresSpot,
     axis(stance),
@@ -284,31 +311,9 @@ function callAtFirst(plan: GroundPlay, t: number) {
     0.97,
   );
   p.yaw = yaw(facing);
-  const sockets = shouldersOf(p);
   p.look = toBag + 0.2 * signal;
   p.tilt = 0.3 - 0.24 * signal;
-  for (const i of [0, 1]) {
-    const d = i === 0 ? -1 : 1;
-    const socket = sockets[i];
-    const target = plan.safe
-      ? socket
-          .clone()
-          .addScaledVector(side, d * 2.12)
-          .addScaledVector(facing, 0.1)
-      : socket
-          .clone()
-          .addScaledVector(side, d * (i === 0 ? 1.12 : 0.28))
-          .addScaledVector(facing, 0.36)
-          .add(v(0, i === 0 ? 1.61 : -1.33, 0));
-    p.hands[i].lerp(target, signal);
-    p.elbows[i].lerp(
-      socket
-        .clone()
-        .addScaledVector(side, d * 1.28)
-        .addScaledVector(facing, 0.12),
-      signal,
-    );
-  }
+  signalCall(p, plan.safe, t - plan.call);
   return limitReach(p);
 }
 

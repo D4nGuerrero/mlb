@@ -1,3 +1,5 @@
+import type { Difficulty } from './difficulty';
+
 export interface Person {
   id: number;
   name: string;
@@ -18,6 +20,7 @@ export interface Settings {
   seed: number;
   teams: number[];
   park: number | null;
+  genericStadium?: boolean;
   leadoff: number[];
   starters: number[];
   temperature: number;
@@ -49,12 +52,18 @@ export interface Aim {
   rate?: number;
 }
 export interface BatInput {
+  directional?: boolean;
+  difficulty?: Difficulty;
   pad?: boolean;
   family?: number;
+  // Replay needs the delivery clock even on takes, which have no swing aim.
+  pitchRate?: number;
   step: number;
   swing?: { aim: Aim; release: Vec3; frames: [Vec3, Vec3][] };
 }
 export interface Impact {
+  grip: Vec3;
+  cap: Vec3;
   rpm?: Vec3;
   time: number;
   point: Vec3;
@@ -66,6 +75,7 @@ export interface Impact {
   spray: number;
 }
 export interface Pitch {
+  difficulty?: Difficulty;
   pad?: boolean;
   controlled?: boolean;
   aim?: Aim;
@@ -87,9 +97,32 @@ export interface BasePath {
   out: boolean;
   speed: number;
 }
+export interface FieldThrow {
+  zone: number;
+  bag: number;
+  spot: [number, number];
+  release: number;
+  caught: number;
+}
+export interface FieldPlay {
+  starts: [number, number][];
+  zone: number;
+  reaction: number;
+  set: number;
+  pickup: number;
+  style: 'catch' | 'dive' | 'wall' | 'slide' | 'scoop';
+  air: boolean;
+  path: [number, number, number, number][];
+  throws: FieldThrow[];
+  solo: boolean;
+  call: number;
+  first: number;
+  bobble: boolean;
+}
 export interface Play {
+  fielding?: FieldPlay;
   paths: BasePath[];
-  scenario?: import('./preview').TestPlay;
+  scenario?: import('./preview').TestPlay | import('./preview').Situation;
   inning: number;
   side: number;
   batter: number;
@@ -170,8 +203,20 @@ export interface Report {
   hist: { batted: number; ev_sum: number; angle_sum: number; mix: number[] };
 }
 export type Request =
-  | { mode: 'preview'; settings: Settings; result: import('./preview').TestPlay }
+  | {
+      mode: 'preview';
+      settings: Settings;
+      query: import('./preview').PlaySearch;
+      previous?: string;
+    }
   | { mode: 'rosters' }
-  | { mode: 'game'; settings: Settings; steps?: number; pa?: number; inputs?: BatInput[] }
+  | {
+      mode: 'game';
+      settings: Settings;
+      steps?: number;
+      pa?: number;
+      throughHalf?: number;
+      inputs?: BatInput[];
+    }
   | { mode: 'season'; settings: Settings }
   | { mode: 'benchmark'; settings: Settings; games: number };

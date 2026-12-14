@@ -111,6 +111,8 @@ pub struct Event {
     pub running: &'static str,
     pub changed: bool,
     pub paths: Vec<BasePath>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fielding: Option<crate::fielding::Play>,
 }
 
 #[derive(Default, Serialize)]
@@ -208,6 +210,7 @@ impl Game {
         team: &Team,
         cfg: &Settings,
         rng: &mut Rng,
+        play: Option<&crate::fielding::Play>,
     ) -> usize {
         let mut credited = bases;
         for i in (0..3).rev() {
@@ -223,9 +226,16 @@ impl Game {
                 if next < 3
                     && extra > 0.
                     && (next == 2 || self.bases[next + 1].is_none())
-                    && rng.chance(
-                        (extra + 0.045 * (speed - 27.) + 0.16 * (self.outs == 2) as u8 as f64)
-                            * cfg.tuning.advancement,
+                    && play.map_or_else(
+                        || {
+                            rng.chance(
+                                (extra
+                                    + 0.045 * (speed - 27.)
+                                    + 0.16 * (self.outs == 2) as u8 as f64)
+                                    * cfg.tuning.advancement,
+                            )
+                        },
+                        |field| field.extra[i],
                     )
                 {
                     next += 1;
@@ -298,6 +308,37 @@ impl Game {
             }
         }
         false
+    }
+
+    // The live defense has already selected a target and timed each force.
+    // Do not reroll a double play or sacrifice at the scoring stage.
+    fn field_out(&mut self, call: &str, runner: Runner) {
+        self.out();
+        if call == "Out at home" {
+            self.bases[2] = None;
+            self.out();
+            self.sides[1 - self.side].dp += 1;
+        } else if call == "Sacrifice fly" {
+            let tag = self.bases[2].take().unwrap();
+            self.score(tag, true, false);
+        } else if matches!(call, "Double play" | "Fielder’s choice") {
+            self.bases[0] = None;
+            if call == "Double play" {
+                self.out();
+                self.sides[1 - self.side].dp += 1;
+            } else {
+                self.bases[0] = Some(runner);
+            }
+            if self.outs < 3 {
+                if let Some(r) = self.bases[2].take() {
+                    self.score(r, false, false);
+                }
+                self.bases[2] = self.bases[1].take();
+            }
+        } else if self.outs < 3 && matches!(call, "Groundout" | "Sacrifice bunt") {
+            // A throw to first leaves runners free to advance on the ground.
+            self.move_one();
+        }
     }
 
     fn on_out(
@@ -409,6 +450,7 @@ impl Game {
         batter: usize,
         result: &str,
         running: &str,
+        live: bool,
     ) -> Vec<BasePath> {
         let mut paths = Vec::new();
         let mut add = |id: usize, from, to, out| {
@@ -428,9 +470,10 @@ impl Game {
                 .iter()
                 .position(|b| b.is_some_and(|b| b.id == r.id));
             let out = (result == "Triple play" && from <= 2)
+                || (result == "Out at home" && from == 3)
                 || (from == 1 && matches!(result, "Double play" | "Pickoff"))
                 || (from == 1 && running == "Caught stealing")
-                || (result == "Fielder’s choice" && base.is_none());
+                || (result == "Fielder’s choice" && if live { from == 1 } else { base.is_none() });
             let to = if out {
                 if result == "Pickoff" {
                     from
@@ -508,6 +551,7 @@ impl Game {
                 0.012 + 0.012 * bat.power.max(0.) + if self.inning >= 9 { 0.14 } else { 0. },
             );
         let mut pitch = None;
+        let mut fielding = None;
         let result;
         let mut running = "";
         let single_pa;
@@ -556,7 +600,7 @@ impl Game {
                 fatigue,
                 home: i == 1,
             }
-            .pitch(rng, trace, input);
+            .pitch(rng, trace || cfg.live_defense, input);
             if bunt && d.call == "In play" {
                 d.flight = Some(physics::flight(
                     32. + rng.unit() * 22.,
@@ -564,7 +608,7 @@ impl Game {
                     rng.unit() * 84. - 42.,
                     park,
                     cfg,
-                    trace,
+                    trace || cfg.live_defense,
                 ));
             }
             if input.is_none() && rng.chance(96. / 717945.) {
@@ -583,7 +627,28 @@ impl Game {
                         && self.bases[1].is_some()
                         && f.angle > 35.
                         && f.distance < 150.;
-                    let (call, bases) = if infield_fly {
+                    let (call, bases) = if cfg.live_defense && !f.homer {
+                        let speeds = bases_before.map(|r| r.map(|v| team.bats[v.id].speed));
+                        let (call, bases, mut play) = crate::fielding::resolve(
+                            &d, clubs[j], cfg, bat.speed, speeds, self.outs, rng,
+                        );
+                        if infield_fly {
+                            play.throws.clear();
+                            play.solo = false;
+                            play.call = play.pickup;
+                        }
+                        fielding = Some(play);
+                        (
+                            if infield_fly {
+                                "Infield fly"
+                            } else if bunt && call == "Groundout" {
+                                "Sacrifice bunt"
+                            } else {
+                                call
+                            },
+                            if infield_fly { 0 } else { bases },
+                        )
+                    } else if infield_fly {
                         ("Infield fly", 0)
                     } else if bunt && rng.chance(0.78) {
                         ("Sacrifice bunt", 0)
@@ -594,7 +659,7 @@ impl Game {
                         if bases == 4 && self.bases.iter().all(Option::is_some) {
                             self.sides[i].slams += 1;
                         }
-                        let total = self.advance(bases, runner, team, cfg, rng);
+                        let total = self.advance(bases, runner, team, cfg, rng, fielding.as_ref());
                         result = ["", "Single", "Double", "Triple", "Home run"][total];
                         let line = &mut self.sides[i].batters[b];
                         line.h += 1;
@@ -617,7 +682,12 @@ impl Game {
                         );
                         result = call;
                     } else {
-                        result = self.on_out(call, runner, team, rng, f.distance);
+                        if fielding.is_some() {
+                            self.field_out(call, runner);
+                            result = call;
+                        } else {
+                            result = self.on_out(call, runner, team, rng, f.distance);
+                        }
                     }
                 }
                 call => (result, single_pa) = self.count_pitch(call),
@@ -711,6 +781,19 @@ impl Game {
         }
         self.steps += 1;
         if trace {
+            let mut paths =
+                self.base_paths(bases_before, team, b, result, running, fielding.is_some());
+            if fielding.as_ref().is_some_and(|play| !play.air)
+                && matches!(result, "Groundout" | "Double play" | "Sacrifice bunt")
+            {
+                paths.push(BasePath {
+                    id: b,
+                    from: 0,
+                    to: 1,
+                    out: true,
+                    speed: bat.speed,
+                });
+            }
             self.events.push(Event {
                 inning: self.inning,
                 side: i,
@@ -724,7 +807,8 @@ impl Game {
                 result,
                 running,
                 changed,
-                paths: self.base_paths(bases_before, team, b, result, running),
+                paths,
+                fielding,
             });
         }
         if single_pa {
@@ -824,6 +908,7 @@ mod rules {
             &crate::league().teams[1],
             &Settings::default(),
             &mut Rng(3),
+            None,
         );
         assert_eq!(g.sides[1].score, 4);
         assert_eq!(g.sides[0].pitchers[0].er, 3);

@@ -6,6 +6,8 @@ import { checkClearance } from './gloves.mjs';
 import { readFileSync } from 'node:fs';
 import { armJoints, armLength, torsoRotation } from '../../src/features/simulation/athlete.ts';
 import { v } from '../../src/features/simulation/diamond3d.ts';
+import { watchPlay } from '../../src/features/simulation/plateUmpire.ts';
+import { liveBall } from '../../src/features/simulation/fielding.ts';
 import {
   examplePlay,
   playResult,
@@ -113,10 +115,9 @@ function checkInfield(event) {
       'flat throw',
     );
   }
-  const { umpire } = frame(call + 0.32);
+  const { umpire } = frame(call + 0.48);
   assert.deepEqual(umpire.feet, frame(call - 0.2).umpire.feet, 'umpire feet slide on call');
-  if (safe) assert(umpire.hands[0].distanceTo(umpire.hands[1]) > 5, 'safe signal');
-  else assert(umpire.hands[0].y > umpire.shoulders.y + 1.4, 'out signal');
+  checkSignal(umpire, safe);
   for (const instant of [pickup, transfer, throwAt, caught]) {
     const before = frame(instant - 1e-5).ball;
     const after = frame(instant + 1e-5).ball;
@@ -156,6 +157,19 @@ function checkInfield(event) {
 const settings = Object.freeze({ teams: [18, 3], seed: 37 });
 const live = run({ mode: 'game', settings, steps: 2 });
 const saved = JSON.stringify(live);
+function checkSignal(umpire, safe) {
+  assert.equal(umpire.signal.safe, safe);
+  assert.equal(umpire.signal.amount, 1);
+  const forward = v(Math.sin(umpire.yaw), 0, Math.cos(umpire.yaw));
+  const right = umpire.hands[0].clone().sub(umpire.shoulders);
+  if (safe) {
+    assert(umpire.hands[0].distanceTo(umpire.hands[1]) > 5, 'safe signal');
+    assert(Math.abs(right.y) < 0.1);
+  } else {
+    assert(right.dot(forward) > 1.4 && right.y > 0.3 && right.y < 0.8, 'out fist in front of face');
+  }
+}
+
 for (const result of testPlays) {
   const sample = examplePlay(settings, result, (config) => run({ mode: 'game', settings: config }));
   const event = previewMatchup(live, sample);
@@ -197,6 +211,60 @@ for (const result of testPlays) {
   assert.equal(event.side, live.side);
   assert.equal(event.batter, live.sides[live.side].order[live.sides[live.side].current]);
   const pitch = event.pitch;
+  if (result === 'Out at home' || result === 'Tag up') {
+    const field = event.fielding;
+    for (const left of [false, true]) {
+      const poseAt = (age) => {
+        const t = (field?.call ?? focus.touch) + 0.14 + age;
+        const ump = receive(pitch, arrival(pitch) + t, left, true, false);
+        watchPlay(
+          ump,
+          left,
+          t,
+          field ? liveBall(field, t) : battedPoint(pitch, pitch.flight.hang),
+          basePlan(event).routes,
+          field?.throws,
+          field?.call,
+        );
+        return ump;
+      };
+      assert(!poseAt(-0.01).signal);
+      checkSignal(poseAt(0.5), result === 'Tag up');
+      if (result === 'Tag up') {
+        const front = poseAt(0.19);
+        assert(front.hands[0].distanceTo(front.hands[1]) < 1);
+        assert(front.hands.every((hand) => hand.z < front.shoulders.z - 1.7));
+      }
+      assert(!poseAt(1.04).signal);
+    }
+  }
+  if (result === 'Out at home') {
+    const field = event.fielding;
+    const home = field.throws.find((leg) => leg.bag === 4);
+    assert(home);
+    for (const left of [false, true]) {
+      const frame = (t) => {
+        const ump = receive(pitch, arrival(pitch) + t, left, true, false);
+        const ball = liveBall(field, t);
+        const { eye, aim, fov } = watchPlay(
+          ump,
+          left,
+          t,
+          ball,
+          basePlan(event).routes,
+          field.throws,
+        );
+        const gaze = aim.sub(eye);
+        const angle = (point) => gaze.angleTo(point.clone().sub(eye));
+        return { gaze, angle, ball, half: (fov * Math.PI) / 360 };
+      };
+      const tag = frame(home.caught + 0.16);
+      assert(tag.angle(v()) < tag.half && tag.angle(tag.ball) < tag.half);
+      const outfield = frame(1);
+      assert(outfield.angle(outfield.ball) < 1e-6);
+      assert.deepEqual(frame(home.caught + 0.16).gaze, tag.gaze);
+    }
+  }
   if (result === 'Home run') {
     const at = fenceTime(pitch);
     assert(at > arrival(pitch) && endTime(pitch) - at > 1.5);

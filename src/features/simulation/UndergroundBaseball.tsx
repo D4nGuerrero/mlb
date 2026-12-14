@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlaskConical,
+  FastForward,
+  Gamepad2,
   LayoutGrid,
   ChevronDown,
   Pause,
@@ -17,7 +19,9 @@ import HitterView from './HitterView';
 import PitcherView from './PitcherView';
 import { animated } from './baserunning';
 import { clipTiming } from './infield';
-import { previewMatchup, testPlays } from './preview';
+import { pitchKey, previewMatchup } from './preview';
+import TestPlays from './TestPlays';
+import { fieldSummary } from './fielding';
 import Tracking from './Tracking';
 import type { BatInput, Game, Report, Request, Settings, Team } from './types';
 import { Button, Card, Tabs, TabsContent, TabsList, TabsTrigger, cn } from './ui';
@@ -140,12 +144,19 @@ function Setup({
             Ballpark
             <select
               className={cn(input, text)}
-              value={draft.park ?? ''}
-              onChange={(e) =>
-                setDraft({ ...draft, park: e.target.value === '' ? null : Number(e.target.value) })
-              }
+              value={draft.genericStadium ? 'generic' : (draft.park ?? '')}
+              onChange={(e) => {
+                const value = e.target.value;
+                const genericStadium = value === 'generic';
+                setDraft({
+                  ...draft,
+                  genericStadium,
+                  park: !value || genericStadium ? null : Number(value),
+                });
+              }}
             >
               <option value="">Home team’s park · {teams[draft.teams[1]].venue}</option>
+              <option value="generic">Generic stadium · Home team dimensions</option>
               {teams.map((team, index) => (
                 <option key={team.id} value={index}>
                   {team.code} · {team.venue}
@@ -350,6 +361,11 @@ function Feed({ game, clubs }: { game: Game; clubs: Team[] }) {
               )}
             </div>
             {e.running && <div className="text-xs">{e.running}</div>}
+            {e.fielding && (
+              <div className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                {fieldSummary(e.fielding)}
+              </div>
+            )}
           </li>
         ))}
       </ol>
@@ -362,7 +378,7 @@ function Feed({ game, clubs }: { game: Game; clubs: Team[] }) {
   );
 }
 
-export default function Simulator() {
+export default function UndergroundBaseball() {
   const worker = useRef<Worker | null>(null);
   const [teams, setTeams] = useState<Team[]>([]);
   const [settings, setSettings] = useState(defaults);
@@ -376,7 +392,8 @@ export default function Simulator() {
   const singleStep = useRef(false);
   const preview = useRef<{ game: Game; replay: boolean } | null>(null);
   const [testing, setTesting] = useState(false);
-  const [slowTest, setSlowTest] = useState(false);
+  const [lastTest, setLastTest] = useState<Clip>();
+  const [search, setSearch] = useState<'idle' | 'pending' | 'miss'>('idle');
   const [reports, setReports] = useState<Partial<Record<'benchmark' | 'season', Report>>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
@@ -392,6 +409,7 @@ export default function Simulator() {
     const engine = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
     worker.current = engine;
     const fail = (message: string) => {
+      setSearch('idle');
       preview.current = null;
       setError(message);
       setBusy(false);
@@ -411,28 +429,31 @@ export default function Simulator() {
       if (data.mode === 'preview') {
         const request = preview.current;
         preview.current = null;
-        if (request) {
+        setSearch(request && !data.result ? 'miss' : 'idle');
+        if (request && data.result) {
           const { game, replay } = request;
           const event = previewMatchup(game, data.result);
           // Start near the end of the windup so repeated tests get to contact quickly.
-          setClip({
+          const test = {
             game,
             event,
             replay,
             preview: true,
             start: performance.now() - (replay ? 2100 : 1050),
-          });
+          };
+          setLastTest(test);
+          setClip(test);
         }
       } else if (data.mode === 'game') {
         const next: Game = data.result;
         const event = next.events.at(-1);
         if (
+          singleStep.current &&
           event &&
           animated(event) &&
           !window.matchMedia('(prefers-reduced-motion: reduce)').matches
         ) {
           setClip({ game: next, event, start: performance.now(), replay: false });
-          if (!singleStep.current) setGame(next);
         } else {
           setClip(undefined);
           setGame(next);
@@ -486,6 +507,8 @@ export default function Simulator() {
     return () => window.clearTimeout(timer);
   }, [live, busy, game, settings, clip]);
   function restart(next: Settings) {
+    setLastTest(undefined);
+    setSearch('idle');
     inputs.current = [];
     setClip(undefined);
     if (next.teams.some((team, i) => team !== settings.teams[i])) setGame(undefined);
@@ -504,7 +527,11 @@ export default function Simulator() {
   const display = useSimulatorDisplay(tab, setup);
   const [rail, setRail] = useState<HTMLDivElement | null>(null);
   const clubs = settings.teams.map((i) => teams[i]);
-  const venue = teams[settings.park ?? settings.teams[1]];
+  const park = teams[settings.park ?? settings.teams[1]];
+  const venue = useMemo(
+    () => (settings.genericStadium && park ? { ...park, venue: 'Generic stadium' } : park),
+    [settings.genericStadium, park],
+  );
   const seasonParks =
     settings.park === null
       ? 'Each team hosts at its own park.'
@@ -512,6 +539,7 @@ export default function Simulator() {
   const disabled = busy || (clip?.game ?? game)?.done || live;
   const pitchButton = game && (
     <Button
+      variant="outline"
       disabled={disabled || !!clip}
       onClick={() => send({ mode: 'game', settings, steps: game.steps + 1 })}
     >
@@ -529,14 +557,31 @@ export default function Simulator() {
         data-ready={!!game}
         className="sim-heading mb-2 flex items-center justify-between gap-3"
       >
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight sm:text-3xl">
-            Baseball Simulator
-          </h1>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            2023 rosters · Seed {settings.seed} · {settings.temperature}°F · {settings.wind} mph
-            wind
-          </p>
+        <div className="flex items-center gap-3">
+          <svg
+            viewBox="0 0 48 52"
+            aria-hidden
+            className="w-10 shrink-0 text-emerald-700 dark:text-emerald-400 sm:w-12"
+          >
+            <path fill="currentColor" d="M2 2h44v31L24 50 2 33Z" />
+            <path
+              fill="none"
+              stroke="#071729"
+              strokeWidth="5"
+              d="M12 11v17l12 9 12-9V11M24 11v17"
+            />
+          </svg>
+          <div>
+            <h1 className="font-display text-2xl font-black italic leading-none tracking-tight sm:text-3xl">
+              Underground <span className="text-emerald-700 dark:text-emerald-400">Baseball</span>
+            </h1>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              {venue?.venue ?? '2023 rosters'} · {settings.temperature}°F ·{' '}
+              {settings.wind
+                ? Math.abs(settings.wind) + ' mph ' + (settings.wind > 0 ? 'out' : 'in')
+                : 'Calm'}
+            </p>
+          </div>
         </div>
         {!game && display.button}
       </header>
@@ -545,12 +590,12 @@ export default function Simulator() {
           {error}
         </p>
       )}
-      {!game && !error && <p role="status">Loading the simulation engine…</p>}
+      {!game && !error && <p role="status">Getting the field ready…</p>}
       {game && (
         <RailTarget.Provider value={setup ? null : rail}>
           <Tabs className="sim-tabs" value={tab} onValueChange={switchView}>
             <div className="sim-rail flex items-center border-b border-slate-200 dark:border-slate-800">
-              <TabsList aria-label="Simulation views" className="min-w-0 flex-1 border-0">
+              <TabsList aria-label="Game views" className="min-w-0 flex-1 border-0">
                 {views.map(([value, label]) => (
                   <TabsTrigger value={value} key={value} disabled={busy && value === 'hitter'}>
                     {label}
@@ -563,7 +608,7 @@ export default function Simulator() {
               >
                 <LayoutGrid size={18} />
                 <select
-                  aria-label="Switch simulation view"
+                  aria-label="Switch game view"
                   className="absolute inset-0 size-full cursor-pointer opacity-0"
                   value={tab}
                   onChange={(e) => switchView(e.target.value)}
@@ -633,38 +678,46 @@ export default function Simulator() {
             <TabsContent value="game" className="sim-game space-y-3">
               <Scoreboard game={game} clubs={clubs} />
               <div className="sim-game-actions flex flex-wrap items-center gap-2">
-                {!display.expanded && pitchButton}
                 <Button
                   disabled={disabled || !!clip}
-                  variant="outline"
                   onClick={() => {
                     setSetup(false);
                     setTab('hitter');
                   }}
                 >
-                  Take over hitting
+                  <Gamepad2 size={17} /> Step up to bat
                 </Button>
-                <Button
-                  disabled={disabled}
-                  variant="outline"
-                  onClick={() => {
-                    const current = clip?.game ?? game;
-                    skipClip();
-                    send({ mode: 'game', settings, pa: current.pa + 1 });
-                  }}
-                >
-                  Finish at-bat
-                </Button>
-                <Button
-                  disabled={disabled}
-                  variant="outline"
-                  onClick={() => {
-                    skipClip();
-                    send({ mode: 'game', settings });
-                  }}
-                >
-                  Finish game
-                </Button>
+                {!display.expanded && pitchButton}
+                <label className="relative inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold focus-within:ring-2 focus-within:ring-emerald-500 has-[:disabled]:opacity-40 dark:border-slate-700">
+                  <FastForward size={16} /> Fast-forward <ChevronDown size={14} />
+                  <select
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    aria-label="Fast-forward"
+                    value=""
+                    disabled={disabled}
+                    onChange={(e) => {
+                      const current = clip?.game ?? game;
+                      const choice = e.target.value;
+                      skipClip();
+                      send({
+                        mode: 'game',
+                        settings,
+                        ...(choice === 'pa'
+                          ? { pa: current.pa + 1 }
+                          : choice === 'half'
+                            ? { throughHalf: 2 * current.inning + current.side }
+                            : {}),
+                      });
+                    }}
+                  >
+                    <option disabled value="">
+                      Fast-forward to…
+                    </option>
+                    <option value="pa">End of at-bat</option>
+                    <option value="half">End of half-inning</option>
+                    <option value="game">End of game</option>
+                  </select>
+                </label>
                 <Button
                   disabled={(clip?.game ?? game).done || (busy && !live)}
                   variant="ghost"
@@ -681,6 +734,7 @@ export default function Simulator() {
                   onClick={() => {
                     if (clip?.preview) skipClip();
                     setTesting(!testing);
+                    setSearch('idle');
                   }}
                 >
                   <FlaskConical size={15} /> Test plays
@@ -695,43 +749,43 @@ export default function Simulator() {
                 </Button>
               </div>
               {testing && (
-                <section
-                  aria-label="Test plays"
-                  className="space-y-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
-                >
-                  <div className="flex flex-wrap justify-between gap-2 text-xs">
-                    <span className="text-slate-500 dark:text-slate-300">
-                      Preview only · Score and stats stay unchanged
-                    </span>
-                    <label className="flex items-center gap-2 font-semibold">
-                      <input
-                        type="checkbox"
-                        checked={slowTest}
-                        onChange={(e) => setSlowTest(e.target.checked)}
-                      />
-                      Half speed
-                    </label>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {testPlays.map((result) => (
-                      <Button
-                        key={result}
-                        className="min-h-8 px-2.5 text-xs"
-                        disabled={busy || live || (!!clip && !clip.preview)}
-                        variant={
-                          clip?.preview && clip.event.scenario === result ? 'default' : 'outline'
-                        }
-                        onClick={() => {
-                          preview.current = { game, replay: slowTest };
-                          setClip(undefined);
-                          send({ mode: 'preview', settings, result });
-                        }}
-                      >
-                        {result}
-                      </Button>
-                    ))}
-                  </div>
-                </section>
+                <>
+                  <TestPlays
+                    disabled={busy || live || (!!clip && !clip.preview)}
+                    searching={search === 'pending'}
+                    clearMessage={() => setSearch('idle')}
+                    last={lastTest?.event}
+                    close={() => {
+                      if (clip?.preview) skipClip();
+                      setTesting(false);
+                    }}
+                    generate={(query, replay) => {
+                      setSearch('pending');
+                      preview.current = { game, replay };
+                      setClip(undefined);
+                      send({
+                        mode: 'preview',
+                        settings: { ...settings, seed: freshSeed(settings.seed) },
+                        query,
+                        previous: lastTest && pitchKey(lastTest.event),
+                      });
+                    }}
+                    replay={(replay) => {
+                      setSearch('idle');
+                      if (lastTest)
+                        setClip({
+                          ...lastTest,
+                          replay,
+                          start: performance.now() - (replay ? 2100 : 1050),
+                        });
+                    }}
+                  />
+                  {search === 'miss' && (
+                    <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">
+                      No match in 320 simulated games. Try another sample or clear a filter.
+                    </p>
+                  )}
+                </>
               )}
               <div className="sim-game-scene grid items-start gap-3 lg:grid-cols-[2.05fr_1fr]">
                 <PitchScene
@@ -804,6 +858,21 @@ export default function Simulator() {
             ))}
           </Tabs>
         </RailTarget.Provider>
+      )}
+      {!display.expanded && (
+        <footer className="mt-5 text-center text-xs text-slate-500 dark:text-slate-400">
+          <a
+            className="underline"
+            href="https://sketchfab.com/3d-models/simple-bat-5a82c01f6d284e3089b8c0069cb8773f"
+          >
+            Simple Bat
+          </a>{' '}
+          by Blender3D ·{' '}
+          <a className="underline" href="https://creativecommons.org/licenses/by/4.0/">
+            CC BY 4.0
+          </a>{' '}
+          · Rescaled and converted for the game
+        </footer>
       )}
     </main>
   );

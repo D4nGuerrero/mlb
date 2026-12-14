@@ -2,6 +2,7 @@ mod model;
 pub use model::*;
 mod batch;
 mod contact;
+mod fielding;
 mod game;
 mod physics;
 mod pitch;

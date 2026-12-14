@@ -40,6 +40,10 @@ for (const seed of [42, 100, 999]) {
   assert.deepEqual(simulate(request), game);
   assert.deepEqual(simulate({ ...request, steps: 1 }).events, game.events.slice(0, 1));
   assert.deepEqual(game.sides, native(request).sides);
+  request.settings.live_defense = true;
+  const live = simulate(request);
+  assert.deepEqual(live.sides, native(request).sides);
+  assert.deepEqual(simulate({ ...request, steps: 90 }).events, live.events.slice(0, 90));
 }
 const sample = { mode: 'benchmark', games: 1000 };
 assert.deepEqual(simulate(sample).runs, native(sample).runs);

@@ -8,7 +8,7 @@ const bases = [v(), firstBase, v(0, 0, -2 * firstBase.x), v(-firstBase.x, 0, -fi
 const legs = bases.slice(1).map((bag, i) => bag.clone().sub(bases[i]).normalize());
 const names = ['plate', 'first', 'second', 'third', 'home'];
 
-function route(path: BasePath, event: Pick<Play, 'pitch' | 'result' | 'running'>) {
+function route(path: BasePath, event: Pick<Play, 'pitch' | 'result' | 'running' | 'fielding'>) {
   const { from, to, out } = path;
   const homer = event.result === 'Home run';
   const jog =
@@ -18,7 +18,9 @@ function route(path: BasePath, event: Pick<Play, 'pitch' | 'result' | 'running'>
     );
   const steal = from === 1 && ['Stole second', 'Caught stealing'].includes(event.running);
   const tag =
-    from > 0 && to > from && ['Sacrifice fly', 'Flyout', 'Lineout'].includes(event.result);
+    from > 0 &&
+    to > from &&
+    ['Sacrifice fly', 'Flyout', 'Lineout', 'Out at home'].includes(event.result);
   const pickoff = out && from === to;
   const moving = to !== from || pickoff;
   const through = from === 0 && to === 1 && !jog;
@@ -26,7 +28,7 @@ function route(path: BasePath, event: Pick<Play, 'pitch' | 'result' | 'running'>
   const lead = from === 0 ? 0 : from === 3 ? 6 : steal ? 12 : 8;
   const start =
     tag && event.pitch
-      ? flightDuration(event.pitch)
+      ? (event.fielding?.pickup ?? flightDuration(event.pitch))
       : steal
         ? -0.88
         : from === 0

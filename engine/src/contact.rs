@@ -9,9 +9,33 @@ const BALL: f64 = 0.121;
 const MPH: f64 = 5280. / 3600.;
 const DT: f64 = 0.001;
 
+// Batting assistance is a property of one player input, never a league setting.
+// Keep these presets in sync with the swing clock and mesh in difficulty.ts.
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+pub enum Difficulty {
+    #[default]
+    Realistic,
+    Easy,
+    Arcade,
+}
+impl Difficulty {
+    pub fn is_realistic(&self) -> bool {
+        matches!(self, Self::Realistic)
+    }
+    fn scale(self) -> f64 {
+        match self {
+            Self::Realistic => 1.,
+            Self::Easy => 1.5,
+            Self::Arcade => 2.,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct Command {
     pub step: u32,
+    #[serde(default)]
+    pub difficulty: Difficulty,
     pub family: Option<usize>,
     #[serde(default)]
     pub pad: bool,
@@ -56,7 +80,7 @@ mod tests {
         let incoming = 90. * 1.46667 * 0.95;
         let expected = incoming - 1.49 * (incoming + 100.) / (1. + 0.145 / 0.69);
         assert!((hit.velocity[2] - expected).abs() < 1e-6);
-        assert!(hit.time < 0. && (hit.point[2] + 100. * hit.time + BALL + 0.112).abs() < 0.00001);
+        assert!(hit.time < 0. && (hit.point[2] + 100. * hit.time + BALL + bat_radius(2.05, 1.)).abs() < 0.00001);
         assert!(hit.spray.abs() < 1e-6 && hit.angle.abs() < 1e-6);
         let (_, slower) = fixture(2.5, 70.);
         assert!(hit.ev > collide(&pitch, &slower).unwrap().ev);
@@ -77,18 +101,31 @@ mod tests {
     }
     #[test]
     fn grazing_collision_between_frames_and_clear_miss() {
-        let (pitch, mut s) = fixture(2.5 + BALL + 0.111, 100.);
+        let (pitch, mut s) = fixture(2.5 + BALL + bat_radius(2.05, 1.) - 0.001, 100.);
         for row in &mut s.frames {
             for point in row {
                 point[2] += 0.11;
             }
         }
         assert!(s.frames.iter().enumerate().all(|(i, [a, b])| {
-            gap(incoming(&pitch, s.release, (i as f64 - 40.) * DT), *a, *b).0 > 0.
+            gap(incoming(&pitch, s.release, (i as f64 - 40.) * DT), *a, *b, 1.).0 > 0.
         }));
         assert!(collide(&pitch, &s).unwrap().angle < 0.);
-        let (_, miss) = fixture(2.5 + BALL + 0.113, 100.);
+        let (_, miss) = fixture(2.5 + BALL + bat_radius(2.05, 1.) + 0.001, 100.);
         assert!(collide(&pitch, &miss).is_none());
+    }
+
+    #[test]
+    fn assistance_widens_barrel_but_keeps_handle_and_length() {
+        let a = [0., 0., 0.];
+        let b = [2.47, 0., 0.];
+        for scale in [1., 1.5, 2.] {
+            assert_eq!(bat_radius(0.2, scale), bat_radius(0.2, 1.));
+            assert!((bat_radius(2.05, scale) - bat_radius(2.05, 1.) * scale).abs() < 1e-9);
+            assert_eq!(bat_radius(2.47, scale), 0.112 * scale);
+            assert!(gap([2.582 + BALL + 0.001, 0., 0.], a, b, scale).0 > 0.);
+            assert!(gap([2.582 + BALL - 0.001, 0., 0.], a, b, scale).0 < 0.);
+        }
     }
 }
 #[derive(Deserialize, Serialize, Clone)]
@@ -126,7 +163,7 @@ impl Command {
                             && track.windows(2).all(|w| w[1][0] > w[0][0])
                             && track.iter().flatten().all(|v| v.abs() < 12.)
                     })
-                    && s.frames.len() == 1 + 2 * (40. / s.aim.rate).ceil() as usize
+                    && s.frames.len() == 1 + 2 * (40. * self.difficulty.scale() / s.aim.rate).ceil() as usize
                     && s.release.iter().all(|a| a.abs() < 100.)
                     && s.aim.x.abs() <= 2.
                     && (0.4..=4.6).contains(&s.aim.y)
@@ -147,6 +184,10 @@ impl Command {
 pub struct Impact {
     pub time: f64,
     pub point: V,
+    // The actual interpolated bat segment at first touch, including stick
+    // timing, joint limits and pitch speed. Persist it for feedback/replays.
+    pub grip: V,
+    pub cap: V,
     pub velocity: V,
     pub barrel: f64,
     pub bat_mph: f64,
@@ -191,13 +232,38 @@ fn incoming(d: &Delivery, release: V, t: f64) -> V {
     p
 }
 
-// Closest point on the finite bat axis. Two radii model the tapered handle
-// and the barrel. Clamping the axis parameter includes the rounded cap.
-fn gap(p: V, a: V, b: V) -> (f64, V, f64) {
+// Simple Bat cross sections in feet from the grip. The final 0.112 ft
+// remains a rounded collision cap. See batProfile.ts for the rendered rim.
+fn bat_radius(d: f64, factor: f64) -> f64 {
+    let mut prev = (-0.00331, 0.04180);
+    for (y, r) in [
+        (0.59407, 0.03797), (0.61293, 0.03866), (0.85696, 0.04252),
+        (1.06208, 0.05324), (1.17388, 0.05996), (1.84249, 0.10107),
+        (2.33376, 0.112),
+    ] {
+        let taper = ((y - 0.59407_f64) / (1.84249 - 0.59407)).clamp(0., 1.);
+        let next = (y, r * (1. + (factor - 1.) * taper));
+        if d <= next.0 {
+            return prev.1 + (next.1 - prev.1) * ((d - prev.0) / (next.0 - prev.0));
+        }
+        prev = next;
+    }
+    0.112 * factor
+}
+
+fn gap(p: V, a: V, b: V, factor: f64) -> (f64, V, f64) {
     let axis = sub(b, a);
     let u = (dot(sub(p, a), axis) / dot(axis, axis)).clamp(0., 1.);
     let delta = sub(p, lerp(a, b, u));
-    let radius = 0.051 + 0.061 * ((u - 0.1) / 0.65).clamp(0., 1.);
+    let radius = bat_radius(u * 2.47, factor);
+    if factor > 1. && u == 1. {
+        // Flatten the rounded cap along the axis so a fat barrel cannot reach
+        // through a pitch past the tip. Use the ellipsoid gradient for rebound.
+        let axial = scale(axis, dot(delta, axis) / dot(axis, axis));
+        let k = (BALL + radius) / (BALL + 0.112);
+        let distance = len(add(delta, scale(axial, k - 1.)));
+        return (distance - BALL - radius, add(delta, scale(axial, k * k - 1.)), u);
+    }
     (len(delta) - BALL - radius, delta, u)
 }
 
@@ -206,12 +272,14 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
     // pitch time, but take bat velocity from the full-speed swing clock.
     let half = (s.frames.len() - 1) / 2;
     let pitch_dt = 0.04 / half as f64;
-    let swing_dt = pitch_dt / s.aim.rate;
+    let factor = d.difficulty.scale();
+    let zone_rate = s.aim.rate / factor;
+    let swing_dt = pitch_dt / zone_rate;
     for (i, w) in s.frames.windows(2).enumerate() {
         let start = (i as f64 - half as f64) * pitch_dt;
-        let phase = start / s.aim.rate - s.aim.offset;
+        let phase = start / zone_rate - s.aim.offset;
         if let Some(track) = &s.aim.track {
-            if start / s.aim.rate >= track.last()?[0] {
+            if start / zone_rate >= track.last()?[0] {
                 break;
             }
         } else if phase > 0.21 || phase + swing_dt < -0.132 {
@@ -221,7 +289,7 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
         let [c, e] = w[1];
         let sample = |u: f64| {
             let p = incoming(d, s.release, start + u * pitch_dt);
-            gap(p, lerp(a, c, u), lerp(b, e, u))
+            gap(p, lerp(a, c, u), lerp(b, e, u), factor)
         };
         // Bound relative travel before solving the closest approach. Both
         // endpoints can be clear on a grazing hit between two frames.
@@ -299,6 +367,8 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
         return Some(Impact {
             time,
             point: incoming(d, s.release, time),
+            grip: lerp(a, c, hi),
+            cap: lerp(b, e, hi),
             velocity,
             barrel,
             bat_mph: len(bat) / MPH,
@@ -313,6 +383,7 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
 
 pub fn control(d: &mut Delivery, cmd: &Command, park: &Team, cfg: &Settings) {
     d.controlled = true;
+    d.difficulty = cmd.difficulty;
     d.pad = cmd.pad;
     d.call = if d.x.abs() <= 0.85 && (1.5..=3.5).contains(&d.z) {
         "Called strike"

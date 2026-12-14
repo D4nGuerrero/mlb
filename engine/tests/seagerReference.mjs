@@ -6,6 +6,25 @@ import { arrival } from '../../src/features/simulation/motion.ts';
 import { armJoints, kneeOf, hipOf } from '../../src/features/simulation/athlete.ts';
 
 export const fps = 60000 / 1001;
+// Center-field pan relative to contact. Pixel offsets of fixed chalk
+// and backstop features in the 1280 × 720 source, independent of the hitter.
+const centerPan = [
+  [483, -0.8, -0.2],
+  [490, -0.4, -0.9],
+  [505, 0, 0],
+  [515, 1.1, -0.3],
+  [525, 1.6, -0.1],
+  [535, 4.1, -0.5],
+  [545, 7.5, 0.7],
+  [555, 13, 1.2],
+  [560, 16.4, 1.1],
+  [565, 20.4, 1.3],
+  [575, 30.3, 1.3],
+  [580, 36.5, 0.8],
+  [585, 43.6, 0.4],
+  [587, 47.8, 0.2],
+];
+
 // Each cut has a separate clock. The three slow-motion ratios are
 // estimates from matched bat orientations and the ball's frame-to-frame travel.
 // Telephoto fits use the image of the plate's front edge, pixels/ft, yaw, elevation.
@@ -27,6 +46,7 @@ export const angles = [
     rate: 1,
     fit: [655, 458, 49.7, -175, 3.4],
     crop: [2, 38, 36],
+    points: 'rearLeg',
   },
   {
     name: 'Center field',
@@ -34,7 +54,8 @@ export const angles = [
     hit: 505,
     end: 587,
     rate: 4,
-    fit: [707, 694, 105.5, -176.6, 3.9],
+    fit: [708, 694, 105.5, -179.5, 5.9],
+    pan: centerPan,
     points: 'bat',
   },
   { name: 'Umpire', start: 1029, hit: 1132, end: 1179, rate: 3, fit: null },
@@ -76,12 +97,22 @@ const maskTrack = [
 ];
 const focal = 884;
 export const distortion = -0.228 / (focal * focal);
-export function trackMask(eye, n) {
-  const i = maskTrack.findIndex(([frame]) => frame >= n);
-  const b = maskTrack[i < 0 ? maskTrack.length - 1 : i];
-  const a = i > 0 ? maskTrack[i - 1] : b;
+function cameraKey(track, n) {
+  const i = track.findIndex(([frame]) => frame >= n);
+  const b = track[i < 0 ? track.length - 1 : i];
+  const a = i > 0 ? track[i - 1] : b;
   const u = a === b ? 0 : (n - a[0]) / (b[0] - a[0]);
-  const [, x, y, z, yaw, pitch, roll] = a.map((v, j) => MathUtils.lerp(v, b[j], u));
+  return a.map((v, j) => MathUtils.lerp(v, b[j], u));
+}
+export function trackCamera(camera, angle, n) {
+  if (camera.isPerspectiveCamera) trackMask(camera, n);
+  if (angle.pan) {
+    const [, dx, dy] = cameraKey(angle.pan, n);
+    camera.setViewOffset(1280, 720, -dx, -dy, 1280, 720);
+  }
+}
+export function trackMask(eye, n) {
+  const [, x, y, z, yaw, pitch, roll] = cameraKey(maskTrack, n);
   eye.position.set(x, y, z);
   eye.rotation.set(
     -MathUtils.degToRad(pitch),
@@ -117,20 +148,30 @@ export function pixels(camera, p) {
   return [640 + x * k, 360 + y * k];
 }
 
+// Keep the joint at its current camera depth while dragging the overlay.
+// Invert the umpire lens distortion before unprojecting the screen point.
+export function pointAtDepth(camera, point, x, y) {
+  const dx = x - 640,
+    dy = y - 360;
+  let scale = 1;
+  if (camera.isPerspectiveCamera) {
+    const r2 = dx * dx + dy * dy;
+    for (let i = 0; i < 15; i++) {
+      scale = 1 + distortion * Math.min(r2 / (scale * scale), 950000);
+    }
+  }
+  return v(dx / (640 * scale), -dy / (360 * scale), point.clone().project(camera).z).unproject(
+    camera,
+  );
+}
+
 export const referencePitch = { x: 0.03, z: 3.14, mph: 93, call: 'In play' };
 export function referenceSwing(t, motion = battingMotionFor(608369)) {
-  return batterPose(
-    referencePitch,
-    arrival(referencePitch) + t,
-    true,
-    false,
-    true,
-    motion,
-  );
+  return batterPose(referencePitch, arrival(referencePitch) + t, true, false, true, motion);
 }
 export function joints(pose) {
   return armJoints(pose).map(({ shoulder, elbow, hand }, i) => {
-    const hip = hipOf(pose,i);
+    const hip = hipOf(pose, i);
     return [hand, elbow, shoulder, hip, kneeOf(pose, i, hip), pose.feet[i]];
   });
 }
@@ -164,9 +205,34 @@ export const batMarks = [
   [1401, [502, 180], null],
   [1435, [455, 174], null],
 ];
+// Estimated centers from the live shot. The pitcher's shoe crosses the
+// cleat through 109, so only use knee marks until the foot is clear.
+const rearLegMarks = [
+  // Frame, rear knee, back of heel, toe
+  [103, [539, 404]],
+  [104, [537, 405]],
+  [105, [535, 406]],
+  [106, [532, 407]],
+  [107, [530, 407]],
+  [108, [529, 408]],
+  [109, [528, 409]],
+  [110, [527, 409], [537, 414], [550, 444]],
+  [111, [527, 409], [537, 414], [550, 444]],
+  [112, [527, 409], [538, 414], [551, 444]],
+  [113, [528, 409], [539, 413], [551, 444]],
+  [114, [529, 409], [540, 413], [551, 444]],
+  [115, [530, 409], [541, 413], [552, 444]],
+  [116, [530, 409], [541, 413], [552, 444]],
+  [117, [531, 408], [542, 413], [553, 444]],
+];
+export const landmarkIds = {
+  body: ['leadAnkle', 'rearAnkle', 'helmet'],
+  bat: ['grip', 'barrel'],
+  rearLeg: ['rearKnee', 'rearHeel', 'rearToe'],
+};
 export function landmarks(angle) {
   if (!angle.points) return [];
-  const rows = angle.points === 'body' ? marks : batMarks;
+  const rows = { body: marks, bat: batMarks, rearLeg: rearLegMarks }[angle.points];
   return rows.filter(([n]) => n >= angle.start && n <= angle.end);
 }
 export function outline(box, side) {

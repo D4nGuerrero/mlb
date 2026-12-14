@@ -1,6 +1,7 @@
 import { armJoints, headCenter, type Pose } from './athlete.ts';
 import { height, line, oval, width, type Context } from './ballpark.ts';
 import { defenseFrame, stealFrame } from './defense.ts';
+import { liveFrame } from './fielding.ts';
 import { v, type V } from './diamond3d.ts';
 import { basePlan, onBase, runnerPose, progress } from './baserunning.ts';
 import type { Play } from './types';
@@ -21,6 +22,7 @@ export function drawInfield(
   defense: Kit,
 ) {
   const action = plan ? defenseFrame(plan, t) : undefined;
+  const field = event.fielding && liveFrame(event.fielding, t);
   const paths = basePlan(event);
   const batter = paths?.routes.find((r) => r.from === 0);
   const p = event.pitch;
@@ -32,8 +34,8 @@ export function drawInfield(
     !!batter,
   ).pose;
   const bag = plan && t > plan.caught - 0.3;
-  const center = bag ? firstBase : v(0, 0, -67);
-  const scale = bag ? 34 : 5.24;
+  const center = field ? field.ball.clone().setY(0) : bag ? firstBase : v(0, 0, -67);
+  const scale = field ? Math.min(11, 210 / (field.ball.y + 4)) : bag ? 34 : 5.24;
   const depth = bag ? 0.28 : 0.58;
   const project = (p: V): Point => [
     width / 2 + scale * (p.x - center.x),
@@ -127,6 +129,12 @@ export function drawInfield(
     for (const pose of [steal.catcher, steal.fielder])
       draw(pose, defense.jersey, defense.pants, defense.cap, true, pose === steal.catcher);
     oval(c, ...project(steal.ball), 4.7, 4.7, '#fffde5');
+  }
+  if (field) {
+    for (const { pose, zone } of field.players)
+      draw(pose, defense.jersey, defense.pants, defense.cap, true, zone === 7);
+    if (field.umpire) draw(field.umpire, '#131d28', '#404954', '#14202d', false);
+    oval(c, ...project(field.ball), 4.7, 4.7, '#fffde5');
   }
   if (action) {
     const { fielder, first, umpire, ball } = action;

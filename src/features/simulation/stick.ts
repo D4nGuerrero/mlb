@@ -1,7 +1,19 @@
 import { clamp, ease, mix } from './motion.ts';
+import { assistance, type Difficulty } from './difficulty.ts';
 import type { Aim, StickKey } from './types';
 
 const rest = -0.86;
+const load = -0.402,
+  gatherEnd = -0.19,
+  launch = -0.12;
+const gatherSpeed = 3.9,
+  launchSpeed = 2.15,
+  throughSpeed = 1.36;
+// Ideal full flick starting from the loaded pose, in real seconds.
+export const flickLead = (phase: number) =>
+  (gatherEnd - load) / gatherSpeed +
+  (Math.min(launch, phase) - gatherEnd) / launchSpeed +
+  Math.max(0, phase - launch) / throughSpeed;
 const dead = (n: number) => Math.sign(n) * clamp((Math.abs(n) - 0.11) / 0.89);
 const approach = (a: number, b: number, step: number) => a + clamp(b - a, -step, step);
 
@@ -52,15 +64,16 @@ export function recordStick(s: StickSwing, clock: number, axes: readonly number[
     if (f > 0.7) s.drive = Math.max(s.drive, f);
     const forward = s.drive || f;
     const goal = !s.started
-      ? -0.402
+      ? load
       : forward <= 0
         ? -0.06 + 0.342 * forward
         : forward <= 0.68
           ? -0.06 + (forward * 0.06) / 0.68
           : (forward - 0.68) * 0.3;
-    const gather = Math.min(goal, -0.19);
-    const maxRate = old < -0.12 ? 2.15 : 1.36;
-    phase = old < gather ? Math.min(gather, old + dt * 3.9) : approach(old, goal, dt * maxRate);
+    const gather = Math.min(goal, gatherEnd);
+    const maxRate = old < launch ? launchSpeed : throughSpeed;
+    phase =
+      old < gather ? Math.min(gather, old + dt * gatherSpeed) : approach(old, goal, dt * maxRate);
   }
   if (phase > -0.026) aim.checked = false;
   if (!s.crossed) {
@@ -74,7 +87,7 @@ export function recordStick(s: StickSwing, clock: number, axes: readonly number[
       aim.y = mix(prev[3], y, u);
       aim.tilt = mix(prev[4], tilt, u);
       s.crossed = true;
-    } else aim.offset = clock - phase / 1.36;
+    } else aim.offset = clock - phase / throughSpeed;
   }
   aim.track.push([clock, phase, x, y, tilt]);
 }
@@ -111,11 +124,11 @@ export function batSlope(y: number, tilt = 0) {
   return Math.asin(clamp((y - hands) / 2.05, -0.79, 0.25)) + tilt;
 }
 
-export function swingVerdict(aim: Aim, hit: boolean) {
+export function swingVerdict(aim: Aim, hit: boolean, difficulty?: Difficulty) {
   if (aim.checked && !hit) {
     return aim.track?.some((key) => key[1] > -0.19) ? 'Check swing' : 'Taken';
   }
-  const ms = Math.round(aim.offset * 1000);
+  const ms = Math.round(aim.offset * 1000) / assistance(difficulty);
   return ms < -45
     ? 'Too early'
     : ms < -12

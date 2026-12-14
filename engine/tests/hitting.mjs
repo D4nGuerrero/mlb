@@ -1,13 +1,26 @@
 // node --experimental-strip-types engine/tests/hitting.mjs
 import assert from 'node:assert/strict';
+import {
+  batRadius,
+  batProfile,
+} from '../../src/features/simulation/batProfile.ts';
 import { readFileSync } from 'node:fs';
+import {
+  assistance,
+  difficulties,
+  realSeconds,
+  pitchSeconds,
+} from '../../src/features/simulation/difficulty.ts';
 import {
   advancePitch,
   cueTime,
   loadTime,
   swingClock,
   swingInput,
+  directionalAim,
   aimAt,
+  plateCamera,
+  useAimCamera,
   project,
 } from '../../src/features/simulation/hitting.ts';
 import {
@@ -17,7 +30,16 @@ import {
   swingVerdict,
 } from '../../src/features/simulation/stick.ts';
 import { ballRotation } from '../../src/features/simulation/ballSpin.ts';
-import { motionFor } from '../../src/features/simulation/pitching.ts';
+import {
+  atBat,
+  feedbackBat,
+  timingWindow,
+} from '../../src/features/simulation/batGuide.ts';
+import {
+  baseballRadius,
+  motionFor,
+} from '../../src/features/simulation/pitching.ts';
+import { box, plateWidth } from '../../src/features/simulation/homePlate.ts';
 import {
   batterPose,
   pitchPoint,
@@ -56,6 +78,43 @@ let swings = 0,
 const calls = new Set();
 const coverage = new Set();
 let launches = 0;
+// Verify the actual shipped GLB against the PCI and physics cross sections.
+const asset = readFileSync(
+  new URL('../../public/simple-bat.glb', import.meta.url),
+);
+const bytes = asset.readUInt32LE(12);
+const glb = JSON.parse(asset.toString('utf8', 20, 20 + bytes));
+const positions =
+  glb.accessors[glb.meshes[0].primitives[0].attributes.POSITION];
+const lengthInches = (positions.max[1] - positions.min[1]) / 0.0254;
+assert(Math.abs(lengthInches - 35.784) < 0.001);
+const indices = glb.accessors[glb.meshes[0].primitives[0].indices];
+assert.equal(indices.componentType, 5125);
+assert.equal(glb.bufferViews[indices.bufferView].byteLength, indices.count * 4);
+const start = 28 + bytes + glb.bufferViews[positions.bufferView].byteOffset;
+for (const [y, r] of batProfile) {
+  let measured = 0;
+  for (let i = start; i < start + 12 * positions.count; i += 12) {
+    if (Math.abs(asset.readFloatLE(i + 4) / 0.3048 - y) < 0.0001)
+      measured = Math.max(
+        measured,
+        Math.hypot(asset.readFloatLE(i), asset.readFloatLE(i + 8)) / 0.3048,
+      );
+  }
+  assert(Math.abs(measured - r) < 0.0001, 'bat profile at ' + y);
+}
+let offCenter = 0;
+function checkMarker(p, batsLeft) {
+  const h = p.impact;
+  const card = feedbackBat(p, batsLeft);
+  assert(card.ball.distanceTo(v(...h.point)) < 1e-8);
+  assert(atBat(card, 2.47).distanceTo(v(...h.cap)) < 0.001);
+  const along = card.ball.clone().sub(card.grip).dot(card.axis);
+  assert(Math.abs(Math.max(0, Math.min(2.47, along)) - h.barrel) < 0.001);
+  const r = 0.121 + batRadius(h.barrel);
+  assert(Math.abs(card.ball.distanceTo(atBat(card, h.barrel)) - r) < 0.001);
+  if (Math.abs(h.barrel - 2.05) > 0.18) offCenter++;
+}
 for (let seed = 1; seed <= 125; seed++) {
   const settings = { seed, teams: [seed % 30, (seed + 1) % 30] };
   const go = (inputs, steps = 1) =>
@@ -90,6 +149,7 @@ for (let seed = 1; seed <= 125; seed++) {
   if (hit.impact) {
     hits++;
     const h = hit.impact;
+    checkMarker(hit, batsLeft);
     assert(
       v(...h.point).distanceTo(
         pitchPoint(p, left, 1 + h.time / flightTime(p), motion),
@@ -109,7 +169,19 @@ for (let seed = 1; seed <= 125; seed++) {
         advancePitch(p, release - 0.012, 0.012 + flightTime(p) / rate, rate),
         plate,
       );
-      close(advancePitch(p, cue, loadTime + 0.045, rate), plate + 0.045);
+      close(advancePitch(p, cue, loadTime + 0.01, rate), plate + 0.01 * rate);
+      if (swings <= 6) {
+        const window = timingWindow(p, batsLeft, left, motion, rate, bat.id);
+        assert(
+          window && window.early < h.time && window.late > 0,
+          JSON.stringify(window),
+        );
+        assert(
+          window.start < cue - plate && window.end > cue - plate,
+          JSON.stringify(window),
+        );
+        assert(window.end < window.early);
+      }
       close(swingClock(p, cue, rate) + loadTime, plate);
       const controlled = swingInput(
         1,
@@ -130,7 +202,7 @@ for (let seed = 1; seed <= 125; seed++) {
       const contact = plate + slowed.impact.time;
       close(
         swingClock(slowed, contact, rate),
-        swingClock(slowed, contact, rate, false),
+        plate + slowed.impact.time / rate,
       );
       for (const elapsed of [0, 0.05, 0.102, 0.135, 0.17, 0.32]) {
         const sim = advancePitch(slowed, cue, elapsed, rate);
@@ -148,6 +220,18 @@ for (let seed = 1; seed <= 125; seed++) {
       }
     }
     coverage.add(String(left) + String(batsLeft));
+    // Move the PCI along the bat so the same ball can meet the taper or cap.
+    const { axis } = feedbackBat(hit, batsLeft);
+    for (const d of [-0.36, 0.55]) {
+      const aim = { x: p.x + axis.x * d, y: p.z + axis.y * d, offset: 0 };
+      if (Math.abs(aim.x) > 1.43 || aim.y < 0.78 || aim.y > 4.28) continue;
+      const alternate = go([
+        swingInput(1, p, aim, left, batsLeft, motion, bat.id),
+      ]);
+      assert(!alternate.error, alternate.error);
+      const q = alternate.events[0].pitch;
+      if (q.impact) checkMarker(q, batsLeft);
+    }
     for (const [offset, dy] of [
       [0, -0.06],
       [0, 0.08],
@@ -179,15 +263,268 @@ for (let seed = 1; seed <= 125; seed++) {
   assert(Math.abs(aim.x - p.x) < 1e-8 && Math.abs(aim.y - p.z) < 1e-8);
   assert.deepEqual(go([cmd], 5).events[0], g.events[0]);
 }
-console.log({ swings, hits, errors, launches, calls, coverage });
+console.log({ swings, hits, errors, launches, offCenter, calls, coverage });
+assert(offCenter > 20);
 assert(swings > 50 && hits === swings && errors === 0 && launches > 40);
 assert.equal(coverage.size, 4);
 assert.deepEqual(calls, new Set(['Foul', 'In play', 'Swinging strike']));
 
 // Resume an automatic game after a mixture of takes and user swings.
-const settings = { teams: [18, 3], seed: 42 };
+const settings = { teams: [18, 3], seed: 42, live_defense: true };
 const resume = (inputs, steps) =>
   run({ mode: 'game', settings, inputs, steps });
+
+// Directional samples one reachable target per pitch and stores that target
+// in the usual swing. Even an on-time swing can miss.
+{
+  const base = { step: 1, family: 0, directional: true };
+  const event = resume([base], 1).events[0];
+  const pitch = event.pitch;
+  const arm = teams[3].arms[event.pitcher];
+  let contacts = 0;
+  const targets = new Set();
+  for (let seed = 1; seed <= 100; seed++) {
+    const target = directionalAim(pitch, seed, 1);
+    assert.deepEqual(target, directionalAim(pitch, seed, 1));
+    assert.notDeepEqual(target, directionalAim(pitch, seed, 2));
+    assert(
+      Math.abs(target.x - pitch.x) <= 0.46 &&
+        Math.abs(target.y - pitch.z) <= 0.4,
+    );
+    targets.add(JSON.stringify(target));
+    const input = {
+      ...base,
+      ...swingInput(
+        1,
+        pitch,
+        { ...target, rate: 0.3, offset: 0 },
+        arm.hand === 'L',
+        false,
+        motionFor(arm.id),
+        teams[18].bats[event.batter].id,
+      ),
+    };
+    const q = resume([input], 1).events[0].pitch;
+    assert(Math.hypot(q.aim.x - target.x, q.aim.y - target.y) < 1e-12);
+    if (q.impact) contacts++;
+    if (seed === 1) assert.deepEqual(resume([input], 5).events[0].pitch, q);
+  }
+  assert.equal(targets.size, 100);
+  assert(contacts > 40 && contacts < 100);
+  assert.deepEqual(directionalAim({ ...pitch, x: 3, z: 0 }, 42, 1), {
+    x: 1.43,
+    y: 0.78,
+  });
+  console.log('Directional on-time contacts across 100 aim seeds:', contacts);
+}
+
+// Replay the same pitch over a fixed grid of timing and vertical aim errors.
+// This tests accessibility, not a player's expected batting average.
+{
+  const command = { step: 1, family: 0 };
+  const baseline = resume([command], 1).events[0];
+  const arm = teams[3].arms[baseline.pitcher];
+  const hitter = teams[18].bats[baseline.batter];
+  const motion = motionFor(arm.id);
+  assert.deepEqual(
+    resume([{ ...command, difficulty: 'Realistic' }], 1).events[0],
+    baseline,
+  );
+  assert(resume([{ ...command, difficulty: 'invalid' }], 1).error);
+  const mixed = [];
+  for (const rate of [1, 0.3, 0.2]) {
+    let previousHits = 0,
+      previousFair = 0;
+    for (const difficulty of difficulties) {
+      const factor = assistance(difficulty);
+      const { pitch } = resume([{ ...command, difficulty }], 1).events[0];
+      const { difficulty: saved = 'Realistic', ...taken } = pitch;
+      assert.equal(saved, difficulty);
+      assert.deepEqual(taken, baseline.pitch);
+      const close = (a, b) => assert(Math.abs(a - b) < 1e-8, a + ' != ' + b);
+      close(batRadius(0.2, difficulty), batRadius(0.2));
+      close(batRadius(2.05, difficulty), batRadius(2.05) * factor);
+      const plate = arrival(pitch);
+      const cue = cueTime(pitch, rate);
+      close(advancePitch(pitch, cue, loadTime, rate), plate);
+      close(
+        advancePitch(pitch, plate - 0.04, (0.04 * factor) / rate, rate),
+        plate,
+      );
+      const window = timingWindow(
+        pitch,
+        false,
+        arm.hand === 'L',
+        motion,
+        rate,
+        hitter.id,
+      );
+      assert(window.start < cue - plate && window.end > cue - plate);
+      close(
+        realSeconds(window.end, rate, difficulty) -
+          realSeconds(window.start, rate, difficulty),
+        0.02 * factor,
+      );
+      for (let ms = -420; ms <= 40; ms++) {
+        const real = realSeconds(ms / 1000, rate, difficulty);
+        close(pitchSeconds(real, rate, difficulty), ms / 1000);
+      }
+      for (const hz of [30, 60, 144]) {
+        let time = release - 0.02;
+        for (let i = 1; time < plate + 0.06; i++) {
+          time = advancePitch(pitch, time, 1 / hz, rate);
+          close(
+            swingClock(pitch, time, rate) -
+              swingClock(pitch, release - 0.02, rate),
+            i / hz,
+          );
+        }
+      }
+      let contacts = 0,
+        fair = 0;
+      for (let dy = -6; dy <= 6; dy++) {
+        for (let ms = -100; ms <= 100; ms += 10) {
+          const aim = {
+            x: pitch.x,
+            y: pitch.z + dy * 0.06,
+            rate,
+            offset: ms / 1000,
+          };
+          const cmd = {
+            ...command,
+            ...swingInput(
+              1,
+              pitch,
+              aim,
+              arm.hand === 'L',
+              false,
+              motion,
+              hitter.id,
+            ),
+          };
+          const result = resume([cmd], 1);
+          assert(!result.error, result.error);
+          const q = result.events[0].pitch;
+          const h = q.impact;
+          if (!dy && !ms) {
+            assert(h && h.bat_mph > 80 && h.bat_mph < 95);
+            assert.deepEqual(resume([cmd], 1), result);
+            if (rate === 0.3) mixed.push({ ...cmd, step: mixed.length + 1 });
+            const time = plate + h.time;
+            close(swingClock(q, time, rate) - plate, (h.time * factor) / rate);
+            close(advancePitch(q, time, 0.1, rate), time + 0.1);
+            if (factor > 1)
+              assert(resume([{ ...cmd, difficulty: 'Realistic' }], 1).error);
+          }
+          if (!h) continue;
+          contacts++;
+          if (q.call === 'In play') fair++;
+          if (h.barrel < 2.46) {
+            const pose = feedbackBat(q, false);
+            const radius = pose.ball.distanceTo(atBat(pose, h.barrel)) - 0.121;
+            assert(
+              Math.abs(radius - batRadius(h.barrel, difficulty)) < 0.001,
+              JSON.stringify({
+                difficulty,
+                rate,
+                dy,
+                ms,
+                radius,
+                expected: batRadius(h.barrel, difficulty),
+                h,
+              }),
+            );
+          }
+        }
+      }
+      assert(contacts > previousHits && fair > previousFair);
+      previousHits = contacts;
+      previousFair = fair;
+      console.log(
+        rate,
+        difficulty,
+        contacts,
+        'contacts,',
+        fair,
+        'fair out of 273 swings',
+      );
+    }
+  }
+  const replayed = resume(mixed, 3);
+  assert(!replayed.error && replayed.events.length === 3);
+  assert.deepEqual(
+    replayed.events.map((e) => e.pitch.difficulty ?? 'Realistic'),
+    difficulties,
+  );
+  assert.deepEqual(resume(mixed, 12).events.slice(0, 3), replayed.events);
+}
+
+// Camera landmarks in the 1024 x 576 batting reference. Use the physical
+// plate and box dimensions so a change in field geometry is visible here.
+{
+  const scale = 576 / 810;
+  const wide = plateCamera('Wide', false);
+  useAimCamera(wide);
+  for (const [point, row] of [
+    [v(0, 0.03, 0), 495],
+    [v(0, 0.03, plateWidth), 522],
+    [v(0, 0.025, box.front), 462],
+    [v(0, 0.847, -60.5), 321],
+  ]) {
+    assert(
+      Math.abs(project(point).y * scale - row) < 3,
+      'Wide landmark at row ' + row,
+    );
+  }
+  const width = (point, radius) =>
+    scale *
+    (project(point.clone().add(v(radius, 0, 0))).x -
+      project(point.clone().sub(v(radius, 0, 0))).x);
+  assert(Math.abs(width(v(0, 0.03, 0), plateWidth / 2) - 92) < 2);
+  const command = { step: 1, family: 0 };
+  const event = resume([command], 1).events[0];
+  assert.deepEqual(
+    resume([{ ...command, pitchRate: 0.2 }], 1).events[0],
+    event,
+  );
+  const pitcher = teams[settings.teams[1]].arms[event.pitcher];
+  const pointAt = (u) =>
+    pitchPoint(event.pitch, pitcher.hand === 'L', u, motionFor(pitcher.id));
+  const diameters = [0, 0.5, 0.75, 0.9, 1].map((u) =>
+    width(pointAt(u), baseballRadius),
+  );
+  assert(diameters[0] > 2.5 && diameters[0] < 3.5);
+  assert(diameters.at(-1) > 15 && diameters.at(-1) < 17);
+  assert(diameters.slice(1).every((d, i) => d > diameters[i]));
+  const drop = () =>
+    project(pointAt(1)).y -
+    project(pointAt(1 - 0.025 / flightTime(event.pitch))).y;
+  const wideDrop = drop();
+  useAimCamera(plateCamera('Classic', false));
+  assert(wideDrop > 0 && wideDrop < drop() / 3);
+  for (const name of ['Wide', 'Zone', 'Offset', 'Classic']) {
+    for (const left of [false, true]) {
+      useAimCamera(plateCamera(name, left));
+      for (const x of [-0.85, 0, 0.85]) {
+        for (const y of [1.5, 2.5, 3.5]) {
+          const s = project(v(x, y, 0));
+          const aim = aimAt(s.x / 1440, s.y / 810);
+          assert(Math.hypot(aim.x - x, aim.y - y) < 1e-8, name + ' aim');
+        }
+      }
+    }
+  }
+  useAimCamera(plateCamera('Offset', false));
+  const rightX = project(v(0, 2.5, 0)).x;
+  useAimCamera(plateCamera('Offset', true));
+  assert(
+    rightX > 720 && Math.abs(project(v(0, 2.5, 0)).x + rightX - 1440) < 1e-8,
+  );
+  useAimCamera(wide);
+  console.log(
+    'Verified Wide landmarks, ball perspective, mirrored Offset and plate aiming.',
+  );
+}
 const log = [];
 let previous = resume([], 0);
 for (let step = 1; step <= 24; step++) {
@@ -259,7 +596,7 @@ assert(family >= 0);
 const p = first({ family });
 const motion = motionFor();
 const raw = (x) => Math.sign(x) * 0.11 + x * 0.89;
-function analog(speed, rate = 1, tilt = 0) {
+function analog(speed, rate = 1, tilt = 0, difficulty = 'Realistic') {
   const s = newSwing(rate);
   for (let i = -900; i <= Math.floor(12 / rate); i += 2) {
     const t = i / 1000;
@@ -276,7 +613,10 @@ function analog(speed, rate = 1, tilt = 0) {
       -raw(f),
     ]);
   }
-  const cmd = { family, ...swingInput(1, p, s.aim, false, false, motion) };
+  const cmd = {
+    family,
+    ...swingInput(1, { ...p, difficulty }, s.aim, false, false, motion),
+  };
   const hit = first(cmd);
   assert.deepEqual(hit, first(cmd));
   assert.equal(hit.kind, p.kind);
@@ -310,6 +650,14 @@ for (const rate of [1, 0.5, 0.3, 0.2]) {
     );
 }
 const struck = analog(14);
+for (const level of ['Easy', 'Arcade']) {
+  const slow = analog(6, 0.3, 0, level);
+  const fast = analog(14, 0.3, 0, level);
+  assert.equal(fast.difficulty, level);
+  assert(fast.impact.bat_mph > slow.impact.bat_mph + 10);
+  assert(fast.impact.ev > slow.impact.ev);
+  assert(!analog(0, 0.3, 0, level).impact);
+}
 const rotation = (t, plan, pitch = struck) =>
   ballRotation(pitch, arrival(pitch) + t, false, motion, plan);
 const plan = { pickup: 0.61, release: 1, caught: 1.53 };

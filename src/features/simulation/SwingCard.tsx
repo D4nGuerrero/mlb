@@ -1,7 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
-import { drawBat } from './hitting';
-import { batSlope, sampleStick, swingVerdict } from './stick';
-import { clamp } from './motion';
+import { atBat, bat, drawBat, feedbackBat, contactLabel } from './batGuide';
+import { swingVerdict } from './stick';
 import type { Pitch } from './types';
 
 export function SwingCard({
@@ -15,15 +14,19 @@ export function SwingCard({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const { aim, impact: hit } = pitch;
-  const verdict = aim ? swingVerdict(aim, !!hit) : '';
+  const verdict = aim ? swingVerdict(aim, !!hit, pitch.difficulty) : '';
   useLayoutEffect(() => {
     const c = canvas.current?.getContext('2d');
     if (!c || !aim) return;
-    const at = aim.track && hit ? sampleStick(aim.track, hit.time / (aim.rate ?? 1)) : undefined;
-    const x = at?.[2] ?? aim.x,
-      y = at?.[3] ?? aim.y;
-    const px = (x: number) => 180 + x * 84,
-      py = (y: number) => 145 + (2.5 - y) * 84;
+    const segment = feedbackBat(pitch, left);
+    const ends = [atBat(segment, bat.knob), atBat(segment, bat.cap), segment.ball];
+    const x0 = Math.min(-1, ...ends.map((q) => q.x)),
+      x1 = Math.max(1, ...ends.map((q) => q.x));
+    const y0 = Math.min(1.36, ...ends.map((q) => q.y)),
+      y1 = Math.max(3.64, ...ends.map((q) => q.y));
+    const scale = Math.min(90, 320 / (x1 - x0), 248 / (y1 - y0));
+    const px = (x: number) => 180 + (x - (x0 + x1) / 2) * scale;
+    const py = (y: number) => 145 - (y - (y0 + y1) / 2) * scale;
     c.clearRect(0, 0, 360, 290);
     c.save();
     c.strokeStyle = '#ffffff51';
@@ -38,15 +41,17 @@ export function SwingCard({
     }
     c.strokeStyle = '#f8fafccc';
     c.lineWidth = 3;
-    c.strokeRect(px(-0.85), py(3.5), 1.7 * 84, 168);
-    c.save();
-    c.translate(px(x), py(y));
-    c.rotate((left ? 1 : -1) * batSlope(y, at?.[4] ?? aim.tilt));
-    c.scale(0.51, 0.51);
-    drawBat(c, left);
-    c.restore();
+    c.strokeRect(px(-0.85), py(3.5), 1.7 * scale, 2 * scale);
+    drawBat(
+      c,
+      segment,
+      (q) => ({ x: px(q.x), y: py(q.y) }),
+      undefined,
+      hit?.barrel,
+      pitch.difficulty,
+    );
     c.beginPath();
-    c.arc(clamp(px(pitch.x), 12, 348), clamp(py(pitch.z), 12, 278), 10, 0, Math.PI * 2);
+    c.arc(px(segment.ball.x), py(segment.ball.y), 0.121 * scale, 0, Math.PI * 2);
     c.fillStyle = '#fff';
     c.fill();
     c.lineWidth = 3;
@@ -77,9 +82,15 @@ export function SwingCard({
         width="360"
         height="290"
         className="block w-full"
-        aria-label="Yellow bat at swing aim and white ball at plate crossing"
+        aria-label={hit ? 'Bat and ball at first contact' : 'Bat aim and ball at plate crossing'}
       />
       <div className={'font-bold uppercase tracking-wide ' + color}>{verdict}</div>
+      {hit && (
+        <div className="mt-0.5 text-[10px] text-teal-200">
+          {contactLabel(hit.barrel)} · {((bat.cap + bat.radius - hit.barrel) * 12).toFixed(1)}″ from
+          tip
+        </div>
+      )}
       {hit ? (
         <div className="mt-1 grid grid-cols-2 divide-x divide-white/20 border-t border-white/15 pt-1 font-semibold tabular-nums">
           <div>

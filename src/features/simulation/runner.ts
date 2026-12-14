@@ -1,5 +1,5 @@
 import { v, type V } from './diamond3d.ts';
-import { armLength, shouldersOf, type Pose } from './athlete.ts';
+import { armLength, hipOf, shouldersOf, type Pose } from './athlete.ts';
 import { arrival, clamp, ease, mix } from './motion.ts';
 import { batterPose } from './play3d.ts';
 import { battingMotionFor } from './batting.ts';
@@ -35,6 +35,12 @@ function dropBat(grip: V, axis: V, dt: number, left: boolean) {
 }
 
 function run(p: Pose, dt: number, left: boolean, trot: boolean) {
+  // The editor's fitted joints are in swing space. Keep its endpoints as
+  // the starting pose, then let running IK take over as the hitter pushes off.
+  if (p.rig) {
+    p.rig = undefined;
+    p.fitted = false;
+  }
   const origin = p.hip.clone().setY(0);
   const forward = firstBase.clone().sub(origin).normalize();
   const across = v(forward.z, 0, -forward.x);
@@ -58,6 +64,8 @@ function run(p: Pose, dt: number, left: boolean, trot: boolean) {
   p.hip.lerp(hip, push);
   p.shoulders.lerp(hip.clone().add(spine), push);
   p.pelvisYaw = turnTo(p.pelvisYaw ?? p.yaw, angle - 0.13 * Math.sin(phase), pivot);
+  p.pelvisRoll = (p.pelvisRoll ?? 0) * (1 - pivot);
+  p.pelvisPitch = (p.pelvisPitch ?? 0) * (1 - pivot);
   p.yaw = turnTo(p.yaw, angle + 0.22 * Math.sin(phase), pivot);
   p.look = turnTo(p.look, angle, ease(0.06, 0.58, dt));
   p.tilt = mix(p.tilt, 0.04, push);
@@ -88,9 +96,7 @@ function run(p: Pose, dt: number, left: boolean, trot: boolean) {
     }
     const step = ease(i === (left ? 0 : 1) ? 0.095 : 0, 0.34, dt);
     p.feet[i].lerp(foot, step);
-    const socket = p.hip
-      .clone()
-      .add(v(d * 0.294 * Math.cos(p.pelvisYaw), -0.119, -d * 0.294 * Math.sin(p.pelvisYaw)));
+    const socket = hipOf(p, i);
     const offset = p.feet[i].clone().sub(socket);
     const span = Math.sqrt(Math.max(0, 2.92 ** 2 - offset.y ** 2));
     offset.y = 0;

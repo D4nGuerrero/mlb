@@ -79,6 +79,7 @@ pub struct Settings {
     pub hook: u32,
     pub extras_runner: bool,
     pub shift: f64,
+    pub live_defense: bool,
     pub tuning: Tuning,
 }
 
@@ -129,6 +130,7 @@ impl Default for Settings {
             hook: 92,
             extras_runner: true,
             shift: 0.,
+            live_defense: false,
             tuning: Tuning::default(),
         }
     }

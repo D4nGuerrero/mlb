@@ -162,13 +162,50 @@ function backstop(venue: string) {
   });
 }
 
+// A small penumbra directly under the ball gives a depth cue even when the
+// ball is smaller than a shadow-map texel. Match the dirt, chalk and mound.
+export function ballShadow(scene: T.Scene) {
+  const map = texture(64, 64, (c) => {
+    const gradient = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gradient.addColorStop(0, 'rgba(14,9,5,1)');
+    gradient.addColorStop(0.35, 'rgba(14,9,5,.74)');
+    gradient.addColorStop(0.72, 'rgba(14,9,5,.23)');
+    gradient.addColorStop(1, 'rgba(14,9,5,0)');
+    c.fillStyle = gradient;
+    c.fillRect(0, 0, 64, 64);
+  });
+  const shadow = new T.Mesh(
+    new T.PlaneGeometry(),
+    new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false }),
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  scene.add(shadow);
+  return (point?: V) => {
+    shadow.visible = !!point && point.y < 16;
+    if (!point || !shadow.visible) return;
+    const { x, y, z } = point;
+    const mound = Math.hypot(x, (z + 60.5) / 1.08);
+    const floor =
+      mound < 9
+        ? 0.05 + 0.84 * T.MathUtils.clamp((9 - mound) / 6, 0, 1)
+        : Math.hypot(x, z) < 13
+          ? 0.04
+          : 0.015;
+    const height = Math.max(0, y - floor);
+    const size = 0.37 + 0.067 * height;
+    shadow.position.set(x, floor, z);
+    shadow.scale.set(size, size * 1.35, 1);
+    shadow.material.opacity = 0.9 * (1 - height / 16) ** 2;
+  };
+}
+
 // World coordinates are feet. Home is the origin, center field is -Z, first base is +X.
-export function ballpark(scene: T.Scene, m: Model, venue: Team) {
+export function ballpark(scene: T.Scene, m: Model, venue: Team, generic: T.Object3D = scene) {
   const grass = surface(true);
   grass.wrapS = grass.wrapT = T.RepeatWrapping;
   grass.repeat.set(12, 12);
   const field = m.mesh(
-    scene,
+    generic,
     new T.PlaneGeometry(1140, 1140),
     new T.MeshLambertMaterial({ map: grass, color: '#e7e7e7' }),
     v(0, -0.04, -170),
@@ -178,7 +215,7 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team) {
   const clay = new T.MeshLambertMaterial({ map: surface(false), color: '#e7e7e7' });
   const cream = '#fffaea';
   function disk(x: number, z: number, r: number, y: number) {
-    const d = m.mesh(scene, new T.CircleGeometry(r, 96), clay, v(x, y, z));
+    const d = m.mesh(generic, new T.CircleGeometry(r, 96), clay, v(x, y, z));
     d.receiveShadow = true;
     d.rotation.x = -Math.PI / 2;
   }
@@ -200,7 +237,7 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team) {
   for (const d of [-1, 1]) {
     for (const z of [-bag * 0.5, -bag * 1.5]) {
       const basePath = m.mesh(
-        scene,
+        generic,
         new T.PlaneGeometry(11, 90),
         clay,
         v((d * bag) / 2, -0.008, z),
@@ -245,7 +282,7 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team) {
       0.02,
       start.distanceTo(end),
     ).rotation.y = Math.atan2(start.x - end.x, start.z - end.z);
-    m.span(scene, '#ffcb23', 0.29, v(d * pole, 0, -pole), v(d * pole, 85, -pole));
+    m.span(generic, '#ffcb23', 0.29, v(d * pole, 0, -pole), v(d * pole, 85, -pole));
   }
   disk(0, -bag * 2, 13, 0);
   m.block(scene, cream, v(0, 0.085, -bag * 2), 1.5, 0.16, 1.5).rotation.y = Math.PI / 4;
@@ -267,7 +304,7 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team) {
     const center = a.clone().lerp(b, 0.5);
     const length = a.distanceTo(b);
     const group = new T.Group();
-    scene.add(group);
+    generic.add(group);
     group.position.copy(center);
     group.rotation.y = Math.atan2(a.z - b.z, b.x - a.x);
     const h = isHome ? 4.6 : 10;
@@ -276,6 +313,9 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team) {
       m.panel(group, sign, v(0, h / 2, -0.37), length, h).rotation.y = Math.PI;
     } else {
       m.block(group, '#ffd05a', v(0, h, 0), length, 0.32, 0.76);
+      // Center-field batter's eye keeps the release clear of the crowd.
+      if (Math.abs(center.x) < 40 && center.z < -300)
+        m.block(group, '#092a29', v(0, h + 14, -0.65), length + 0.3, 28, 0.5);
     }
     const outward = isHome ? 1 : -1;
     for (const level of [0, 1, 2]) {
@@ -346,6 +386,7 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team) {
     activeZone?: number,
     hidden = false,
     stealing = false,
+    live?: import('./types').FieldPlay,
   ) => {
     const color = m.paint(getTeamColorPalette(team.id).primary);
     const angle = ((flight?.spray ?? 0) * Math.PI) / 180;
@@ -355,16 +396,25 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team) {
       group.visible =
         !hidden &&
         !(stealing && i === 2) &&
-        (activeZone === undefined || (i !== activeZone && i !== 3));
+        (activeZone === undefined || (i !== activeZone && i !== 3)) &&
+        (!live || (live.zone !== i && !live.throws.some((leg) => leg.zone === i)));
       if (!group.visible) continue;
       for (const part of jersey) part.material = color;
-      const direction = point.clone().sub(start);
+      const alignment = live?.starts[i];
+      const origin = alignment ? v(alignment[0], 0, alignment[1]) : start;
+      const direction = point.clone().sub(origin);
       const gap = direction.length();
       const speed = gap > 125 ? 5 : 19;
       const distance = flight
         ? Math.min(gap, speed * Math.max(t - 0.26, 0), activeZone === undefined ? Infinity : 9)
         : 0;
-      group.position.copy(start).addScaledVector(direction.normalize(), distance);
+      // Back up the play while leaving the primary fielder a clear lane.
+      group.position
+        .copy(origin)
+        .addScaledVector(
+          direction.normalize(),
+          live ? Math.min(distance, Math.max(0, gap - 19), i < 4 ? 15 : 60) : distance,
+        );
       group.rotation.y = Math.atan2(direction.x, direction.z);
       const stride = distance > 0 && distance < gap ? Math.sin(distance * 1.3) : 0;
       for (const [i, leg] of legs.entries()) {

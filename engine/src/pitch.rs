@@ -71,6 +71,8 @@ pub struct Delivery {
     pub flight: Option<Flight>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub controlled: bool,
+    #[serde(skip_serializing_if = "crate::contact::Difficulty::is_realistic")]
+    pub difficulty: crate::contact::Difficulty,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub pad: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

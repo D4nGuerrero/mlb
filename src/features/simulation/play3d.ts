@@ -6,7 +6,7 @@ import type { Pitch } from './types';
 import { arrival, catchSqueeze, clamp, ease, flightTime, mix, pocketTime } from './motion.ts';
 import { catcherDepth, pocketDepth, umpireDepth } from './homePlate.ts';
 import { v, type V } from './diamond3d.ts';
-import { armLength, shouldersOf, type Pose } from './athlete.ts';
+import { armLength, hipOf, shouldersOf, type Pose } from './athlete.ts';
 
 import { startPoint, motionFor } from './pitching.ts';
 export { delivery, rubber, startPoint } from './pitching.ts';
@@ -111,7 +111,7 @@ export function batterPose(
     4.43,
   );
   const low = clamp(2.5 - height, -1.12, 1.45);
-  const slope = batSlope(height, key?.[4]);
+  const slope = batSlope(height, key?.[4] ?? p?.aim?.tilt);
   const gripHeight = height - 2.05 * Math.sin(slope);
   const impact = v(outside - 2.05 * Math.cos(slope), gripHeight, 0);
 
@@ -126,12 +126,21 @@ export function batterPose(
   let lean = spine.x + reach * (0.17 + 0.22 * outside + 0.09 * low) - 0.3 * recoil;
   let back = spine.z;
   const horizontalLean = Math.hypot(lean, back);
-  if (horizontalLean > 1.73) { lean *= 1.73 / horizontalLean; back *= 1.73 / horizontalLean; }
-  const shoulders = hip.clone().add(v(lean, Math.sqrt(Math.max(0, 1.74 ** 2 - lean ** 2 - back ** 2)), back));
+  if (horizontalLean > 1.73) {
+    lean *= 1.73 / horizontalLean;
+    back *= 1.73 / horizontalLean;
+  }
+  const shoulders = hip
+    .clone()
+    .add(v(lean, Math.sqrt(Math.max(0, 1.74 ** 2 - lean ** 2 - back ** 2)), back));
   // Shorten the reach into the opposite box on low/outside pitches.
   shoulders.z -= reach * (0.08 + 0.38 * Math.max(0, outside) + 0.13 * Math.max(0, low));
   const yaw = turn.y + 1.5 * square;
   const pelvisYaw = turn.x + 1.1 * square;
+  const tilt = motion.pelvisTilt?.length
+    ? poseKey(motion.pelvisTilt, full ? t : Math.min(t, -0.18))
+    : v();
+  const pelvis = new Euler(tilt.y, pelvisYaw, tilt.x, 'YXZ');
   const roll = full ? turn.z : square * 0.5;
   const rearPitch = 1.13 * roll;
   const frontFoot = poseKey(motion.leadFoot, t);
@@ -139,18 +148,24 @@ export function batterPose(
   const plantedYaw = 1.61 + 0.64 * stride;
   const frontYaw = plantedYaw + pivot.x;
   const frontPitch = Math.min(0.64, Math.max(0, (frontFoot.y - 0.21) * 1.7)) - pivot.y;
-  if (pivot.x > 0) {
+  if (pivot.lengthSq() > 0) {
     // Preserve the ground-plane position of the outside heel. The ankle
     // moves with the shoe instead of spinning the cleat around the ankle.
     const heel = v(0.04, -0.153, -0.115);
-    const delta = heel.clone().applyAxisAngle(v(0, 1, 0), plantedYaw)
+    const delta = heel
+      .clone()
+      .applyAxisAngle(v(0, 1, 0), plantedYaw)
       .sub(heel.applyEuler(new Euler(frontPitch, frontYaw, -pivot.z, 'YXZ')));
     frontFoot.add(delta.setY(0));
     // Support height of the rotated ellipsoidal outsole in athlete.ts.
-    const c = Math.cos(frontPitch), s = Math.sin(frontPitch);
+    const c = Math.cos(frontPitch),
+      s = Math.sin(frontPitch);
     const up = c * Math.cos(pivot.z);
-    frontFoot.y = 0.153 * up + 0.16 * s +
-      Math.hypot(0.19 * c * Math.sin(pivot.z), 0.06 * up, 0.463 * s) - 0.003;
+    frontFoot.y =
+      0.153 * up +
+      0.16 * s +
+      Math.hypot(0.19 * c * Math.sin(pivot.z), 0.06 * up, 0.463 * s) -
+      0.003;
   }
   // Pivot about the ball of the foot so the rear heel can rise without skating.
   const drive = poseKey(motion.rearLeg, full ? t : Math.min(t, -0.18));
@@ -205,7 +220,7 @@ export function batterPose(
   // over the feet during rotation instead of lengthening a straight knee.
   for (const [i, foot] of [rearFoot, frontFoot].entries()) {
     const socket = v(i ? 0.294 : -0.294, -0.119, 0)
-      .applyAxisAngle(v(0, 1, 0), pelvisYaw)
+      .applyEuler(pelvis)
       .add(hip);
     const horizontal = (foot.x - socket.x) ** 2 + (foot.z - socket.z) ** 2;
     const maxRise = Math.sqrt(Math.max(0, (2 * legLength - 0.008) ** 2 - horizontal));
@@ -221,6 +236,8 @@ export function batterPose(
     shoulders,
     yaw,
     pelvisYaw,
+    pelvisRoll: tilt.x,
+    pelvisPitch: tilt.y,
     look: 2.94 - 0.45 * ease(-0.2, 0.025, t) + 0.54 * watch,
     tilt: spine.y - (!swing ? 0.39 * ease(0.08, 0.51, t) : 0),
     feet: [rearFoot, frontFoot],
@@ -238,6 +255,16 @@ export function batterPose(
     hands: [],
     elbows: [],
   };
+  // Rotate the bend plane about the hip–ankle line. This lets an editor
+  // aim the knee without moving the planted foot or stretching either bone.
+  if (motion.leadLeg?.length) {
+    const swivel = poseKey(motion.leadLeg, full ? t : Math.min(t, -0.116)).x;
+    const socket = hipOf(pose, 1);
+    pose.knees[1]
+      .sub(socket)
+      .applyAxisAngle(frontFoot.clone().sub(socket).normalize(), swivel)
+      .add(socket);
+  }
   const sockets = shouldersOf(pose);
   const trailOffset = 0.145 + square * 0.78,
     leadOffset = -0.145;
@@ -282,6 +309,7 @@ export function batterPose(
     for (const pair of [pose.hands, pose.feet, pose.elbows, pose.knees]) pair.reverse();
     pose.yaw *= -1;
     pose.pelvisYaw = -pelvisYaw;
+    pose.pelvisRoll = -tilt.x;
     pose.look *= -1;
     pose.shoes = [-pose.shoes[1], -pose.shoes[0]];
     pose.shoePitch?.reverse();
@@ -290,7 +318,9 @@ export function batterPose(
   const swingPose = { pose, grip, axis };
   // Overrides are calibrated for the named player's batting side. Keep the
   // opposite-side fallback and non-swing actions procedural.
-  return full && left === (motion.hand === 'L') ? applyRig(swingPose, motion.rig, motion.rigLocks, t) : swingPose;
+  return full && left === (motion.hand === 'L')
+    ? applyRig(swingPose, motion.rig, motion.rigLocks, t)
+    : swingPose;
 }
 
 export function receive(

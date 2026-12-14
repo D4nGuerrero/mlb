@@ -11,8 +11,9 @@ import {
   reachesMitt,
   release,
 } from './motion';
-import { ballpark, connect, models, v, type V } from './diamond3d';
+import { ballpark, ballShadow, connect, models, v, type V } from './diamond3d';
 import { athlete } from './athlete';
+import { watchPlay } from './plateUmpire';
 import {
   battedPoint,
   delivery,
@@ -26,9 +27,13 @@ import { basePlan, onBase, progress, runnerPose, waiting } from './baserunning';
 import { firstBase, hitterMotion } from './runner';
 import { groundPlay, groundPoint } from './infield';
 import { defenseFrame, stealFrame, thrownBall } from './defense';
-import { hitterCamera, swingClock, useAimCamera } from './hitting';
+import { liveBall, liveFrame } from './fielding';
+import { createBat } from './batModel';
+import { plateCamera, swingClock, useAimCamera, type HitterLens } from './hitting';
 import { ballRotation } from './ballSpin';
 import { baseball } from './baseball.ts';
+import { loadGlobeLifeField } from './globeLifeField';
+import type { Difficulty } from './difficulty';
 import { baseballRadius, motionFor, motionTime, referenceView } from './pitching';
 
 export const cameras = [
@@ -126,9 +131,16 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
   rim.position.set(22, 33, -39);
   scene.add(rim);
   const m = models();
-  const fielders = ballpark(scene, m, venue);
+  const generic = new T.Group();
+  scene.add(generic);
+  const fielders = ballpark(scene, m, venue, generic);
+  const stadium =
+    venue.venue === 'Globe Life Field'
+      ? loadGlobeLifeField(scene, generic, () => renderer.render(scene, lens))
+      : undefined;
   const model = baseball(scene, () => renderer.render(scene, lens));
   const { ball } = model;
+  const shadow = ballShadow(scene);
   const cameraFocus = v(0, 2.5, 0);
   const marker = new T.Group();
   for (const [inside, outside, opacity] of [
@@ -162,12 +174,7 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     });
     return segment;
   });
-  const bat = m.tube(scene, '#d19a64', 0.051, 0.112);
-  const barrel = m.tube(scene, '#cf955d', 0.112);
-  const grip = m.tube(scene, '#27202b', 0.061);
-  const knob = m.tube(scene, '#b87541', 0.106);
-  const tip = m.oval(scene, '#cf955d', v(), 0.112, 0.112, 0.112);
-  const band = m.tube(scene, '#432a27', 0.116);
+  const bat = createBat(scene, () => renderer.render(scene, lens));
   const actors = new Map<string, ReturnType<typeof players>>();
   const runners = new Map<number, ReturnType<typeof athlete>>();
   const infielders = new Map<number, ReturnType<typeof defense>>();
@@ -176,6 +183,7 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     return {
       infielder: athlete(scene, m, team, side === 1, 'infielder'),
       baseman: athlete(scene, m, team, side === 1, 'infielder'),
+      relay: athlete(scene, m, team, side === 1, 'infielder'),
       official: athlete(scene, m, team, side === 1, 'baseUmpire'),
     };
   }
@@ -202,9 +210,10 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     occupied: Game['bases'] = [],
     hitting: boolean | 'inspect' | 'replay' = false,
     pitchRate = 1,
-    hitterLens: 'plate' | 'eyes' | 'catcher' = 'plate',
+    hitterLens: HitterLens = 'Wide',
     padReady = false,
     batterId = event ? clubs[side].bats?.[event.batter]?.id : undefined,
+    readyDifficulty?: Difficulty,
   ) {
     const key = [side, left, batsLeft].join();
     if (!actors.has(key)) actors.set(key, players(side, left, batsLeft));
@@ -214,12 +223,11 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     const p = event?.pitch ?? null;
     const t = p ? time - arrival(p) : event ? time : -3;
     marker.visible = false;
-    // Live play leaves the box once a batted ball is away. A hitter replay keeps
-    // the selected eye or catcher camera for the whole clip.
-    const box =
-      hitting && hitting !== 'inspect' && (hitting === 'replay' || !p?.flight || t < 0.28);
     const solo = camera === 'Pitcher only';
     const play = solo ? undefined : groundPlay(event);
+    const live = solo ? undefined : event?.fielding;
+    const field = live && liveFrame(live, t);
+    const throwing = live?.throws.find((leg) => t >= leg.release && t < leg.caught);
     const paths = basePlan(event);
     for (const body of runners.values()) body.g.visible = false;
     const action = play ? defenseFrame(play, Math.max(0, t)) : undefined;
@@ -228,10 +236,11 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       p && pocket && paths?.focus?.steal
         ? stealFrame(paths.focus, p, batsLeft, t, pocket)
         : undefined;
-    fielders(clubs[1 - side], p?.flight ?? null, t, play?.zone, solo, !!steal);
-    if ((play || steal) && !infielders.has(side)) infielders.set(side, defense(side));
+    fielders(clubs[1 - side], p?.flight ?? null, t, play?.zone, solo, !!steal, live);
+    if ((play || steal || live) && !infielders.has(side)) infielders.set(side, defense(side));
     for (const [team, group] of infielders) {
       for (const player of Object.values(group)) player.g.visible = team === side && !!play;
+      group.relay.g.visible = false;
     }
     if (steal) {
       const { infielder } = infielders.get(side)!;
@@ -246,13 +255,19 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       official.pose(action.umpire);
     }
     const missed = event?.running === 'Wild pitch' || event?.running === 'Uncaught third strike';
+    // In slow-pitch practice the pitcher continues at normal speed. Use the
+    // same clock when scrubbing a controlled delivery from another camera.
+    const rate = hitting ? (p?.aim?.rate ?? pitchRate) : 1;
     const deliveryTime =
-      hitting === true && time > release ? release + (time - release) / pitchRate : time;
+      time > release && p && hitting
+        ? release + (swingClock(p, time, rate) - swingClock(p, release, rate))
+        : time;
     const pose = delivery(p || solo ? deliveryTime : 0, left, motion);
     pitcher.pose(pose);
-    for (const item of [hitter.g, catcher.g, umpire.g, bat, barrel, band, grip, knob, tip])
-      item.visible = !solo;
+    for (const item of [hitter.g, catcher.g, umpire.g, bat.group]) item.visible = !solo;
     ball.visible = false;
+    model.edge.visible = false;
+    shadow();
     trail.forEach((s) => (s.visible = false));
     if (solo) {
       const a = (orbit.azimuth * Math.PI) / 180,
@@ -270,6 +285,7 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       if (time < release) ball.position.copy(pose.hands[left ? 1 : 0]).add(rubber);
       else ball.position.copy(pitchPoint(pitch, left, (at - release) / flightTime(pitch), motion));
       ball.quaternion.copy(ballRotation(pitch, at, left, motion));
+      if (ball.visible && time >= release) shadow(ball.position);
       if (orbit.followBall) {
         aim.copy(ball.position);
         ball.visible = time >= motionTime(motion.breakFrame, motion);
@@ -293,7 +309,7 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       if (body.g.visible) body.pose(runnerPose(route, t));
     }
     const batterPath = routes.find((r) => r.from === 0);
-    const batTime = p?.aim ? swingClock(p, time, p.aim.rate ?? 1, hitting === true) : time;
+    const batTime = p?.aim ? swingClock(p, time, p.aim.rate ?? 1) : time;
     const batter = hitterMotion(
       p,
       time,
@@ -303,6 +319,13 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       batTime,
       batterId,
     );
+    if (p?.impact?.grip && Math.abs(t - p.impact.time) < 1e-6) {
+      batter.grip.set(...p.impact.grip);
+      batter.axis
+        .set(...p.impact.cap)
+        .sub(batter.grip)
+        .normalize();
+    }
     if (batterPath && !play) batter.pose = onBase(batter.pose, batterPath, t);
     // A retired batter leaves the scene instead of continuing into right field.
     if (!batterPath && p?.flight && !play && t > Math.min(4.9, flightDuration(p) + 1))
@@ -312,19 +335,34 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     hitter.pose(batter.pose);
     const receiving = steal?.catcher ?? receive(p, time, batsLeft, false, missed, pocket);
     catcher.pose(receiving);
-    umpire.pose(receive(p, time, batsLeft, true, false));
+    if (field) {
+      const { infielder, baseman, relay, official } = infielders.get(side)!;
+      field.players.forEach(({ zone, pose }, i) => {
+        // Let the pitcher finish his delivery and catcher receive before
+        // switching to the fielding pose behind the broadcast cut.
+        if (zone >= 7 && t < 0.49) return;
+        if (zone === 8) pitcher.g.visible = false;
+        const actor = zone === 7 ? catcher : [infielder, baseman, relay][i];
+        actor.g.visible = true;
+        actor.pose(pose);
+      });
+      if (field.umpire) {
+        official.g.visible = true;
+        official.pose(field.umpire);
+      }
+    }
     umpire.g.visible = camera !== 'Umpire' && camera !== 'Catcher' && camera !== 'Behind plate';
     catcher.head.visible = camera !== 'Catcher';
-    const batAt = (d: number) => batter.grip.clone().addScaledVector(batter.axis, d);
-    connect(bat, batAt(0.24), batAt(1.85));
-    connect(barrel, batAt(1.85), batAt(2.47));
-    connect(band, batAt(1.83), batAt(1.91));
-    connect(grip, batAt(-0.36), batAt(0.27));
-    connect(knob, batAt(-0.4), batAt(-0.344));
-    tip.position.copy(batAt(2.47));
+    bat.pose(batter.grip, batter.axis, p ? p.difficulty : readyDifficulty);
     hitter.head.visible = true;
-    const eyes = hitterLens === 'eyes';
-    const catcherLens = hitterLens === 'catcher';
+    const cut =
+      (camera === 'Broadcast' || camera === 'Pitcher side') &&
+      p?.flight &&
+      (live ? t > 0.48 : play ? t > 0.55 : batter.running > 0.62);
+    // Keep the same perspective through contact, right up to the fielding cut.
+    const box = hitting === 'replay' || (hitting === true && !cut);
+    const eyes = hitterLens === '1st person';
+    const catcherLens = hitterLens === 'Catcher';
     if (box) {
       hitter.g.visible = true;
       if (eyes) hitter.head.visible = false;
@@ -335,18 +373,13 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       const swinging = !!p?.aim && phase >= -0.132 && phase < 0.21;
       // The eye camera sits inside the stance, so the bat stays out of that
       // lens until the swing. Every other hitter view shows the bat.
-      for (const item of [bat, barrel, band, grip, knob, tip])
-        item.visible = !eyes || padReady || !!p?.pad || swinging;
+      bat.group.visible = !eyes || padReady || !!p?.pad || swinging;
     }
-    const cut =
-      (camera === 'Broadcast' || camera === 'Pitcher side') &&
-      p?.flight &&
-      (play ? t > 0.55 : batter.running > 0.62);
     const throughAir = play && !play.solo && t > play.release && t < play.caught;
     ball.scale.setScalar(cut ? (play ? (throughAir ? 0.28 : 0.17) : 0.38) : 0.147);
+    if (live && cut) ball.scale.setScalar(t < live.pickup || throwing ? 0.26 : 0.14);
     if (p) {
-      if (box || (p.controlled && !cut))
-        ball.scale.setScalar(0.121 + 0.086 * (1 - ease(-0.24, -0.025, t)));
+      if (p.controlled && !cut) ball.scale.setScalar(baseballRadius);
       const received = reachesMitt(p, missed);
       const caught = pocketTime(p);
       const held = !steal && received && t >= caught;
@@ -355,6 +388,7 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
         const hit = p.impact;
         if (dt <= (hit?.time ?? 0))
           return pitchPoint(p, left, Math.max(0, 1 + dt / flightTime(p)), motion);
+        if (live && field) return dt === t ? field.ball : liveBall(live, dt);
         if (hit) {
           if (!play) dt -= hit.time;
           if (!p.flight) {
@@ -407,15 +441,26 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
       ) {
         ball.visible = true;
         ball.position.copy(position(t));
-        ball.quaternion.copy(ballRotation(p, time, left, motion, play ?? steal, received));
+        const loose = live
+          ? t < live.pickup || throwing
+          : steal
+            ? t < caught || (t >= steal.release && t < steal.caught)
+            : play
+              ? t < play.pickup || throughAir
+              : !held;
+        if (loose) shadow(ball.position);
+        ball.quaternion.copy(ballRotation(p, time, left, motion, live ?? play ?? steal, received));
         // Ease into the broadcast enlargement only once clear of the grip.
         ball.scale.setScalar(
           T.MathUtils.lerp(baseballRadius, ball.scale.x, ease(0, 0.045, time - release)),
         );
         trail.forEach((s, i) => {
+          if (box) return;
           const dt = cut ? 0.009 : 0.003;
           if (time - release < (i + 1) * dt) return;
           if (held) return;
+          if (live && t >= live.pickup && (!throwing || t - (i + 1) * dt < throwing.release))
+            return;
           if (steal && t > 0 && (t >= steal.caught || t - (i + 1) * dt < steal.release)) return;
           if (play && t >= play.pickup && (!throughAir || t - (i + 1) * dt < play.release)) return;
           s.visible = true;
@@ -423,6 +468,17 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
         });
       }
     }
+    const umpPose = receive(p, time, batsLeft, true, false);
+    const umpView = watchPlay(
+      umpPose,
+      batsLeft,
+      t,
+      p?.flight || steal ? ball.position : undefined,
+      routes,
+      live?.throws,
+      live?.call,
+    );
+    umpire.pose(umpPose);
     function view(pos: V, aim: V, fov: number) {
       lens.position.copy(pos);
       lens.lookAt(aim);
@@ -436,7 +492,76 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
         ? Math.max(1.14, flightDuration(p))
         : 0;
     lens.near = 0.3;
-    if (steal && camera === 'Broadcast' && t > 0 && t < steal.release + 0.12) {
+    if (
+      (camera === 'Broadcast' || camera === 'Pitcher side') &&
+      focus?.tag &&
+      focus.to === 4 &&
+      t >= focus.touch - 0.52
+    ) {
+      // Keep the tag and the full arm span visible from the umpire's side.
+      view(v(batsLeft ? 19 : -19, 12.45, -33), v(0, 2.45, 0), 24);
+    } else if (live && field && cut) {
+      const last = live.throws.at(-1);
+      const resumeRunner = last && focus && focus.touch > last.caught + 0.55;
+      const receiving = live.throws.find(
+        (leg, i) =>
+          t >= leg.caught - Math.min(0.22, (leg.caught - leg.release) * 0.4) &&
+          t < (live.throws[i + 1]?.release ?? (resumeRunner ? leg.caught + 0.45 : Infinity)),
+      );
+      const bag = receiving?.bag ?? (live.solo && t >= live.call - 0.46 ? 1 : 0);
+      if (bag === 1) {
+        view(firstBase.clone().add(v(27, 16.5, 45)), firstBase.clone().add(v(0, 2.7, 0)), 16);
+      } else if (bag && receiving) {
+        const aim = v(receiving.spot[0], 2.45, receiving.spot[1]);
+        view(aim.clone().add(bag === 4 ? v(batsLeft ? 19 : -19, 10, -33) : v(18, 13, 37)), aim, 24);
+      } else if (throwing || receiving) {
+        const aim = ball.position.clone();
+        aim.y = Math.max(aim.y, 3);
+        view(aim.clone().add(v(17, 24, 55)), aim, 26);
+      } else if (resumeRunner && t >= last.caught + 0.45) {
+        const aim = progress(focus, t).center.setY(2.4);
+        view(aim.clone().add(v(16, 10, 36)), aim, 21);
+      } else if (live.pickup > 3.25 || (live.zone >= 4 && live.zone <= 6)) {
+        // A single shot containing both ends of an outfield play would pull
+        // the camera outside the stadium. Follow the ball, then cut to the route.
+        const remaining = live.pickup - t;
+        const [, x, , z] = live.path.at(-1)!;
+        const inward = v(-x, 0, -z).normalize();
+        const across = v(inward.z, 0, -inward.x);
+        if (remaining > Math.min(live.air ? 2.25 : 0.75, live.pickup * 0.4)) {
+          const aim = field.ball.clone();
+          const eye = aim.clone().addScaledVector(inward, 92).addScaledVector(across, 26);
+          eye.y += 28 + 0.36 * aim.y;
+          view(eye, aim, 26);
+          ball.scale.setScalar(0.46);
+        } else {
+          const wide = ease(0, 1.8, remaining);
+          const aim = field.players[0].pose.hip.clone().setY(live.air ? 3.6 + wide * 2.5 : 2.6);
+          if (!live.air) aim.lerp(field.ball, 0.5 * ease(0, 0.5, remaining));
+          const eye = aim
+            .clone()
+            .addScaledVector(inward, 38 + 36 * wide)
+            .addScaledVector(across, 17 + 15 * wide);
+          eye.y += 8 + wide * 11;
+          view(eye, aim, 21 + wide * 9);
+          if (remaining > 0) ball.scale.setScalar(0.14 + 0.16 * ease(0, 0.25, remaining));
+        }
+        if (live.air && remaining > 0 && !box && hitting !== 'inspect') {
+          marker.visible = true;
+          marker.position.set(x, 0.1, z);
+          marker.scale.setScalar(1.6 + 3.8 * ease(0, 2, remaining));
+        }
+      } else {
+        // Frame both endpoints on approach, then close in on the glove.
+        const anchor = field.players[0].pose.hip.clone().setY(3);
+        const gap = anchor.distanceTo(field.ball);
+        const aim = anchor.lerp(field.ball, 0.5 * ease(2, 16, gap));
+        const distance = 42 + gap * 1.54;
+        const eye = aim.clone().add(v(0.24 * distance, 0.29 * distance, distance));
+        view(eye, aim, 19 + 22 * ease(0, 100, gap));
+        if (t < live.pickup) ball.scale.setScalar(0.16 + 0.42 * ease(0, 90, gap));
+      }
+    } else if (steal && camera === 'Broadcast' && t > 0 && t < steal.release + 0.12) {
       view(v(16, 6, -14), v(0, 3, 3), 22);
     } else if (steal && camera === 'Broadcast' && t >= steal.release && t < steal.caught - 0.36) {
       view(v(26, 24, -15), ball.position, 14);
@@ -516,17 +641,8 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
           view(v(batsLeft ? -1 : 1, 7.6, 13), v(0, 3.4, -6.7).lerp(runner, tracking * 0.87), 34);
           break;
         case 'Umpire': {
-          // Pinhole fit of the box edges at frame 1132. Mirror the slot and
-          // roll for a righty. Only the review tool reproduces lens distortion.
-          const slot = batsLeft ? 1 : -1;
-          const eye = umpire.head.position.clone();
-          eye.x += slot * 0.09;
-          eye.z -= 0.84;
-          eye.y += 0.35 - 0.2 * ease(-0.64, -0.2, t);
-          const rise = p?.flight ? ease(0.08, 0.73, t) : 0;
-          const aim = v(eye.x - 0.09 * slot, eye.y - 3.41 + 2.5 * rise, -6);
-          view(eye, aim.lerp(runner, tracking * 0.42), 45.8 + 13 * rise);
-          lens.rotateZ(-0.05 * slot * (1 - rise));
+          view(umpView.eye, umpView.aim, umpView.fov);
+          lens.rotateZ(umpView.roll);
           break;
         }
         case 'Catcher': {
@@ -600,9 +716,21 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
         catcher.head.visible = position.distanceTo(catcher.head.position) > 1.05;
       }
       trail.forEach((s) => (s.visible = false));
-    } else if (box) {
-      lens.copy(hitterCamera);
+    } else if (box && !eyes && !catcherLens) {
+      lens.copy(plateCamera(hitterLens, batsLeft));
       useAimCamera(lens);
+    }
+    if (box) {
+      ball.scale.setScalar(baseballRadius);
+      if (p && ball.visible && time >= release && t < (p.impact?.time ?? pocketTime(p))) {
+        // Subpixel contrast at the silhouette, independent of lens and distance.
+        const distance = ball.position.distanceTo(lens.position);
+        const feetPerPixel =
+          (2 * distance * Math.tan((lens.fov * Math.PI) / 360)) /
+          Math.max(360, canvas.clientHeight);
+        model.edge.scale.setScalar(1 + (0.75 * feetPerPixel) / baseballRadius);
+        model.edge.visible = true;
+      }
     }
     renderer.render(scene, lens);
   }
@@ -610,7 +738,9 @@ export function createBroadcast(canvas: HTMLCanvasElement, venue: Team, clubs: T
     draw,
     focus: cameraFocus,
     dispose: () => {
+      stadium?.dispose();
       model.dispose();
+      bat.dispose();
       dispose(scene);
       sun.shadow.dispose();
       renderer.dispose();

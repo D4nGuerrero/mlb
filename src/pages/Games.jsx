@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import {
   Camera,
-  Cpu,
   ExternalLink,
   Flame,
   Gamepad2,
@@ -15,7 +14,7 @@ import { useTheme } from '../context/ThemeContext.jsx';
 import { BASEBALL_GAMES } from '../config/baseballGames.js';
 
 const ICONS = {
-  cpu: Cpu,
+  gamepad: Gamepad2,
   search: Search,
   grid: Grid3x3,
   user: UserRoundSearch,
@@ -96,7 +95,7 @@ export default function Games() {
           Play baseball
         </h1>
         <p className="mt-1 max-w-xl text-sm text-slate-400">
-          Daily puzzles and baseball trivia. External games open in a new tab.
+          Play a game, solve daily puzzles or test your baseball knowledge.
         </p>
       </header>
 

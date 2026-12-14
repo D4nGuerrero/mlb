@@ -4,11 +4,11 @@
  */
 export const BASEBALL_GAMES = [
   {
-    id: 'simulator',
-    to: '/simulator',
-    label: 'Simulator',
-    description: 'Simulate pitches, games and full seasons',
-    icon: 'cpu',
+    id: 'underground-baseball',
+    to: '/underground-baseball',
+    label: 'Underground Baseball',
+    description: 'Step into the box, watch the defense or fast-forward a game.',
+    icon: 'gamepad',
   },
   {
     id: 'pickle',

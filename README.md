@@ -34,7 +34,7 @@ Private repo. Public ambition.
 | **Leaders**     | `/leaders`             | Top performers across every meaningful category   |
 | **Standings**   | `/standings`           | Division + Wild Card races with magic numbers     |
 | **Postseason**  | `/postseason/:year`    | Historical October brackets, series, and Gameday  |
-| **Simulator**   | `/simulator`           | Pitch-by-pitch games, seasons and benchmarks with [the Rust engine](engine/README.md) |
+| **Underground Baseball** | `/underground-baseball` | Play at the plate, watch the defense or fast-forward with [the Rust engine](engine/README.md) |
 | **API Docs**    | `/docs`                | Exhaustive MLB Stats API reference + examples     |
 | **Player**      | `/player/:playerId`    | Bio, career splits, xStats, recent form, charts   |
 | **Team**        | `/team/:teamId`        | Roster, standings context, key contributors       |

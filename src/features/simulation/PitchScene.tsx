@@ -23,6 +23,8 @@ import { colors } from './uniform';
 import { drawHomeRun } from './celebration';
 import { animated, basePlan, baseCaption } from './baserunning';
 import { clipTiming, fieldCaption, groundPlay } from './infield';
+import { liveCaption } from './fielding';
+import { previewLabel } from './preview';
 import { drawInfield } from './infield2d';
 import { MobileTools, RailButton, RailControls } from './display';
 import { usePitchOrbit, OrbitButtons } from './PitcherView';
@@ -113,7 +115,11 @@ function scene(
   const uncaught = event?.running === 'Wild pitch' || event?.running === 'Uncaught third strike';
   const plan = groundPlay(event);
   const seconds = time - (p ? arrival(p) : 0);
-  if (event && (plan || basePlan(event)?.focus) && seconds > (p?.flight?.homer ? 4 : 0.55)) {
+  if (
+    event &&
+    (event.fielding || plan || basePlan(event)?.focus) &&
+    seconds > (p?.flight?.homer ? 4 : 0.55)
+  ) {
     drawInfield(c, plan, event, seconds, batsLeft, offense, defense);
     return;
   }
@@ -166,7 +172,8 @@ function ScoreBug({ game, clubs }: { game: Game; clubs: Team[] }) {
         <span>{game.done ? 'FINAL' : (game.side ? '▼ ' : '▲ ') + game.inning}</span>
         {!game.done && (
           <span>
-            {game.balls}–{game.strikes} · {game.outs} out{game.outs === 1 ? '' : 's'}
+            {game.balls}–{game.strikes} · {game.outs} out
+            {game.outs === 1 ? '' : 's'}
           </span>
         )}
       </div>
@@ -200,7 +207,10 @@ export default function PitchScene({
   const [camera, setCamera] = useState<Camera>('Broadcast');
   useLayoutEffect(() => {
     if (clip)
-      canvas.current?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      canvas.current?.parentElement?.scrollIntoView({
+        block: 'nearest',
+        inline: 'nearest',
+      });
   }, [clip]);
   const isolated = camera === 'Pitcher only';
   const free = camera === 'Free camera';
@@ -217,7 +227,7 @@ export default function PitchScene({
   const motion = motionFor(pitcher.id);
   const fielding = clubs[1 - side],
     batting = clubs[side];
-  const result = clip ? (clip.game === game ? clip.event : undefined) : last;
+  const result = clip ? (!clip.preview && clip.game === game ? clip.event : undefined) : last;
   const canReplay = game.events.some(animated);
   function switchCamera(angle: Camera) {
     setCamera(angle);
@@ -270,16 +280,20 @@ export default function PitchScene({
           game.bases,
           false,
           1,
-          'plate',
+          undefined,
           false,
           batter.id,
         );
       else if (c && bg)
         scene(c, bg, fielding, batting, side, southpaw, batsLeft, clip?.event, elapsed, motion);
       if (call && clip?.event.pitch) drawHomeRun(call, clip.event.pitch, elapsed, reduced);
-      if (callText.current && clip && (plan || focus)) {
+      if (callText.current && clip && (clip.event.fielding || plan || focus)) {
         const seconds = elapsed - (clip.event.pitch ? arrival(clip.event.pitch) : 0);
-        const caption = plan ? fieldCaption(plan, seconds) : baseCaption(focus!, seconds);
+        const caption = clip.event.fielding
+          ? liveCaption(clip.event, seconds)
+          : plan
+            ? fieldCaption(plan, seconds)
+            : baseCaption(focus!, seconds);
         if (callText.current.textContent !== caption) {
           callText.current.textContent = caption;
           callText.current.dataset.call = caption.startsWith('OUT')
@@ -370,22 +384,23 @@ export default function PitchScene({
             )}
           </div>
         )}
-        {!isolated && (groundPlay(clip?.event) || basePlan(clip?.event)?.focus) && (
-          <div
-            className={
-              'pointer-events-none absolute inset-x-0 top-11 flex sm:top-3 ' +
-              (camera === 'Baserunning'
-                ? 'justify-start pl-2 sm:justify-center sm:pl-0'
-                : 'justify-center')
-            }
-          >
+        {!isolated &&
+          (clip?.event.fielding || groundPlay(clip?.event) || basePlan(clip?.event)?.focus) && (
             <div
-              role="status"
-              ref={callText}
-              className="rounded-md bg-slate-950/90 px-3 py-1.5 text-xs font-bold tracking-wide text-white shadow-md empty:hidden data-[call=safe]:bg-emerald-700 data-[call=out]:bg-rose-700"
-            />
-          </div>
-        )}
+              className={
+                'pointer-events-none absolute inset-x-0 top-11 flex sm:top-3 ' +
+                (camera === 'Baserunning'
+                  ? 'justify-start pl-2 sm:justify-center sm:pl-0'
+                  : 'justify-center')
+              }
+            >
+              <div
+                role="status"
+                ref={callText}
+                className="rounded-md bg-slate-950/90 px-3 py-1.5 text-xs font-bold tracking-wide text-white shadow-md empty:hidden data-[call=safe]:bg-emerald-700 data-[call=out]:bg-rose-700"
+              />
+            </div>
+          )}
         {!isolated && clip?.event.result === 'Home run' && (
           <canvas
             ref={celebration}
@@ -447,14 +462,12 @@ export default function PitchScene({
             <span className="flex items-center gap-2">
               <span className="size-1.5 rounded-full bg-emerald-400" />
               {clip?.preview
-                ? 'Test · ' +
-                  (clip.event.scenario ?? clip.event.result) +
-                  (clip.replay ? ' · ½×' : '')
+                ? 'Test · ' + previewLabel(clip.event) + (clip.replay ? ' · ½×' : '')
                 : clip?.replay
                   ? 'Replay · ½×'
                   : (result?.result ??
                     (clip
-                      ? groundPlay(clip.event) || basePlan(clip.event)?.focus
+                      ? clip.event.fielding || groundPlay(clip.event) || basePlan(clip.event)?.focus
                         ? 'Live'
                         : 'Pitching…'
                       : 'Ready'))}
@@ -474,7 +487,8 @@ export default function PitchScene({
           <MobileTools label="Camera options">
             <OrbitButtons controls={controls} home={cameraHome} />
             <p className="mt-1 text-center">
-              Drag to rotate · Pinch to zoom{free ? ' · Two fingers to pan' : ''}
+              Drag to rotate · Pinch to zoom
+              {free ? ' · Two fingers to pan' : ''}
             </p>
           </MobileTools>
         )}
