@@ -16,6 +16,7 @@ export function ballRotation(
   motion: PitchingMotion,
   transfer?: Transfer | FieldPlay,
   received = true,
+  rate = flightRate(p),
 ) {
   const t = time - arrival(p);
   const struck = !!(p.flight || p.impact || p.call === 'Foul');
@@ -35,7 +36,7 @@ export function ballRotation(
     const elapsed =
       transfer?.pickup !== undefined
         ? Math.min(t, transfer.pickup) - end
-        : Math.min((t - end) * flightRate(p), duration);
+        : Math.min((t - end) * rate, duration);
     // Uncontrolled plays don't have a contact impulse. Estimate the spin
     // direction from spray and use an effective roll rate for grounders.
     const spray = ((f?.spray ?? 0) * Math.PI) / 180;

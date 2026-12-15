@@ -1,3 +1,4 @@
+import { getNoHitAlert } from '../utils/appData';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import DatePicker from 'react-datepicker';
@@ -15,7 +16,7 @@ import NationalBroadcastIcons from '../components/NationalBroadcastIcons';
 import { SegmentedControl, SwipeableCarousel, LoadingSpinner } from '../components/ui';
 import { LeagueLevelPicker } from '../components/LeagueLevelPicker';
 import { LEAGUE_LEVEL_BY_VALUE, LEAGUE_LEVEL_STORAGE_KEY, LEAGUE_LEVEL_VALUES } from '../constants/leagueLevels.js';
-const MIN_DATE = new Date('2024-03-01');
+const MIN_DATE = new Date(2024, 2, 1);
 const WINDOW_PAST = 60;
 const FUTURE_DAYS = 180;
 const LIVE_SCORES_POLL_MS = 10_000;
@@ -530,7 +531,7 @@ export default function Scores() {
     }
 
     const inflight = fetchInflightRef.current.get(cacheKey);
-    if (!force && inflight) return inflight;
+    if (inflight) return inflight;
 
     setLoadingDates((prev) => new Set(prev).add(cacheKey));
     const request = (async () => {
@@ -575,16 +576,16 @@ export default function Scores() {
   }, [dates, getLeagueDateKey, selectedLeague.sportQuery]);
 
   const prefetchAroundIndex = useCallback((index, { ahead = 0, behind = 0 } = {}) => {
-    const span = 4;
+    const span = 1;
     for (let offset = -span; offset <= span; offset += 1) {
       const i = index + offset;
       if (i >= 0 && i < dates.length) fetchGamesForDate(dates[i]);
     }
-    for (let extra = 1; extra <= ahead; extra += 1) {
+    for (let extra = 1; extra <= Math.min(ahead, 1); extra += 1) {
       const i = index + span + extra;
       if (i < dates.length) fetchGamesForDate(dates[i]);
     }
-    for (let extra = 1; extra <= behind; extra += 1) {
+    for (let extra = 1; extra <= Math.min(behind, 1); extra += 1) {
       const i = index - span - extra;
       if (i >= 0) fetchGamesForDate(dates[i]);
     }
@@ -686,8 +687,38 @@ export default function Scores() {
     setSelectedIndex(idx);
     setRenderIndex(idx);
     requestAnimationFrame(() => carouselRef.current?.scrollTo(idx, true));
-    prefetchAroundIndex(idx);
+    if (nextDates === dates) prefetchAroundIndex(idx);
   };
+
+  const [jump, setJump] = useState('');
+  const jumpController = useRef(null);
+  useEffect(() => {
+    setJump('');
+    return () => jumpController.current?.abort();
+  }, [selectedDate, scoreboardLeague]);
+
+  async function jumpToGames(direction) {
+    const controller = new AbortController();
+    jumpController.current = controller;
+    setJump('Searching…');
+    try {
+      const start = direction < 0 ? addDays(selectedDate, -180) : addDays(selectedDate, 1);
+      const end = direction < 0 ? addDays(selectedDate, -1) : addDays(selectedDate, 180);
+      const params = new URLSearchParams(selectedLeague.sportQuery);
+      params.set('startDate', getDateStr(start < MIN_DATE ? MIN_DATE : start));
+      params.set('endDate', getDateStr(end > maxDate ? maxDate : end));
+      params.set('fields', 'dates,date,totalGames');
+      const res = await fetch('https://statsapi.mlb.com/api/v1/schedule?' + params, {signal: controller.signal});
+      if (!res.ok) throw new Error();
+      const days = (await res.json()).dates?.filter(day => day.totalGames > 0);
+      if (controller.signal.aborted) return;
+      const day = days?.at(direction < 0 ? -1 : 0);
+      if (day) handleDatePick(new Date(day.date + 'T12:00:00'));
+      else setJump('No nearby games found in that direction.');
+    } catch {
+      if (!controller.signal.aborted) setJump('Could not load the schedule. Try again.');
+    }
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -1058,8 +1089,15 @@ export default function Scores() {
 
     if (!games?.length) {
       return (
-        <div className={`${sparseDayClass} flex items-center justify-center border border-dashed border-slate-700 rounded-3xl p-12 text-center text-slate-500`}>
+        <div className={`${sparseDayClass} flex flex-col gap-4 items-center justify-center border border-dashed border-slate-700 rounded-3xl p-6 text-center text-slate-400`}>
           No games scheduled for this date.
+          {isActive && <>
+            <div className="flex gap-3">
+              <button className="rounded-xl border border-slate-600 px-3 py-2" disabled={isAtMinDate || jump === 'Searching…'} onClick={() => jumpToGames(-1)}>Last games</button>
+              <button className="rounded-xl bg-accent-500 px-3 py-2 text-slate-950" disabled={isAtMaxDate || jump === 'Searching…'} onClick={() => jumpToGames(1)}>Next games</button>
+            </div>
+            <span role="status">{jump}</span>
+          </>}
         </div>
       );
     }
@@ -1498,69 +1536,6 @@ export default function Scores() {
     return { isLive, isFinal, isDelayed, isPostponed, detail };
   };
 
-  /**
-   * Batters reaching via BB + HBP (offense drawn vs opposing pitchers). From boxscore team batting.
-   */
-  const battingReachViaWalk = (game, offensiveSide) => {
-    const b = game.boxscore?.teams?.[offensiveSide]?.teamStats?.batting;
-    if (!b) return null;
-    const bb = Number(b.baseOnBalls ?? 0);
-    const hbp = Number(b.hitByPitch ?? 0);
-    return bb + hbp;
-  };
-
-  /**
-   * Perfect game watch: opposing lineup has 0 hits, 0 walks/HBP, and the fielding team has 0 errors.
-   * No-hitter watch: 0 hits but a walk/HBP or a defensive error already occurred.
-   *
-   * Home pitching vs away bats — use away hits/walks and **home** defensive errors (home fields vs away).
-   * Away pitching vs home bats — use home hits/walks and **away** defensive errors.
-   */
-  const getNoHitAlert = (game) => {
-    const ls = game.linescore;
-    if (!ls || game.status.abstractGameState !== 'Live') return null;
-    const inning = ls.currentInning || 0;
-    if (inning < 4) return null;
-
-    const awayHits = ls.teams?.away?.hits ?? 0;
-    const homeHits = ls.teams?.home?.hits ?? 0;
-    const awayDefErrors = ls.teams?.away?.errors ?? 0;
-    const homeDefErrors = ls.teams?.home?.errors ?? 0;
-
-    const awayReach = battingReachViaWalk(game, 'away');
-    const homeReach = battingReachViaWalk(game, 'home');
-
-    const alerts = [];
-
-    // Home club pitching — away offense hitless (walks/HBP = runners via “walk”; errors = home defense)
-    if (awayHits === 0) {
-      const pgEligible =
-        awayReach != null &&
-        awayReach === 0 &&
-        homeDefErrors === 0;
-      alerts.push({
-        side: 'home',
-        type: pgEligible ? 'PG' : 'NH',
-        label: pgEligible ? '✨ Perfect game watch' : 'No-hitter',
-      });
-    }
-
-    // Away club pitching — home offense hitless (errors = away defense)
-    if (homeHits === 0) {
-      const pgEligible =
-        homeReach != null &&
-        homeReach === 0 &&
-        awayDefErrors === 0;
-      alerts.push({
-        side: 'away',
-        type: pgEligible ? 'PG' : 'NH',
-        label: pgEligible ? '✨ Perfect game watch' : 'No-hitter',
-      });
-    }
-
-    return alerts.length > 0 ? alerts : null;
-  };
-
   return (
     <div className="max-w-7xl mx-auto  sm:px-6  sm:py-8">
       {/* Header */}
@@ -1583,7 +1558,7 @@ export default function Scores() {
       <div className="flex items-center justify-between mb-5 sm:mb-6  px-4 sm:px-0">
         <div className="flex items-center gap-x-2 sm:gap-x-3">
           <button
-            onClick={goToPrevDay}
+            aria-label="Previous day" onClick={goToPrevDay}
             disabled={isAtMinDate}
             className={`w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center border rounded-2xl transition-all active:scale-95 ${
               isAtMinDate
@@ -1602,13 +1577,13 @@ export default function Scores() {
               maxDate={maxDate}
               todayButton="Today"
               customInput={
-                <div className="flex items-center gap-x-2 bg-slate-900 border border-slate-700 hover:border-slate-600 rounded-2xl px-3 sm:px-4 py-2 cursor-pointer transition-all">
+                <button type="button" aria-label={`Choose date, ${formatDisplayDate(selectedDate)}`} className="flex items-center gap-x-2 bg-slate-900 border border-slate-700 hover:border-slate-600 rounded-2xl px-3 sm:px-4 py-2 cursor-pointer transition-all">
                   <i className={`fa-solid fa-calendar text-accent-400 text-sm`} />
                   <span className="text-white font-medium text-sm">
                     {formatDisplayDate(selectedDate)}
                   </span>
                   <i className="fa-solid fa-chevron-down text-xs text-slate-500" />
-                </div>
+                </button>
               }
               calendarClassName="react-datepicker-custom"
               popperClassName="react-datepicker-popper-custom"
@@ -1616,7 +1591,7 @@ export default function Scores() {
           </div>
 
           <button
-            onClick={goToNextDay}
+            aria-label="Next day" onClick={goToNextDay}
             disabled={isAtMaxDate}
             className={`w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center border rounded-2xl transition-all active:scale-95 ${
               isAtMaxDate

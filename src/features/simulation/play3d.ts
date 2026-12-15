@@ -89,7 +89,7 @@ export function batterPose(
     : p?.pad
       ? -0.86
       : p?.aim
-        ? relative + 0.25 * clamp(relative, -0.08, 0.08)
+        ? relative + ((p.aim.tempo ?? 1.25) - 1) * clamp(relative, -0.08, 0.08)
         : relative;
   const sign = left ? -1 : 1;
   const swing =
@@ -334,7 +334,8 @@ export function receive(
   const t = p ? time - arrival(p) : -2;
   const caught = p ? pocketTime(p) : 0;
   const reach = ease(-0.18, caught - 0.01, t) - (p?.flight ? ease(0.08, 0.35, t) : 0);
-  const call = ump && p?.call === 'Called strike' ? ease(0.1, 0.43, t) : 0;
+  const call =
+    ump && p?.call === 'Called strike' ? ease(0.1, 0.43, t) * (1 - ease(0.82, 1.37, t)) : 0;
   const glove = v(-0.15, 1.93, pocketDepth + 0.18);
   const squeeze = catchSqueeze(p, missed, t);
   if (p && !ump) {

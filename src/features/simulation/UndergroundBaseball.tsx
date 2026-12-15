@@ -1,6 +1,13 @@
+import { StadiumWorld } from './world';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlaskConical,
+  Tv,
+  Mountain,
+  Sun,
+  Moon,
+  Volume2,
+  VolumeX,
   FastForward,
   Gamepad2,
   LayoutGrid,
@@ -19,12 +26,27 @@ import HitterView from './HitterView';
 import PitcherView from './PitcherView';
 import { animated } from './baserunning';
 import { clipTiming } from './infield';
+import { decideSwing } from './autoBat';
+import { arrival, release } from './motion';
+import { motionTime } from './pitching';
+import { program, openingProgram, walkTime, callTime } from './presentation';
 import { pitchKey, previewMatchup } from './preview';
 import TestPlays from './TestPlays';
 import { fieldSummary } from './fielding';
+import { horizons, type Horizon } from './scenery';
+import { StadiumSound } from './stadiumSound';
+import { useLocalStorageState } from '../../hooks/useStorageState';
 import Tracking from './Tracking';
 import type { BatInput, Game, Report, Request, Settings, Team } from './types';
-import { Button, Card, Tabs, TabsContent, TabsList, TabsTrigger, cn } from './ui';
+import {
+  Button,
+  Card,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  cn,
+} from './ui';
 
 const views = [
   ['game', 'Game'],
@@ -55,7 +77,8 @@ const defaults: Settings = {
 };
 const input =
   'block w-full min-w-0 rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm font-medium dark:border-slate-700 dark:bg-slate-950';
-const label = 'block min-w-0 space-y-1 text-xs font-medium text-slate-500 dark:text-slate-400';
+const label =
+  'block min-w-0 space-y-1 text-xs font-medium text-slate-500 dark:text-slate-400';
 const text = 'text-slate-900 dark:text-slate-100';
 const controls = [
   ['temperature', 'Temperature (°F)', 0, 115, 1],
@@ -78,9 +101,17 @@ function Setup({
 }) {
   const [draft, setDraft] = useState(settings);
   const [revision, setRevision] = useState(0);
+  const [scorebug, setScorebug] = useLocalStorageState('game-scorebug', 'broadcast');
   const venue = teams[draft.park ?? draft.teams[1]];
-  function change(key: 'teams' | 'leadoff' | 'starters', side: number, value: number) {
-    const copy = { ...draft, [key]: draft[key].map((v, i) => (i === side ? value : v)) };
+  function change(
+    key: 'teams' | 'leadoff' | 'starters',
+    side: number,
+    value: number,
+  ) {
+    const copy = {
+      ...draft,
+      [key]: draft[key].map((v, i) => (i === side ? value : v)),
+    };
     if (key === 'teams') {
       copy.leadoff = draft.leadoff.map((v, i) => (i === side ? 0 : v));
       copy.starters = draft.starters.map((v, i) => (i === side ? 0 : v));
@@ -110,7 +141,11 @@ function Setup({
                   onChange={(e) => change('teams', i, +e.target.value)}
                 >
                   {teams.map((t, j) => (
-                    <option key={j} disabled={draft.teams[1 - i] === j} value={j}>
+                    <option
+                      key={j}
+                      disabled={draft.teams[1 - i] === j}
+                      value={j}
+                    >
                       {t.name}
                     </option>
                   ))}
@@ -122,13 +157,18 @@ function Setup({
                   <select
                     aria-label={
                       (i === 0 ? 'Away ' : 'Home ') +
-                      (key === 'leadoff' ? 'leadoff hitter' : 'starting pitcher')
+                      (key === 'leadoff'
+                        ? 'leadoff hitter'
+                        : 'starting pitcher')
                     }
                     className={cn(input, text)}
                     value={draft[key][i]}
                     onChange={(e) => change(key, i, +e.target.value)}
                   >
-                    {(key === 'leadoff' ? teams[idx].bats : teams[idx].arms).map((person, j) => (
+                    {(key === 'leadoff'
+                      ? teams[idx].bats
+                      : teams[idx].arms
+                    ).map((person, j) => (
                       <option key={person.id} value={j}>
                         {person.name} · {person.hand}
                       </option>
@@ -155,8 +195,12 @@ function Setup({
                 });
               }}
             >
-              <option value="">Home team’s park · {teams[draft.teams[1]].venue}</option>
-              <option value="generic">Generic stadium · Home team dimensions</option>
+              <option value="">
+                Home team’s park · {teams[draft.teams[1]].venue}
+              </option>
+              <option value="generic">
+                Generic stadium · Home team dimensions
+              </option>
               {teams.map((team, index) => (
                 <option key={team.id} value={index}>
                   {team.code} · {team.venue}
@@ -170,8 +214,12 @@ function Setup({
           >
             {['LF', 'LCF', 'CF', 'RCF', 'RF'].map((position, index) => (
               <div key={position}>
-                <dt className="text-xs text-slate-500 dark:text-slate-400">{position}</dt>
-                <dd className="text-sm font-semibold">{venue.park[index]} ft</dd>
+                <dt className="text-xs text-slate-500 dark:text-slate-400">
+                  {position}
+                </dt>
+                <dd className="text-sm font-semibold">
+                  {venue.park[index]} ft
+                </dd>
               </div>
             ))}
           </dl>
@@ -211,13 +259,29 @@ function Setup({
           ))}
         </div>
         <p className="text-xs text-slate-500 dark:text-slate-400">
-          Reset draws a new seed and clears your swings. Reusing a seed reproduces automatic play.
+          Reset draws a new seed and clears your swings. Reusing a seed
+          reproduces automatic play.
         </p>
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <label className={label}>
+            Scorebug
+            <select
+              className={cn(input, text)}
+              value={scorebug === 'classic' ? 'classic' : 'broadcast'}
+              onChange={(e) => setScorebug(e.target.value)}
+            >
+              <option value="broadcast">Broadcast</option>
+              <option value="classic">Classic</option>
+            </select>
+          </label>
+        </div>
         <label className="flex items-center gap-2 text-sm">
           <input
             type="checkbox"
             checked={draft.extras_runner}
-            onChange={(e) => setDraft({ ...draft, extras_runner: e.target.checked })}
+            onChange={(e) =>
+              setDraft({ ...draft, extras_runner: e.target.checked })
+            }
           />
           Start extra innings with a runner on second
         </label>
@@ -254,8 +318,16 @@ function Scoreboard({ game, clubs }: { game: Game; clubs: Team[] }) {
               i === 1 ? 'col-start-3 sm:flex-row-reverse' : 'col-start-1',
             )}
           >
-            <TeamLogoImg teamId={team.id} className="h-10 w-10 object-contain sm:h-14 sm:w-14" />
-            <div className={cn('text-center', i === 1 ? 'sm:text-right' : 'sm:text-left')}>
+            <TeamLogoImg
+              teamId={team.id}
+              className="h-10 w-10 object-contain sm:h-14 sm:w-14"
+            />
+            <div
+              className={cn(
+                'text-center',
+                i === 1 ? 'sm:text-right' : 'sm:text-left',
+              )}
+            >
               <div className="text-[11px] uppercase tracking-wider text-slate-500">
                 {i === 0 ? 'Away' : 'Home'}
               </div>
@@ -276,25 +348,32 @@ function Scoreboard({ game, clubs }: { game: Game; clubs: Team[] }) {
         ))}
         <div className="col-start-2 row-start-1 flex w-28 flex-col items-center gap-1 sm:w-44">
           <strong className="text-sm">
-            {game.done ? 'Final' : (game.side ? 'Bottom ' : 'Top ') + game.inning}
+            {game.done
+              ? 'Final'
+              : (game.side ? 'Bottom ' : 'Top ') + game.inning}
           </strong>
           <div className="relative h-9 w-14">
             {game.bases.map((r, i) => (
               <span
                 key={i}
-                aria-label={['First', 'Second', 'Third'][i] + (r ? ' occupied' : ' empty')}
+                aria-label={
+                  ['First', 'Second', 'Third'][i] + (r ? ' occupied' : ' empty')
+                }
                 title={r ? clubs[game.side].bats[r.id].name : 'Empty'}
                 className={cn(
                   'absolute h-4 w-4 rotate-45 rounded-sm border',
                   ['right-1 top-5', 'left-5 top-1', 'left-1 top-5'][i],
-                  r ? 'border-amber-400 bg-amber-400' : 'border-slate-400 bg-slate-400/10',
+                  r
+                    ? 'border-amber-400 bg-amber-400'
+                    : 'border-slate-400 bg-slate-400/10',
                 )}
               />
             ))}
           </div>
           {!game.done && (
             <div className="text-xs tabular-nums">
-              {game.balls}–{game.strikes} · {game.outs} out{game.outs !== 1 ? 's' : ''}
+              {game.balls}–{game.strikes} · {game.outs} out
+              {game.outs !== 1 ? 's' : ''}
             </div>
           )}
         </div>
@@ -349,7 +428,9 @@ function Feed({ game, clubs }: { game: Game; clubs: Team[] }) {
               </span>
             </div>
             {e.changed && (
-              <p className="text-xs">Pitching change · {clubs[1 - e.side].arms[e.pitcher].name}</p>
+              <p className="text-xs">
+                Pitching change · {clubs[1 - e.side].arms[e.pitcher].name}
+              </p>
             )}
             <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               {clubs[e.side].bats[e.batter].name}
@@ -371,7 +452,9 @@ function Feed({ game, clubs }: { game: Game; clubs: Team[] }) {
       </ol>
       {!events.length && (
         <p className="py-8 text-center text-sm text-slate-500">
-          {game.steps ? 'Waiting for a completed play' : 'Throw a pitch to start the game'}
+          {game.steps
+            ? 'Waiting for a completed play'
+            : 'Throw a pitch to start the game'}
         </p>
       )}
     </Card>
@@ -388,13 +471,65 @@ export default function UndergroundBaseball() {
     inputs.current.push(input);
     setGame(next);
   }, []);
+  const [broadcast, setBroadcast] = useLocalStorageState(
+    'game-broadcast',
+    true,
+  );
+  const mode = useRef(broadcast);
+  mode.current = broadcast;
+  // Clip timestamps, decision deadlines and the between-pitch gap share a clock.
+  // Re-anchor at the current frame when changing speed, even during a worker probe.
+  const [playback] = useState(() => {
+    let anchor = performance.now(),
+      elapsed = 0,
+      rate = 1;
+    const now = () => elapsed + (performance.now() - anchor) * rate;
+    return {
+      now,
+      setRate(next: number) {
+        elapsed = now();
+        anchor = performance.now();
+        rate = next;
+      },
+    };
+  });
+  const [pace, setPace] = useState(1);
   const [clip, setClip] = useState<Clip>();
+  const arrived = useRef<Game | undefined>(undefined);
+  const finishChange = useCallback((finished: Clip) => {
+    if (!finished.preview) arrived.current = finished.game;
+    setClip((current) => (current === finished ? undefined : current));
+  }, []);
+  const flight = useRef<{
+    before: Game;
+    decide: (event: Clip['event']) => BatInput;
+    resolve: (input: BatInput) => void;
+    input?: BatInput;
+    start?: number;
+    extended: boolean;
+    skip?: boolean;
+  } | null>(null);
   const singleStep = useRef(false);
-  const preview = useRef<{ game: Game; replay: boolean } | null>(null);
+  const preview = useRef<{
+    game: Game;
+    replay: boolean;
+    side: number;
+    windup: boolean;
+    pitcherSide: boolean;
+  } | null>(null);
+  // Tests normally join the delivery late. Full windup starts on the first pose.
+  function testStart(replay: boolean, ceremony: boolean, windup: boolean) {
+    if (ceremony) return playback.now() + (replay ? 12400 : 6200);
+    const at = windup ? motionTime(0) : 1.05;
+    return playback.now() - (at * 1000) / (replay ? 0.5 : 1);
+  }
+  const [testSide, setTestSide] = useState(1);
   const [testing, setTesting] = useState(false);
   const [lastTest, setLastTest] = useState<Clip>();
   const [search, setSearch] = useState<'idle' | 'pending' | 'miss'>('idle');
-  const [reports, setReports] = useState<Partial<Record<'benchmark' | 'season', Report>>>({});
+  const [reports, setReports] = useState<
+    Partial<Record<'benchmark' | 'season', Report>>
+  >({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(true);
   const [live, setLive] = useState(false);
@@ -406,16 +541,21 @@ export default function UndergroundBaseball() {
   });
 
   useEffect(() => {
-    const engine = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    const engine = new Worker(new URL('./worker.ts', import.meta.url), {
+      type: 'module',
+    });
     worker.current = engine;
     const fail = (message: string) => {
       setSearch('idle');
       preview.current = null;
+      flight.current = null;
+      setClip(undefined);
       setError(message);
       setBusy(false);
       setLive(false);
     };
-    engine.onerror = () => fail('The simulation worker stopped. Reload to retry.');
+    engine.onerror = () =>
+      fail('The simulation worker stopped. Reload to retry.');
     engine.onmessage = ({ data }) => {
       if (data.error || data.result?.error) {
         fail(data.error || data.result.error);
@@ -431,15 +571,23 @@ export default function UndergroundBaseball() {
         preview.current = null;
         setSearch(request && !data.result ? 'miss' : 'idle');
         if (request && data.result) {
-          const { game, replay } = request;
-          const event = previewMatchup(game, data.result);
-          // Start near the end of the windup so repeated tests get to contact quickly.
+          const { game, replay, windup, pitcherSide } = request;
+          const event = previewMatchup(game, data.result, request.side);
           const test = {
             game,
             event,
             replay,
             preview: true,
-            start: performance.now() - (replay ? 2100 : 1050),
+            windupCamera: windup && pitcherSide,
+            show:
+              mode.current || event.scenario?.startsWith('Third out')
+                ? program(event)
+                : undefined,
+            start: testStart(
+              replay,
+              !!(mode.current && event.changed && !windup),
+              windup,
+            ),
           };
           setLastTest(test);
           setClip(test);
@@ -447,13 +595,70 @@ export default function UndergroundBaseball() {
       } else if (data.mode === 'game') {
         const next: Game = data.result;
         const event = next.events.at(-1);
+        const request = flight.current;
+
+        if (request?.skip && !request.input) {
+          // The user left during the pitch probe. Nothing has scored yet.
+          flight.current = null;
+          setBusy(false);
+          return;
+        }
+        if (request && event?.pitch && !request.input) {
+          if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+            request.input = request.decide(event);
+            request.resolve(request.input);
+            return;
+          }
+          // This message contains just the pitch, with the count untouched.
+          const intro =
+            request.extended &&
+            arrived.current !== request.before &&
+            request.before.events.at(-1)?.side !== event.side;
+          const start =
+            playback.now() +
+            1000 *
+              Math.max(
+                request.extended && event.changed ? callTime : 0,
+                intro ? walkTime : 0,
+              );
+          request.start = start;
+          setClip({
+            game: request.before,
+            event,
+            pending: 'delivery',
+            start,
+            replay: false,
+            intro,
+            show: intro ? openingProgram(event) : undefined,
+          });
+          setBusy(false);
+          return;
+        }
+        if (request?.input) inputs.current.push(request.input);
+        flight.current = null;
         if (
-          singleStep.current &&
+          (request || singleStep.current) &&
+          !request?.skip &&
           event &&
           animated(event) &&
           !window.matchMedia('(prefers-reduced-motion: reduce)').matches
         ) {
-          setClip({ game: next, event, start: performance.now(), replay: false });
+          const extended = request?.extended ?? mode.current;
+          const now = playback.now();
+          const start =
+            request?.start !== undefined && event.pitch
+              ? Math.max(
+                  request.start,
+                  now - 1000 * (arrival(event.pitch) - 0.04),
+                )
+              : now + (extended && event.changed ? 6200 : 0);
+          setClip({
+            game: next,
+            event,
+            show: extended ? program(event, next.done) : undefined,
+            start,
+            replay: false,
+          });
         } else {
           setClip(undefined);
           setGame(next);
@@ -473,27 +678,86 @@ export default function UndergroundBaseball() {
     singleStep.current = req.mode === 'game' && !!req.steps;
     setBusy(true);
     setError('');
-    worker.current?.postMessage(req.mode === 'game' ? { ...req, inputs: inputs.current } : req);
+    worker.current?.postMessage(
+      req.mode === 'game' ? { ...req, inputs: inputs.current } : req,
+    );
   }
   useEffect(() => {
-    if (!clip) return;
+    if (!clip || clip.change) return;
     const delay = (at: number) =>
-      Math.max(0, clip.start + (at * 1000) / clipRate(clip) - performance.now());
-    const timing = clipTiming(clip.event);
+      Math.max(0, clip.start + (at * 1000) / clipRate(clip) - playback.now()) /
+      pace;
+    if (clip.pending) {
+      const request = flight.current;
+      if (!request || request.skip) return;
+      const choose = clip.pending === 'delivery';
+      const timer = window.setTimeout(
+        () => {
+          if (flight.current !== request || request.skip) return;
+          if (choose) {
+            const input = request.decide(clip.event);
+            request.input = input;
+            const pitch = {
+              ...clip.event.pitch!,
+              aim: input.swing?.aim,
+              call: input.swing ? 'Swinging strike' : 'In flight',
+            };
+            setClip({
+              ...clip,
+              pending: 'swing',
+              event: { ...clip.event, pitch },
+            });
+          } else {
+            setBusy(true);
+            request.resolve(request.input!);
+          }
+        },
+        delay(choose ? release + 0.095 : arrival(clip.event.pitch!) - 0.04),
+      );
+      return () => clearTimeout(timer);
+    }
+    const timing = clip.show ?? clipTiming(clip.event);
     const reveal = clip.preview
       ? undefined
       : window.setTimeout(() => setGame(clip.game), delay(timing.reveal));
-    const finish = window.setTimeout(() => setClip(undefined), delay(timing.end));
+    const change =
+      clip.show &&
+      clip.event.outs >= 3 &&
+      (clip.preview
+        ? clip.event.scenario?.startsWith('Third out')
+        : !clip.replay &&
+          !clip.game.done &&
+          clip.event.side !== clip.game.side);
+    const finish = window.setTimeout(() => {
+      setClip((current) =>
+        current !== clip
+          ? current
+          : change
+            ? { ...clip, change: true }
+            : undefined,
+      );
+    }, delay(timing.end));
     return () => {
       window.clearTimeout(reveal);
       window.clearTimeout(finish);
     };
-  }, [clip]);
+  }, [clip, settings, teams, pace, playback]);
 
   function skipClip() {
+    if (!clip?.preview && !clip?.replay) stadium?.release(true);
     preview.current = null;
+    if (flight.current && !clip) flight.current.skip = true;
+    if (flight.current && clip?.pending) {
+      const request = flight.current;
+      request.skip = true;
+      if (!busy) {
+        request.input ??= request.decide(clip.event);
+        setBusy(true);
+        request.resolve(request.input);
+      }
+    }
     if (clip) {
-      if (!clip.preview) setGame(clip.game);
+      if (!clip.pending && !clip.preview) setGame(clip.game);
       setClip(undefined);
     }
   }
@@ -501,17 +765,49 @@ export default function UndergroundBaseball() {
   useEffect(() => {
     if (!live || busy || !game || game.done || clip) return;
     const timer = window.setTimeout(
-      () => send({ mode: 'game', settings, steps: game.steps + 1 }),
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 950 : 440,
+      () => {
+        flight.current = {
+          before: game,
+          decide: (event) =>
+            decideSwing(
+              settings.teams.map((i) => teams[i]),
+              game,
+              event,
+              settings.seed,
+            ),
+          resolve: (input) =>
+            worker.current?.postMessage({
+              mode: 'game',
+              settings,
+              steps: game.steps + 1,
+              inputs: [...inputs.current, input],
+            }),
+          extended:
+            mode.current &&
+            !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        };
+        setBusy(true);
+        worker.current?.postMessage({
+          mode: 'game',
+          settings,
+          steps: game.steps + 1,
+          inputs: [...inputs.current, { step: game.steps + 1, probe: true }],
+        });
+      },
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+        ? 950
+        : 440 / pace,
     );
     return () => window.clearTimeout(timer);
-  }, [live, busy, game, settings, clip]);
+  }, [live, busy, game, settings, clip, teams, pace]);
   function restart(next: Settings) {
     setLastTest(undefined);
     setSearch('idle');
     inputs.current = [];
+    flight.current = null;
     setClip(undefined);
-    if (next.teams.some((team, i) => team !== settings.teams[i])) setGame(undefined);
+    if (next.teams.some((team, i) => team !== settings.teams[i]))
+      setGame(undefined);
     setSettings(next);
     setSetup(false);
     setLive(false);
@@ -526,17 +822,55 @@ export default function UndergroundBaseball() {
   }
   const display = useSimulatorDisplay(tab, setup);
   const [rail, setRail] = useState<HTMLDivElement | null>(null);
-  const clubs = settings.teams.map((i) => teams[i]);
+  const clubs = useMemo(
+    () =>
+      settings.teams.map(
+        (i) => teams[i] && { ...teams[i], uniformSeed: settings.seed },
+      ),
+    [teams, settings.teams, settings.seed],
+  );
+  const stadium = useMemo(
+    () => (clubs.every(Boolean) ? new StadiumWorld(clubs) : undefined),
+    [clubs],
+  );
   const park = teams[settings.park ?? settings.teams[1]];
+  const [horizon, setHorizon] = useLocalStorageState(
+    'game-horizon',
+    horizons[0],
+  );
+  const [night, setNight] = useLocalStorageState('game-night', false);
+  // Replace the mixer if a development update replaces its class.
+  const sound = useMemo(() => new StadiumSound(), [StadiumSound]);
+  const [audible, setAudible] = useLocalStorageState('game-sound', true);
+  useEffect(() => {
+    document.addEventListener('visibilitychange', sound.visibility);
+    return () => {
+      document.removeEventListener('visibilitychange', sound.visibility);
+      sound.dispose();
+    };
+  }, [sound]);
+  const onField =
+    !!game && !setup && ['game', 'hitter', 'pitcher'].includes(tab);
+  useEffect(() => {
+    sound.setActive(audible && onField);
+  }, [sound, audible, onField]);
+  useEffect(() => () => sound.frame(), [sound, tab]);
   const venue = useMemo(
-    () => (settings.genericStadium && park ? { ...park, venue: 'Generic stadium' } : park),
-    [settings.genericStadium, park],
+    () =>
+      park && {
+        ...park,
+        venue: settings.genericStadium ? 'Generic stadium' : park.venue,
+        horizon,
+        night,
+      },
+    [settings.genericStadium, park, horizon, night],
   );
   const seasonParks =
     settings.park === null
       ? 'Each team hosts at its own park.'
       : `Every game is played at ${venue.venue}.`;
-  const disabled = busy || (clip?.game ?? game)?.done || live;
+  const disabled =
+    busy || !!clip?.pending || (clip?.game ?? game)?.done || live;
   const pitchButton = game && (
     <Button
       variant="outline"
@@ -550,6 +884,9 @@ export default function UndergroundBaseball() {
   return (
     <main
       ref={display.root}
+      onPointerDownCapture={audible ? sound.unlock : undefined}
+      onKeyDownCapture={audible ? sound.unlock : undefined}
+      onClickCapture={audible ? sound.unlock : undefined}
       data-expanded={display.expanded}
       className="sim-main mx-auto max-w-6xl px-3 py-4 tabular-nums sm:px-6 sm:py-6"
     >
@@ -573,12 +910,17 @@ export default function UndergroundBaseball() {
           </svg>
           <div>
             <h1 className="font-display text-2xl font-black italic leading-none tracking-tight sm:text-3xl">
-              Underground <span className="text-emerald-700 dark:text-emerald-400">Baseball</span>
+              Underground{' '}
+              <span className="text-emerald-700 dark:text-emerald-400">
+                Baseball
+              </span>
             </h1>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
               {venue?.venue ?? '2023 rosters'} · {settings.temperature}°F ·{' '}
               {settings.wind
-                ? Math.abs(settings.wind) + ' mph ' + (settings.wind > 0 ? 'out' : 'in')
+                ? Math.abs(settings.wind) +
+                  ' mph ' +
+                  (settings.wind > 0 ? 'out' : 'in')
                 : 'Calm'}
             </p>
           </div>
@@ -595,9 +937,16 @@ export default function UndergroundBaseball() {
         <RailTarget.Provider value={setup ? null : rail}>
           <Tabs className="sim-tabs" value={tab} onValueChange={switchView}>
             <div className="sim-rail flex items-center border-b border-slate-200 dark:border-slate-800">
-              <TabsList aria-label="Game views" className="min-w-0 flex-1 border-0">
+              <TabsList
+                aria-label="Game views"
+                className="min-w-0 flex-1 border-0"
+              >
                 {views.map(([value, label]) => (
-                  <TabsTrigger value={value} key={value} disabled={busy && value === 'hitter'}>
+                  <TabsTrigger
+                    value={value}
+                    key={value}
+                    disabled={busy && value === 'hitter'}
+                  >
                     {label}
                   </TabsTrigger>
                 ))}
@@ -614,13 +963,89 @@ export default function UndergroundBaseball() {
                   onChange={(e) => switchView(e.target.value)}
                 >
                   {views.map(([value, label]) => (
-                    <option key={value} disabled={busy && value === 'hitter'} value={value}>
+                    <option
+                      key={value}
+                      disabled={busy && value === 'hitter'}
+                      value={value}
+                    >
                       {label}
                     </option>
                   ))}
                 </select>
               </label>
               <div className="flex shrink-0 items-center gap-0.5 pl-1">
+                <label
+                  title={
+                    'Presentation · ' +
+                    (broadcast ? 'Broadcast' : 'Fast play') +
+                    ' · applies to the next play'
+                  }
+                  className={
+                    'sim-presentation relative flex h-10 shrink-0 items-center justify-center gap-1 rounded-lg px-2 text-xs font-semibold hover:bg-slate-500/20 focus-within:ring-2 ' +
+                    (broadcast ? 'text-emerald-500' : '')
+                  }
+                >
+                  <Tv size={17} />
+                  <span className="hidden xl:inline">
+                    {broadcast ? 'Broadcast' : 'Fast play'}
+                  </span>
+                  <select
+                    aria-label="Presentation"
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                    value={broadcast ? 'Broadcast' : 'Fast play'}
+                    onChange={(e) =>
+                      setBroadcast(e.target.value === 'Broadcast')
+                    }
+                  >
+                    <option>Fast play</option>
+                    <option>Broadcast</option>
+                  </select>
+                </label>
+                <Button
+                  variant="ghost"
+                  className="size-10 px-0"
+                  title={
+                    audible ? 'Mute stadium sounds' : 'Enable stadium sounds'
+                  }
+                  aria-label="Stadium sounds"
+                  aria-pressed={audible}
+                  onClick={() => {
+                    if (!audible) sound.unlock();
+                    setAudible(!audible);
+                  }}
+                >
+                  {audible ? <Volume2 size={17} /> : <VolumeX size={17} />}
+                </Button>
+                <label
+                  title={'Background · ' + horizon}
+                  className="relative grid size-10 place-items-center rounded-lg hover:bg-slate-500/20 focus-within:ring-2"
+                >
+                  <Mountain size={17} />
+                  <select
+                    aria-label="Stadium background"
+                    className="absolute inset-0 size-full cursor-pointer opacity-0"
+                    value={horizon}
+                    onChange={(e) => setHorizon(e.target.value as Horizon)}
+                  >
+                    {horizons.map((name) => (
+                      <option key={name}>{name}</option>
+                    ))}
+                  </select>
+                </label>
+                <Button
+                  variant="ghost"
+                  className="size-10 px-0"
+                  title={night ? 'Switch to day' : 'Switch to night'}
+                  aria-label="Night game"
+                  aria-pressed={night}
+                  onClick={() => setNight(!night)}
+                >
+                  {night ? (
+                    <Moon className="text-amber-300" size={17} />
+                  ) : (
+                    <Sun size={17} />
+                  )}
+                </Button>
                 <Button
                   variant="ghost"
                   className="size-10 shrink-0 px-0 sm:w-auto sm:px-2"
@@ -646,7 +1071,8 @@ export default function UndergroundBaseball() {
                   ref={setRail}
                   onClick={() => {
                     // The rail is also reachable while reading stats below the field.
-                    if (display.root.current) display.root.current.scrollTop = 0;
+                    if (display.root.current)
+                      display.root.current.scrollTop = 0;
                   }}
                 />
               </div>
@@ -665,18 +1091,22 @@ export default function UndergroundBaseball() {
             <TabsContent value="hitter">
               {!setup && !busy && (
                 <HitterView
+                  broadcast={broadcast}
+                  sound={sound}
                   game={game}
                   clubs={clubs}
                   venue={venue}
                   settings={settings}
                   inputs={inputs.current}
                   commit={commit}
-                  reset={() => restart({ ...settings, seed: freshSeed(settings.seed) })}
+                  reset={() =>
+                    restart({ ...settings, seed: freshSeed(settings.seed) })
+                  }
                 />
               )}
             </TabsContent>
             <TabsContent value="game" className="sim-game space-y-3">
-              <Scoreboard game={game} clubs={clubs} />
+              {/* <Scoreboard game={game} clubs={clubs} /> */}
               <div className="sim-game-actions flex flex-wrap items-center gap-2">
                 <Button
                   disabled={disabled || !!clip}
@@ -689,7 +1119,8 @@ export default function UndergroundBaseball() {
                 </Button>
                 {!display.expanded && pitchButton}
                 <label className="relative inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold focus-within:ring-2 focus-within:ring-emerald-500 has-[:disabled]:opacity-40 dark:border-slate-700">
-                  <FastForward size={16} /> Fast-forward <ChevronDown size={14} />
+                  <FastForward size={16} /> Fast-forward{' '}
+                  <ChevronDown size={14} />
                   <select
                     className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
                     aria-label="Fast-forward"
@@ -742,7 +1173,9 @@ export default function UndergroundBaseball() {
                 <Button
                   disabled={busy}
                   variant="ghost"
-                  onClick={() => restart({ ...settings, seed: freshSeed(settings.seed) })}
+                  onClick={() =>
+                    restart({ ...settings, seed: freshSeed(settings.seed) })
+                  }
                 >
                   <RotateCcw size={15} />
                   Reset
@@ -751,6 +1184,8 @@ export default function UndergroundBaseball() {
               {testing && (
                 <>
                   <TestPlays
+                    side={testSide}
+                    changeSide={setTestSide}
                     disabled={busy || live || (!!clip && !clip.preview)}
                     searching={search === 'pending'}
                     clearMessage={() => setSearch('idle')}
@@ -759,36 +1194,74 @@ export default function UndergroundBaseball() {
                       if (clip?.preview) skipClip();
                       setTesting(false);
                     }}
-                    generate={(query, replay) => {
+                    generate={(query, replay, windup, pitcherSide) => {
                       setSearch('pending');
-                      preview.current = { game, replay };
+                      preview.current = {
+                        game,
+                        replay,
+                        side: testSide,
+                        windup,
+                        pitcherSide,
+                      };
                       setClip(undefined);
                       send({
                         mode: 'preview',
-                        settings: { ...settings, seed: freshSeed(settings.seed) },
+                        settings: {
+                          ...settings,
+                          seed: freshSeed(settings.seed),
+                        },
                         query,
                         previous: lastTest && pitchKey(lastTest.event),
                       });
                     }}
-                    replay={(replay) => {
+                    replay={(replay, windup, pitcherSide) => {
                       setSearch('idle');
-                      if (lastTest)
-                        setClip({
-                          ...lastTest,
+                      if (!lastTest) return;
+                      const event = previewMatchup(
+                        game,
+                        lastTest.event,
+                        testSide,
+                      );
+                      setClip({
+                        ...lastTest,
+                        event,
+                        show:
+                          broadcast || event.scenario?.startsWith('Third out')
+                            ? program(event)
+                            : undefined,
+                        replay,
+                        windupCamera: windup && pitcherSide,
+                        start: testStart(
                           replay,
-                          start: performance.now() - (replay ? 2100 : 1050),
-                        });
+                          !!(mode.current && event.changed && !windup),
+                          windup,
+                        ),
+                      });
                     }}
                   />
                   {search === 'miss' && (
-                    <p role="alert" className="text-sm text-amber-700 dark:text-amber-300">
-                      No match in 320 simulated games. Try another sample or clear a filter.
+                    <p
+                      role="alert"
+                      className="text-sm text-amber-700 dark:text-amber-300"
+                    >
+                      No match in 320 simulated games. Try another sample or
+                      clear a filter.
                     </p>
                   )}
                 </>
               )}
               <div className="sim-game-scene grid items-start gap-3 lg:grid-cols-[2.05fr_1fr]">
                 <PitchScene
+                  auto={live}
+                  now={playback.now}
+                  pace={pace}
+                  changePace={(next) => {
+                    playback.setRate(next);
+                    setPace(next);
+                  }}
+                  world={stadium!}
+                  finishChange={finishChange}
+                  sound={sound}
                   action={display.expanded ? pitchButton : null}
                   game={game}
                   clubs={clubs}
@@ -798,7 +1271,13 @@ export default function UndergroundBaseball() {
                   skip={skipClip}
                   replay={() => {
                     const event = game.events.slice().reverse().find(animated);
-                    if (event) setClip({ game, event, start: performance.now(), replay: true });
+                    if (event)
+                      setClip({
+                        game,
+                        event,
+                        start: playback.now(),
+                        replay: true,
+                      });
                   }}
                 />
                 <Feed game={game} clubs={clubs} />
@@ -846,14 +1325,24 @@ export default function UndergroundBaseball() {
                       disabled={busy}
                       className="shrink-0"
                       onClick={() =>
-                        send(mode === 'season' ? { mode, settings } : { mode, settings, games })
+                        send(
+                          mode === 'season'
+                            ? { mode, settings }
+                            : { mode, settings, games },
+                        )
                       }
                     >
-                      {busy ? 'Simulating…' : mode === 'season' ? 'Run season' : 'Run benchmark'}
+                      {busy
+                        ? 'Simulating…'
+                        : mode === 'season'
+                          ? 'Run season'
+                          : 'Run benchmark'}
                     </Button>
                   </div>
                 </Card>
-                {reports[mode] && <Results report={reports[mode]} teams={teams} />}
+                {reports[mode] && (
+                  <Results report={reports[mode]} teams={teams} />
+                )}
               </TabsContent>
             ))}
           </Tabs>
@@ -868,7 +1357,10 @@ export default function UndergroundBaseball() {
             Simple Bat
           </a>{' '}
           by Blender3D ·{' '}
-          <a className="underline" href="https://creativecommons.org/licenses/by/4.0/">
+          <a
+            className="underline"
+            href="https://creativecommons.org/licenses/by/4.0/"
+          >
             CC BY 4.0
           </a>{' '}
           · Rescaled and converted for the game

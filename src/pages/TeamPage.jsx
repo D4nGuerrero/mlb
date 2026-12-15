@@ -3360,7 +3360,7 @@ function TeamPageContent({ teamId }) {
     const loadTeamInfo = async () => {
       try {
         const json = await fetchStatsApiJson(`/api/v1/teams/${teamId}`, {
-          query: { hydrate: 'division,league,venue,sport' },
+          query: { season, hydrate: 'division,league,venue,sport' },
           signal: controller.signal,
           ttl: 5 * 60_000,
           retries: 1,
@@ -3376,7 +3376,7 @@ function TeamPageContent({ teamId }) {
       cancelled = true;
       controller.abort();
     };
-  }, [teamId]);
+  }, [teamId, season]);
 
   useEffect(() => {
     let cancelled = false;

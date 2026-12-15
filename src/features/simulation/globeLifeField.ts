@@ -1,3 +1,4 @@
+import { cutImportedDugouts } from './dugout';
 import * as T from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { assetUrl } from '../../utils/baseUrl.js';
@@ -26,6 +27,7 @@ export function loadGlobeLifeField(scene: T.Scene, generic: T.Group, redraw: () 
       root.getObjectByName('Playing_Field')?.traverse((part) => {
         if (part instanceof T.Mesh) part.receiveShadow = true;
       });
+      cutImportedDugouts(root);
       stadium = root;
       scene.add(root);
       generic.visible = false;

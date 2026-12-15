@@ -72,6 +72,15 @@ export default function PlayDetailSheet({
   highlightedPitchKey = null,
   highlightedPitchNumber = null,
 }) {
+  const pitchRowRefs = useRef({});
+  useEffect(() => {
+    if (!selectedPlay || !highlightedPitchKey) return;
+    const node = pitchRowRefs.current[highlightedPitchKey];
+    if (!node) return;
+    const timer = setTimeout(() => node.scrollIntoView({ behavior: 'smooth', block: 'center' }), 180);
+    return () => clearTimeout(timer);
+  }, [highlightedPitchKey, selectedPlay]);
+
   if (!selectedPlay) return null;
 
   const play = selectedPlay;
@@ -104,16 +113,7 @@ export default function PlayDetailSheet({
   const batSide = play.matchup?.batSide?.code || 'R';
   const batterIsAway = play.about?.halfInning === 'top';
   const batterTeamId = batterIsAway ? away.id : home.id;
-  const pitchRowRefs = useRef({});
 
-  useEffect(() => {
-    if (!highlightedPitchKey) return;
-    const node = pitchRowRefs.current[highlightedPitchKey];
-    if (!node) return;
-    window.setTimeout(() => {
-      node.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 180);
-  }, [highlightedPitchKey]);
 
   return (
     <Modal

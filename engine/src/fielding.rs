@@ -46,6 +46,8 @@ pub struct Play {
     pub path: Vec<[f64; 4]>, // t,x,y,z, through first possession
     pub throws: Vec<Throw>,
     pub solo: bool,
+    // Seconds from plate crossing to the pitcher's foot on first.
+    pub cover_first: Option<f64>,
     pub call: f64,
     pub first: f64,
     pub bobble: bool,
@@ -75,8 +77,18 @@ impl Play {
                     )
                 });
         let range = distance(from, spot);
-        let flight = (range / (self.arm - (range - 110.).max(0.) * 0.09)).max(0.19);
-        let cover = if zone == 7 {
+        let flip = zone == 8 && range < 42.;
+        let ready = if flip && self.throws.is_empty() {
+            // A short underhand feed omits the full throwing-arm windup.
+            ready - 0.16
+        } else {
+            ready
+        };
+        let arm = if flip { 54. } else { self.arm };
+        let flight = (range / (arm - (range - 110.).max(0.) * 0.09)).max(0.19);
+        let cover = if zone == 8 {
+            self.cover_first.expect("pitcher is covering first")
+        } else if zone == 7 {
             0.
         } else {
             0.71 + distance(self.starts[zone], spot) / 26.
@@ -326,6 +338,7 @@ fn intercept(d: &Delivery, def: &Team, cfg: &Settings, rng: &mut Rng) -> Play {
             path,
             throws: vec![],
             solo: false,
+            cover_first: None,
             call: pickup,
             first: 0.,
             extra: [false; 3],
@@ -385,14 +398,22 @@ pub fn resolve(
         }
         return (call, 0, p);
     }
+    // Read a right-side grounder out of the delivery. Allow for planting,
+    // accelerating and bending the run up the line on the fair side.
+    if p.zone != 8 && p.spot()[0] > 0. && (p.zone < 4 || p.zone == 7) {
+        let turn = [D - 11., -D + 8.];
+        let run = distance(p.starts[8], turn) + distance(turn, BAGS[1]);
+        p.cover_first = Some(p.path[0][0] + 0.24 + 0.56 + run / ALIGNMENT[8].2);
+    }
     if p.zone < 4 || p.zone >= 7 {
         if let Some(s) = runners[0].filter(|_| outs < 2) {
             let cover = if p.zone <= 1 { 2 } else { 1 };
             let force = p.send(cover, 2, BAGS[2]);
             if force < touch(s, 1, 2) {
                 p.call = force;
-                if p.zone != 3 {
-                    p.call = p.send(3, 1, BAGS[1]);
+                if p.zone != 3 || p.cover_first.is_some() {
+                    let receiver = if p.zone == 3 { 8 } else { 3 };
+                    p.call = p.send(receiver, 1, BAGS[1]);
                     if p.call < p.first {
                         return ("Double play", 0, p);
                     }
@@ -402,10 +423,33 @@ pub fn resolve(
             p.throws.clear();
         }
         if p.zone == 3 {
-            p.solo = true;
-            p.call = p.pickup
-                + if p.style == "slide" { 1.05 } else { 0.36 }
-                + distance(p.spot(), BAGS[1]) / 22.;
+            let range = distance(p.spot(), BAGS[1]);
+            // The first baseman must gather, reverse his momentum if
+            // ranging away from first, and accelerate from the pickup.
+            let away = (range - distance(p.starts[3], BAGS[1])).clamp(0., 12.);
+            let speed = ALIGNMENT[3].2;
+            let ramp = 0.96;
+            let run = if range < 0.5 * speed * ramp {
+                (2. * range * ramp / speed).sqrt()
+            } else {
+                0.5 * ramp + range / speed
+            };
+            let gather = if p.style == "slide" { 0.97 } else { 0.29 };
+            let carry = p.pickup + gather + away * 0.022 + run;
+            // Keep the sure unassisted out near the bag. A stretched or
+            // ranging first baseman can feed the pitcher if that wins the race.
+            let feed = if p.cover_first.is_some() && range > 8. {
+                p.send(8, 1, BAGS[1])
+            } else {
+                f64::INFINITY
+            };
+            if carry <= feed + 0.08 {
+                p.throws.clear();
+                p.solo = true;
+                p.call = carry;
+            } else {
+                p.call = feed;
+            }
         } else {
             p.call = p.send(3, 1, BAGS[1]);
         }

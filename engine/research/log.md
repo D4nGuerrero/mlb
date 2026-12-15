@@ -148,3 +148,17 @@ The [hitting regression](../tests/hitting.mjs) repeats the seed 42 four-seam pit
 | 0.2× | 150 / 71 | 210 / 113 | 245 / 148 |
 
 These counts measure forgiveness on one pitch. Human timing, horizontal aim, other pitches and fielding will affect in-game outcomes. The checks also compare clock progression at 30, 60 and 144 Hz, simulated controller flicks and checks, and replay of inputs that change difficulty between pitches.
+
+## Live Auto-play
+
+The goal was to generate contact from an individual bat sweep without choosing the play outcome first. We kept the pitch sampler and introduced a pitch-only query, then replayed the same pitch with the batter's response. Each test game verifies that the release and resolved pitch agree on location and speed, that a probe leaves the count and score unchanged, that a foul or fair ball has an impact and that the saved inputs reproduce the final game.
+
+We applied a smooth speed adjustment above 106 mph to the outgoing velocity vector, approaching 122.9 mph. [MLB's Statcast leaderboard article](https://www.mlb.com/news/speediest-plays-in-statcast-history) informed this modeling choice. The ceiling is empirical. Flight and replay use the resulting velocity. With a 0.72 ft width parameter for barrel restitution, nine exploratory games averaged 93.7 mph on fair contact. Narrowing it to 0.44 ft yielded 90.0 mph over six games but only one homer. A lower aim point can help an accurate swing get under the ball. We tried three combinations on the same five seeds, 117–121.
+
+| Aim below center (ft) | Vertical error factor (ft) | Base tempo | Mean EV (mph) | HR |
+| --- | --- | --- | --- | --- |
+| 0.109 | 0.255 | 1.036 | 88.74 | 1 |
+| 0.099 | 0.228 | 1.048 | 90.86 | 1 |
+| 0.120 | 0.241 | 1.044 | 90.26 | 7 |
+
+We selected the last combination for the larger share of airborne hard contact. Each trial changes multiple inputs, so we cannot isolate the effect of aim. On ten fresh seeds (144–153), 2,684 pitches produced 495 fouls, 510 fair contacts, 154 strikeouts, 62 walks, five home runs and 48 runs. Mean fair EV was 89.24 mph (historical reference 88.71), with a peak of 118.86 mph. Each five-game batch had at least 144 distinct foul directions rounded to whole degrees. These are small samples. Run scoring and home runs remain low, and replay consistency does not establish statistical validity. Inspect launch angles, spin, carry and fielding conversion on a larger split before using this mode for projections.

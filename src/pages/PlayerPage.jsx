@@ -398,7 +398,7 @@ const GAME_LOG_PITCH_GLOSSARY = [
 
 function formatBornWithAge(playerInfo) {
   if (!playerInfo?.birthDate) return '—';
-  const formatted = new Date(playerInfo.birthDate).toLocaleDateString('en-US', {
+  const formatted = new Date(playerInfo.birthDate.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
     year: 'numeric',
@@ -406,7 +406,7 @@ function formatBornWithAge(playerInfo) {
   if (playerInfo.currentAge != null) {
     return `${formatted} (${playerInfo.currentAge})`;
   }
-  const born = new Date(playerInfo.birthDate);
+  const born = new Date(playerInfo.birthDate.slice(0, 10) + 'T12:00:00');
   const today = new Date();
   let age = today.getFullYear() - born.getFullYear();
   const monthDiff = today.getMonth() - born.getMonth();
@@ -689,7 +689,7 @@ function PlayerRosterStatus({ rosterEntries, player }) {
     : null;
   const badgeCls = statusMeta?.className ?? '';
   const statusDate = entry?.statusDate
-    ? new Date(entry.statusDate).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+    ? new Date(entry.statusDate.slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
     : null;
 
   return (

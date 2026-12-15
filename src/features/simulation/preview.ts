@@ -1,3 +1,4 @@
+import { noDoubt } from './motion.ts';
 import type { Game, Play, Settings } from './types';
 
 export const testPlays = [
@@ -44,6 +45,7 @@ export const situations = {
     'Double',
     'Triple',
     'Home run',
+    'No-doubt home run',
     'Groundout',
     'Flyout',
     'Lineout',
@@ -63,6 +65,8 @@ export const situations = {
     '6–3 groundout',
     '4–3 groundout',
     '3U groundout',
+    '3–1 groundout',
+    '3–6–1 double play',
   ],
   Running: [
     'Play at home',
@@ -73,7 +77,17 @@ export const situations = {
     'Stolen base',
     'Caught stealing',
   ],
-  Pitch: ['Any pitch', 'Foul', 'Swinging strike', 'Called strike', 'Ball'],
+  Pitch: [
+    'Any pitch',
+    'Around the horn',
+    'Third out · Strikeout with RISP',
+    'Third out · Fielding play',
+    'Pitching change',
+    'Foul',
+    'Swinging strike',
+    'Called strike',
+    'Ball',
+  ],
 } as const;
 export type Situation = (typeof situations)[keyof typeof situations][number];
 export const fielders = ['3B', 'SS', '2B', '1B', 'LF', 'CF', 'RF', 'C', 'P'];
@@ -120,10 +134,31 @@ function matchesSearch(e: Play, q: PlaySearch) {
     if (q.bases === 'Scoring position' && !runners.some((r) => r.from >= 2)) return false;
   }
   switch (q.situation) {
+    case 'Third out · Strikeout with RISP':
+      return (
+        e.outs === 3 && e.result === 'Strikeout' && !e.running && e.paths.some((r) => r.from >= 2)
+      );
+    case 'Third out · Fielding play':
+      return e.outs === 3 && !!e.fielding;
+    case 'Around the horn':
+      return (
+        e.result === 'Strikeout' && !e.running && e.outs < 3 && !e.paths.some((r) => r.from > 0)
+      );
+    case 'Pitching change':
+      return e.changed;
     case 'Any pitch':
       return true;
     case 'Any ball in play':
       return !!f;
+    case '3–1 groundout':
+      return e.result === 'Groundout' && e.fielding?.zone === 3 && e.fielding.throws[0]?.zone === 8;
+    case '3–6–1 double play':
+      return (
+        e.result === 'Double play' &&
+        e.fielding?.zone === 3 &&
+        e.fielding.throws[0]?.zone === 1 &&
+        e.fielding.throws[1]?.zone === 8
+      );
     case 'Any fielding play':
       return !!e.fielding;
     case 'Play at home':
@@ -132,6 +167,8 @@ function matchesSearch(e: Play, q: PlaySearch) {
         e.fielding?.throws.at(-1)?.bag === 4 &&
         e.paths.some((r) => r.to === 4 && (q.situation === 'Play at home' || !r.out))
       );
+    case 'No-doubt home run':
+      return noDoubt(p);
     case 'Lineout':
       return e.result === 'Lineout';
     case 'Ball':
@@ -198,6 +235,7 @@ function matchesScenario(e: Play, test: TestPlay) {
   if (play) {
     if (test === 'Infield single') return !play.air && (play.zone < 4 || play.zone >= 7);
     if (test === 'Close out') return play.first > play.call && play.first - play.call < 0.15;
+    if (test === '3U groundout') return play.zone === 3 && play.solo;
     if (test in groundouts) return play.zone === groundouts[test as keyof typeof groundouts];
   }
   if (!f || f.angle >= 7 || f.spray < -23 || f.spray > -4) return false;
@@ -223,14 +261,24 @@ export function examplePlay(
   throw new Error('No ' + result.toLowerCase() + ' found in the sample games at these settings.');
 }
 
-export function previewMatchup(game: Game, sample: Play): Play {
-  const { side, sides } = game;
-  const batter = sides[side].order[sides[side].current];
+export function previewMatchup(game: Game, sample: Play, side = game.side): Play {
+  const { sides } = game;
+  const { order, current } = sides[side];
+  const batter = order[current];
+  // A saved scenario can come from a different lineup. Use the preceding
+  // hitters on this card so a runner never duplicates the batter or on-deck hitter.
+  const runners = sample.paths.filter((r) => r.from > 0).sort((a, b) => a.from - b.from);
   return {
     ...sample,
     side,
     batter,
-    paths: sample.paths.map((r) => (r.from === 0 ? { ...r, id: batter } : r)),
+    paths: sample.paths.map((r) => ({
+      ...r,
+      id:
+        r.from === 0
+          ? batter
+          : order[(current + order.length - 1 - runners.indexOf(r)) % order.length],
+    })),
     pitcher: sides[1 - side].pitcher,
   };
 }

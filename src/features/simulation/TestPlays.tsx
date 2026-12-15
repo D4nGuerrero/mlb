@@ -23,6 +23,8 @@ function summary(event: Play) {
 }
 
 export default function TestPlays({
+  side,
+  changeSide,
   disabled,
   searching,
   clearMessage,
@@ -31,17 +33,21 @@ export default function TestPlays({
   replay,
   close,
 }: {
+  side: number;
+  changeSide: (side: number) => void;
   disabled: boolean;
   searching: boolean;
   clearMessage: () => void;
   last?: Play;
-  generate: (query: PlaySearch, slow: boolean) => void;
-  replay: (slow: boolean) => void;
+  generate: (query: PlaySearch, slow: boolean, windup: boolean, pitcherSide: boolean) => void;
+  replay: (slow: boolean, windup: boolean, pitcherSide: boolean) => void;
   close: () => void;
 }) {
   const [group, setGroup] = useState<Group>('Contact');
   const [query, setQuery] = useState<PlaySearch>({ situation: 'Any ball in play' });
   const [slow, setSlow] = useState(false);
+  const [windup, setWindup] = useState(false);
+  const [pitcherSide, setPitcherSide] = useState(false);
   function choose(next: Group) {
     clearMessage();
     setGroup(next);
@@ -141,10 +147,32 @@ export default function TestPlays({
         )}
       </fieldset>
       <div className="flex flex-wrap items-center gap-2">
-        <Button disabled={disabled} onClick={() => generate(query, slow)}>
+        <div
+          role="group"
+          aria-label="Batting team"
+          className="flex items-center gap-1 text-xs font-semibold"
+        >
+          <span className="mr-1">Batting</span>
+          {['Away', 'Home'].map((label, i) => (
+            <Button
+              key={label}
+              disabled={disabled}
+              aria-pressed={side === i}
+              variant={side === i ? 'default' : 'outline'}
+              onClick={() => changeSide(i)}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        <Button disabled={disabled} onClick={() => generate(query, slow, windup, pitcherSide)}>
           <Shuffle size={15} /> {searching ? 'Finding play…' : 'New play'}
         </Button>
-        <Button variant="outline" disabled={disabled || !last} onClick={() => replay(slow)}>
+        <Button
+          variant="outline"
+          disabled={disabled || !last}
+          onClick={() => replay(slow, windup, pitcherSide)}
+        >
           <RotateCcw size={15} /> Replay last
         </Button>
         <label className="flex min-h-10 items-center gap-2 text-xs font-semibold">
@@ -156,6 +184,26 @@ export default function TestPlays({
           />{' '}
           Half speed
         </label>
+        <label className="flex min-h-10 items-center gap-2 text-xs font-semibold">
+          <input
+            type="checkbox"
+            className="size-4 accent-emerald-600"
+            checked={windup}
+            onChange={(e) => setWindup(e.target.checked)}
+          />{' '}
+          Full windup
+        </label>
+        {windup && (
+          <label className="flex min-h-10 items-center gap-2 text-xs font-semibold">
+            <input
+              type="checkbox"
+              className="size-4 accent-emerald-600"
+              checked={pitcherSide}
+              onChange={(e) => setPitcherSide(e.target.checked)}
+            />{' '}
+            Pitcher side, then broadcast
+          </label>
+        )}
         <Button
           variant="ghost"
           className="ml-auto px-2 text-xs"

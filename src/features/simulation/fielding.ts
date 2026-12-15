@@ -126,6 +126,31 @@ function gather(p: Pose, at: number, t: number, leg?: FieldThrow) {
   const follow = ease(leg.release, leg.release + 0.32, t);
   const across = side(face);
   p.gloveClose = 1 - cock;
+  // Flip a short 3–1 underhand instead of winding up for a full throw.
+  if (leg.zone === 8 && p.hip.distanceTo(firstBase) < 42) {
+    const [arm] = shouldersOf(p);
+    const low = arm
+      .clone()
+      .addScaledVector(face, -0.48)
+      .add(v(0, -1.76, 0));
+    low.lerp(
+      arm
+        .clone()
+        .addScaledVector(face, 1.63)
+        .add(v(0, -0.83, 0)),
+      fire,
+    );
+    low.y += 1.04 * follow;
+    p.hands[0].lerp(low, cock);
+    p.elbows[0].lerp(
+      arm
+        .clone()
+        .addScaledVector(face, fire - 0.54)
+        .add(v(0, -0.89, 0)),
+      cock,
+    );
+    return limitReach(p);
+  }
   p.yaw += -0.93 * cock + 1.18 * fire;
   const [arm, glove] = shouldersOf(p);
   const hand = arm.clone().addScaledVector(face, -1.15).addScaledVector(across, -0.67);
@@ -265,6 +290,42 @@ function fielder(f: FieldPlay, t: number) {
   return gather(p, f.pickup, t, next);
 }
 
+// Bend up the fair side of the line, finishing parallel to the runner.
+// Use the engine's arrival even if the throw is delayed by a bobble.
+function coverRoute(f: FieldPlay, set: V, t: number) {
+  const from = point(f.starts[8]);
+  const start = f.path[0][0] + 0.24;
+  const end = f.cover_first!;
+  const run = route(from, set, start, end, t);
+  const u = clamp(run.distance / from.distanceTo(set));
+  const bend = v(-4, 0, 9);
+  run.point.addScaledVector(bend, u ** 3 * (1 - u) * 4);
+  run.direction
+    .copy(set)
+    .sub(from)
+    .addScaledVector(bend, 4 * u * u * (3 - 4 * u))
+    .normalize();
+  return run;
+}
+
+// When the first baseman stays home, peel off and return to the mound.
+export function backupFirst(f: FieldPlay, t: number) {
+  if (!f.cover_first || f.throws.some((leg) => leg.zone === 8)) return;
+  const stop = Math.min(1.96, Math.max(1.15, f.pickup + 0.14));
+  const at = point(f.starts[8]);
+  const turn = at.clone().lerp(firstBase, (stop - 0.72) * 0.31);
+  const walk = t < stop ? route(at, turn, 0.24, stop, t) : route(turn, at, stop, stop + 2.1, t);
+  const look = facing(
+    turn.clone().sub(at),
+    at.clone().sub(turn),
+    ease(stop - 0.23, stop + 0.32, t),
+  );
+  const pose = body(walk.point, look, 2.68, 0.38, 0.52);
+  steps(pose, walk);
+  pose.look = yaw(firstBase.clone().sub(walk.point));
+  return { pose, blend: ease(0.18, 0.61, t) * (1 - ease(stop + 1.85, stop + 2.55, t)) };
+}
+
 function receiver(f: FieldPlay, i: number, t: number) {
   const leg = f.throws[i],
     next = f.throws[i + 1];
@@ -273,7 +334,10 @@ function receiver(f: FieldPlay, i: number, t: number) {
     toward = from.sub(bag).normalize();
   const start = point(f.starts[leg.zone]);
   const set = bag.clone().addScaledVector(toward, 0.79).addScaledVector(side(toward), -0.37);
-  const walk = route(start, set, 0.24, leg.caught - 0.21, t);
+  const walk =
+    leg.zone === 8 && f.cover_first
+      ? coverRoute(f, set, t)
+      : route(start, set, 0.24, leg.caught - 0.21, t);
   const plant = ease(leg.caught - 0.43, leg.caught - 0.06, t);
   const turn = next ? ease(leg.caught, next.release - 0.2, t) : 0;
   const approachFace = facing(
@@ -282,7 +346,10 @@ function receiver(f: FieldPlay, i: number, t: number) {
     ease(leg.caught - 0.71, leg.caught - 0.19, t),
   );
   const face = next ? facing(approachFace, point(next.spot).sub(bag), turn) : approachFace;
-  const stretch = leg.bag === 1 ? plant * (1 - ease(leg.caught + 0.11, leg.caught + 0.6, t)) : 0;
+  const stretch =
+    leg.bag === 1 && leg.zone !== 8
+      ? plant * (1 - ease(leg.caught + 0.11, leg.caught + 0.6, t))
+      : 0;
   const swipe =
     leg.bag === 4
       ? ease(leg.caught, leg.caught + 0.16, t) * (1 - ease(leg.caught + 0.49, leg.caught + 0.94, t))

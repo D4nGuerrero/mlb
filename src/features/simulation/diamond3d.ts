@@ -1,3 +1,6 @@
+import { perimeter, stations, penSection } from './stadiumMap.ts';
+import type { Member } from './roster.ts';
+import { dugoutPoint, turf } from './dugout.ts';
 import * as T from 'three';
 import { fieldingGlove } from './glove.ts';
 import { box, plateWidth } from './homePlate.ts';
@@ -54,7 +57,95 @@ export function models() {
     m.scale.set(w, h, 1);
     return m;
   }
-  return { mesh, oval, block, tube, span, panel, paint };
+  const badges = new Map<number, T.Texture>();
+  function badge(team: Team) {
+    if (!badges.has(team.id)) {
+      const tex = texture(256, 256, (c) => {
+        c.font = '900 128px system-ui';
+        c.textAlign = 'center';
+        c.fillStyle = '#fff';
+        c.fillText(team.code, 128, 178, 249);
+      });
+      badges.set(team.id, tex);
+      const img = new Image(256, 256);
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const c = (tex.image as HTMLCanvasElement).getContext('2d')!;
+        c.clearRect(0, 0, 256, 256);
+        c.drawImage(img, 0, 0, 256, 256);
+        tex.needsUpdate = true;
+      };
+      img.src = 'https://www.mlbstatic.com/team-logos/team-cap-on-dark/' + team.id + '.svg';
+    }
+    return badges.get(team.id)!;
+  }
+  // Wrap the print around the torso so the digits stay on the shirt in profile.
+  const backs = new Map<string, T.PlaneGeometry>();
+  function lettering(
+    parent: T.Group,
+    at: V,
+    ink: string,
+    cut: 'kit' | 'bench' | 'field' = 'bench',
+  ) {
+    const tex = texture(256, 256, () => {});
+    if (!backs.has(cut)) {
+      const geo = new T.PlaneGeometry(1, 1.32, 24, 14);
+      const attr = geo.getAttribute('position');
+      const field = cut === 'field';
+      for (let i = 0; i < attr.count; i++) {
+        const y = attr.getY(i);
+        const curve = Math.sqrt(1 - ((y + (field ? 0.02 : 0.05)) / (field ? 1.31 : 1.14)) ** 2);
+        const r =
+          cut === 'kit' ? Math.min(0.77, 0.59 + (y + 0.266) * 0.24) : (field ? 0.77 : 0.76) * curve;
+        const angle = attr.getX(i) * 1.98;
+        const depth = cut === 'kit' ? r * 0.67 : curve * (field ? 0.58 : 0.49);
+        attr.setXYZ(i, (r + 0.012) * Math.sin(angle), y, (depth + 0.012) * Math.cos(angle));
+      }
+      backs.set(cut, geo);
+    }
+    const plate = mesh(
+      parent,
+      backs.get(cut)!,
+      new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
+      at,
+    );
+    plate.rotation.y = Math.PI;
+    let last: Member | undefined;
+    return (member?: Member) => {
+      if (last === member) return;
+      last = member;
+      const c = (tex.image as HTMLCanvasElement).getContext('2d')!;
+      c.clearRect(0, 0, 256, 256);
+      if (member) {
+        c.textAlign = 'center';
+        c.fillStyle = ink;
+        c.font = '900 40px Arial, sans-serif';
+        c.fillText(member.back, 128, 43, 248);
+        c.font = '900 217px Arial, sans-serif';
+        c.strokeStyle = ink;
+        c.lineJoin = 'round';
+        c.lineWidth = 4;
+        c.strokeText(member.number, 128, 229, 211);
+        c.fillText(member.number, 128, 229, 211);
+      }
+      tex.needsUpdate = true;
+    };
+  }
+  const roots = new Map<T.Group, { member: Member; kind: string; point?: V; angle: number }>();
+  function locate(group: T.Group, member: Member | undefined, kind: string, point?: V, angle = 0) {
+    if (!member) {
+      roots.delete(group);
+      return;
+    }
+    const link = roots.get(group);
+    if (link) {
+      link.member = member;
+      link.kind = kind;
+      link.point = point;
+      link.angle = angle;
+    } else roots.set(group, { member, kind, point, angle });
+  }
+  return { mesh, oval, block, tube, span, panel, paint, badge, lettering, locate, roots };
 }
 
 export function connect(m: T.Mesh, a: V, b: V) {
@@ -107,23 +198,23 @@ function fans(club: string) {
       c.ellipse(x, y, w, h, 0, 0, Math.PI * 2);
       c.fill();
     };
-    c.fillStyle = '#172b31';
-    c.fillRect(0, 0, 1536, 512);
+
     for (let row = 0; row < 6; row++) {
+      c.save();
+      c.beginPath();
+      c.rect(0, row * 84, 1536, 84);
+      c.clip();
       for (let i = 0; i < 24; i++) {
-        const x = i * 64 + 32 + rnd() * 9,
-          y = row * 84 + 38 + rnd() * 12;
-        c.fillStyle = '#34514c';
-        c.fillRect(i * 64 + 3, y + 2, 58, 78);
+        const x = i * 64 + 30 + rnd() * 4,
+          y = row * 84 + 33 + rnd() * 7;
         if (rnd() < 0.12 || i === 5) continue;
         const shirt = shirts[Math.floor(rnd() * shirts.length)];
         const face = rnd() > 0.42 ? '#dda681' : '#9f6752';
-        oval(x, y + 62, 30, 40, shirt);
+        oval(x, y + 57, 28, 36, shirt);
         oval(x, y, 16, 23, '#382929');
         oval(x, y + 6, 15, 18, face);
         for (const d of [-1, 1]) {
           oval(x + d * 6, y + 5, 2, 2, '#2e2025');
-          oval(x + d * 21, y + 63, 6, 15, face);
         }
         oval(x, y + 15, 5, 1, '#663526');
         if (rnd() < 0.68) {
@@ -131,10 +222,91 @@ function fans(club: string) {
           oval(x, y - 4, 21, 4, '#13273a');
         }
       }
-      c.fillStyle = '#151e2d88';
-      c.fillRect(0, row * 84 + 78, 1536, 7);
+      c.restore();
     }
   });
+}
+
+// Draw the fan in this seat and the one in the row below. Standing heads and
+// waving hands can overlap the row behind them without moving the seats.
+function animateFans(
+  material: T.Material,
+  clock: T.IUniform<number>,
+  cheer: T.IUniform<V>,
+  section: number,
+  bearing: number,
+  frontRow?: T.IUniform<number>,
+) {
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.fanTime = clock;
+    shader.uniforms.reaction = cheer;
+    shader.uniforms.fanSection = { value: section };
+    shader.uniforms.bearing = { value: bearing };
+    shader.uniforms.earlyRise = frontRow ?? { value: 0 };
+    shader.fragmentShader =
+      `
+      uniform float fanTime, fanSection, bearing, earlyRise;
+      uniform vec3 reaction; // flight fraction, seconds since landing, spray angle
+    ` +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+      vec2 scale = vec2(1536., -512.);
+      vec2 pixels = vMapUv * scale + vec2(0., 512.);
+      vec2 cell = vec2(64., 84.);
+      vec2 seat = floor(pixels / cell);
+      vec2 local = pixels - seat * cell;
+      vec2 dx = dFdx(vMapUv), dy = dFdy(vMapUv);
+      float edge = min(local.x, 64. - local.x);
+      vec3 crowd = edge > 3. && local.y < 78. ? vec3(.034,.082,.072) : vec3(.009,.024,.03);
+      float nearby = 1. - smoothstep(.06, 1.4, abs(bearing - reaction.z));
+      for (int row = 0; row < 2; ++row) {
+        if (seat.y >= 6. || (row == 1 && reaction.x < .24 && earlyRise == 0.)) break;
+        float seed = fract(dot(seat, vec2(.754877, .56984)) + fanSection);
+        float phase = fract(seed * 31.37);
+        float t = fanTime * (.78 + seed * .85) + phase * 6.283185;
+        float start = .24 + .28 * (1. - nearby) + .23 * seed;
+        float stand = smoothstep(start, start + .19, reaction.x)
+                    * (1. - smoothstep(3.8 + seed, 4.9 + seed, reaction.y));
+        if (seat.y == 5. && (seat.x == 10. || seat.x == 17.)) {
+          float instant = smoothstep(seat.x == 10. ? .02 : .28, 1., earlyRise);
+          stand = max(stand, instant);
+        }
+        float age = max(0., reaction.y - .23 * phase - .23 * (1. - nearby));
+        float joy = smoothstep(0., .21, age) * (1. - smoothstep(2.6, 3.8, age));
+        float bounce = max(0., sin(age * (10. + 4. * seed))) * joy;
+        float shift = smoothstep(.25, .96, sin(.67 * t + phase * 6.283185));
+        float lean = (1.3 + 4.3 * shift) * sin(t);
+        float nod = (1.2 + 2.5 * shift) * sin(2.35 * t + phase * 6.283185);
+        vec2 head = vec2(lean, nod - stand * (28. + 8. * phase) - bounce * (12. + 11. * seed));
+        vec2 body = local - head;
+        body.x += lean * smoothstep(40., 78., body.y);
+        vec2 origin = seat * cell;
+        vec2 uv = (origin + clamp(body, vec2(2.), vec2(62., 76.)) - vec2(0.,512.)) / scale;
+        vec4 fan = textureGrad(map, uv, dx, dy);
+        if (body.y > 0. && body.x > 1. && body.x < 63.)
+          crowd = mix(crowd, fan.rgb, fan.a);
+        // Rotate each forearm from the shoulders into a V, with a small wave.
+        vec2 arm = vec2(abs(body.x - 32.), body.y);
+        vec2 shoulder = vec2(17., 61.);
+        float idleLift = .22 * smoothstep(.92, 1., sin(.55 * t + phase * 6.283185));
+        float raise = mix(idleLift, 1., joy);
+        vec2 hand = mix(vec2(21., 74.), vec2(26. + 2. * sin(t * 6.), 1.), raise);
+        vec2 segment = hand - shoulder;
+        float along = clamp(dot(arm - shoulder, segment) / dot(segment, segment), 0., 1.);
+        float dist = length(arm - shoulder - along * segment);
+        if (dist < 5.5) {
+          vec2 skinUv = (origin + vec2(32., 44.) - vec2(0.,512.)) / scale;
+          vec4 skin = textureGrad(map, skinUv, dx, dy);
+          crowd = mix(crowd, skin.rgb, skin.a * (1. - smoothstep(3., 5.5, dist)));
+        }
+        seat.y += 1.;
+        local.y -= cell.y;
+      }
+      diffuseColor.rgb *= crowd;
+    `,
+      );
+  };
 }
 
 function backstop(venue: string) {
@@ -200,13 +372,21 @@ export function ballShadow(scene: T.Scene) {
 }
 
 // World coordinates are feet. Home is the origin, center field is -Z, first base is +X.
-export function ballpark(scene: T.Scene, m: Model, venue: Team, generic: T.Object3D = scene) {
+export function ballpark(
+  scene: T.Scene,
+  m: Model,
+  venue: Team,
+  generic: T.Object3D = scene,
+  clock = { value: 0 },
+  cheer = { value: v(0, -10, 0) },
+  earlyFans = { value: 0 },
+) {
   const grass = surface(true);
   grass.wrapS = grass.wrapT = T.RepeatWrapping;
   grass.repeat.set(12, 12);
   const field = m.mesh(
     generic,
-    new T.PlaneGeometry(1140, 1140),
+    turf(),
     new T.MeshLambertMaterial({ map: grass, color: '#e7e7e7' }),
     v(0, -0.04, -170),
   );
@@ -300,15 +480,18 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team, generic: T.Objec
     return rows.get(repeats)!;
   };
   const sign = backstop(venue.venue);
-  function section(a: V, b: V, isHome = false) {
+  let sectionIndex = 0;
+  function section(a: V, b: V, isHome = false, dugout = false) {
     const center = a.clone().lerp(b, 0.5);
     const length = a.distanceTo(b);
     const group = new T.Group();
     generic.add(group);
     group.position.copy(center);
     group.rotation.y = Math.atan2(a.z - b.z, b.x - a.x);
-    const h = isHome ? 4.6 : 10;
-    m.block(group, '#143e3d', v(0, h / 2, 0), length + 0.3, h, 0.65);
+    const h = isHome ? 4.6 : dugout ? 5.1 : 10;
+    // A lintel over the dugout leaves the two clubhouse tunnels open.
+    const bottom = dugout ? 3.9 : 0;
+    m.block(group, '#143e3d', v(0, (h + bottom) / 2, 0), length + 0.3, h - bottom, 0.65);
     if (isHome) {
       m.panel(group, sign, v(0, h / 2, -0.37), length, h).rotation.y = Math.PI;
     } else {
@@ -318,52 +501,45 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team, generic: T.Objec
         m.block(group, '#092a29', v(0, h + 14, -0.65), length + 0.3, 28, 0.5);
     }
     const outward = isHome ? 1 : -1;
+    const pen = penSection(center);
+    const setback = pen ? 39 : 0;
+    if (pen) m.block(group, '#213c40', v(0, 5, -19.5), length + 9, 9.8, 39);
     for (const level of [0, 1, 2]) {
       const w = length + 10 + level * 10;
       const panel = m.panel(
         group,
         audience(w),
-        v(0, h + 8 + level * 20, outward * (6 + level * 9)),
+        v(0, h + 8 + level * 20, outward * (setback + 6 + level * 9)),
         w,
         20,
       );
       panel.rotation.x = outward * 0.53;
+      animateFans(
+        panel.material as T.Material,
+        clock,
+        cheer,
+        ++sectionIndex * 0.618034,
+        Math.atan2(center.x, -center.z),
+        isHome && level === 0 ? earlyFans : undefined,
+      );
       m.block(
         group,
         level ? '#23384c' : '#2c4845',
-        v(0, h + 18 + level * 20, outward * (11 + level * 9)),
+        v(0, h + 18 + level * 20, outward * (setback + 11 + level * 9)),
         length + 11 + level * 10,
         3.6,
         3.2,
       );
     }
   }
-  const wall: V[] = [v(-20, 0, 53), v(-87, 0, 43), v(-133, 0, 4)];
-  for (let i = 0; i <= 24; i++) {
-    const sector = i / 6,
-      j = Math.min(Math.floor(sector), 3),
-      angle = ((sector - 2) * Math.PI) / 8;
-    const radius = T.MathUtils.lerp(venue.park[j], venue.park[j + 1], sector - j);
-    wall.push(v(radius * Math.sin(angle), 0, -radius * Math.cos(angle)));
-  }
-  wall.push(v(133, 0, 4), v(87, 0, 43), v(20, 0, 53));
-  for (let i = 1; i < wall.length; i++) section(wall[i - 1], wall[i]);
+  const wall = perimeter(venue.park);
+  for (let i = 1; i < wall.length; i++)
+    section(wall[i - 1], wall[i], false, i === 2 || i === wall.length - 2);
   section(wall[0], wall.at(-1)!, true);
   // Approximate the first steps toward the ball from the seven fielding zones.
-  const zones = [
-    [-36, 103],
-    [-13, 131],
-    [13, 131],
-    [36, 103],
-    [-28, 289],
-    [0, 321],
-    [28, 289],
-  ];
-  const defenders = zones.map(([bearing, depth]) => {
-    const angle = (bearing * Math.PI) / 180;
+  const defenders = stations.map((start) => {
     const group = new T.Group();
     scene.add(group);
-    const start = v(depth * Math.sin(angle), 0, -depth * Math.cos(angle));
     const legs: T.Mesh[] = [],
       jersey: T.Mesh[] = [];
     for (const d of [-1, 1]) {
@@ -377,7 +553,8 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team, generic: T.Objec
     jersey.push(m.oval(group, '#ffffff', v(0, 3.6, 0), 0.77, 1.31, 0.58));
     m.oval(group, '#ad745a', v(0, 5.14, 0.3), 0.41, 0.54, 0.42);
     jersey.push(m.oval(group, '#ffffff', v(0, 5.51, 0.3), 0.45, 0.26, 0.48));
-    return { group, start, legs, jersey };
+    const surname = m.lettering(group, v(0, 3.62, 0), 'white', 'field');
+    return { group, start, legs, jersey, surname };
   });
   return (
     team: Team,
@@ -387,18 +564,23 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team, generic: T.Objec
     hidden = false,
     stealing = false,
     live?: import('./types').FieldPlay,
+    horn = false,
+    card: Member[] = [],
   ) => {
     const color = m.paint(getTeamColorPalette(team.id).primary);
     const angle = ((flight?.spray ?? 0) * Math.PI) / 180;
     const radius = flight && flight.angle < 9 ? 112 : (flight?.distance ?? 0);
     const point = v(radius * Math.sin(angle), 0, -radius * Math.cos(angle));
-    for (const [i, { group, start, legs, jersey }] of defenders.entries()) {
+    for (const [i, { group, start, legs, jersey, surname }] of defenders.entries()) {
       group.visible =
         !hidden &&
+        !(horn && i < 4) &&
         !(stealing && i === 2) &&
         (activeZone === undefined || (i !== activeZone && i !== 3)) &&
         (!live || (live.zone !== i && !live.throws.some((leg) => leg.zone === i)));
       if (!group.visible) continue;
+      surname(card[i]);
+      m.locate(group, card[i], 'field');
       for (const part of jersey) part.material = color;
       const alignment = live?.starts[i];
       const origin = alignment ? v(alignment[0], 0, alignment[1]) : start;
@@ -416,6 +598,10 @@ export function ballpark(scene: T.Scene, m: Model, venue: Team, generic: T.Objec
           live ? Math.min(distance, Math.max(0, gap - 19), i < 4 ? 15 : 60) : distance,
         );
       group.rotation.y = Math.atan2(direction.x, direction.z);
+      if (!flight) {
+        group.rotation.y += 0.047 * Math.sin(clock.value * 1.67 + i * 3);
+        group.scale.y = 0.996 + 0.008 * Math.sin(clock.value * 2.36 + i * 4);
+      }
       const stride = distance > 0 && distance < gap ? Math.sin(distance * 1.3) : 0;
       for (const [i, leg] of legs.entries()) {
         const d = i ? 1 : -1;

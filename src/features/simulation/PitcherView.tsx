@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useLocalStorageState } from '../../hooks/useStorageState';
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,12 +27,21 @@ export function usePitchOrbit(
   keyboard = true,
   focus?: () => Orbit['center'],
 ) {
-  const [orbit, set] = useState(home);
+  const [pose, set] = useState(home);
+  const [travel, setTravel] = useLocalStorageState('free-camera-travel', 1);
+  const [lift, setLift] = useLocalStorageState('free-camera-lift', 1);
+  const [marker, setMarker] = useLocalStorageState('free-camera-marker', true);
+  const orbit = useMemo(() => ({ ...pose, marker }), [pose, marker]);
+  const rates = useRef({ travel, lift });
+  rates.current = { travel, lift };
   const homeOrbit = useRef(home);
   homeOrbit.current = home;
   const getFocus = useRef(focus);
   getFocus.current = focus;
   function pan(dx: number, dy: number, forward: number) {
+    dx *= rates.current.travel;
+    forward *= rates.current.travel;
+    dy *= rates.current.lift;
     const point = getFocus.current?.();
     set((p) => {
       const [x, y, z] = p.center ?? point ?? [0, 2.5, 0];
@@ -41,7 +51,7 @@ export function usePitchOrbit(
         followBall: false,
         center: [
           clamp(x + dx * Math.cos(a) - forward * Math.sin(a), -380, 380),
-          clamp(y + dy, 0.12, 180),
+          clamp(y + dy, -3, 350),
           clamp(z - dx * Math.sin(a) - forward * Math.cos(a), -500, 85),
         ],
       };
@@ -55,8 +65,8 @@ export function usePitchOrbit(
   const move = (dx: number, dy: number) =>
     set((p) => ({
       ...p,
-      azimuth: (p.azimuth + dx) % 360,
-      elevation: clamp(p.elevation + dy, -5, 84),
+      azimuth: (p.azimuth + (p.seat ? -dx : dx)) % 360,
+      elevation: clamp(p.elevation + dy, p.seat ? -63 : -5, p.seat ? 54 : 84),
     }));
   useEffect(() => {
     const el = canvas.current;
@@ -195,7 +205,7 @@ export function usePitchOrbit(
       el.removeEventListener('keydown', keys);
     };
   }, [active, canvas, keyboard]);
-  return { orbit, set, move, zoom, follow };
+  return { orbit, set, move, zoom, follow, travel, setTravel, lift, setLift, setMarker, pan };
 }
 
 export function OrbitButtons({
@@ -207,40 +217,84 @@ export function OrbitButtons({
 }) {
   const { move, zoom, set } = controls;
   return (
-    <div
-      role="group"
-      aria-label="Camera controls"
-      className="flex items-center rounded-lg bg-slate-950/85 text-white shadow"
-    >
+    <div className="space-y-1">
+      <div
+        role="group"
+        aria-label="Camera controls"
+        className="flex items-center rounded-lg bg-slate-950/85 text-white shadow"
+      >
+        {home.free && (
+          <button
+            className="rounded-lg px-2 py-2 text-[11px] font-bold aria-pressed:bg-teal-600"
+            aria-pressed={!!controls.orbit.followBall}
+            onClick={controls.follow}
+            title="Follow ball (F)"
+          >
+            Follow ball
+          </button>
+        )}
+        {(
+          [
+            ['Rotate left', ArrowLeft, () => move(-15, 0)],
+            ['Rotate right', ArrowRight, () => move(15, 0)],
+            ['Zoom out', Minus, () => zoom(1 / 1.18)],
+            ['Zoom in', Plus, () => zoom(1.18)],
+            ['Reset camera', RotateCcw, () => set(home)],
+          ] as const
+        ).map(([label, Icon, action]) => (
+          <button
+            key={label}
+            className="rounded-lg p-2 hover:bg-slate-700 focus-visible:ring-2"
+            aria-label={label}
+            title={label}
+            onClick={action}
+          >
+            <Icon size={16} />
+          </button>
+        ))}
+      </div>
       {home.free && (
-        <button
-          className="rounded-lg px-2 py-2 text-[11px] font-bold aria-pressed:bg-teal-600"
-          aria-pressed={!!controls.orbit.followBall}
-          onClick={controls.follow}
-          title="Follow ball (F)"
-        >
-          Follow ball
-        </button>
+        <div className="flex flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-950/90 px-1 py-1 text-[11px] text-white">
+          {(['Move', 'Height'] as const).map((label) => (
+            <label key={label} className="flex items-center gap-1">
+              {label}
+              <select
+                aria-label={label + ' speed'}
+                className="rounded bg-slate-800 py-1.5"
+                value={label === 'Move' ? controls.travel : controls.lift}
+                onChange={(e) =>
+                  (label === 'Move' ? controls.setTravel : controls.setLift)(Number(e.target.value))
+                }
+              >
+                {[0.5, 1, 2, 4, 8].map((n) => (
+                  <option key={n} value={n}>
+                    {n}×
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          {[-1, 1].map((d) => (
+            <button
+              key={d}
+              aria-label={d > 0 ? 'Raise camera' : 'Lower camera'}
+              className="size-7 rounded bg-slate-800 text-sm"
+              onClick={() => controls.pan(0, d * 2, 0)}
+            >
+              {d > 0 ? '↑' : '↓'}
+            </button>
+          ))}
+          <label className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              aria-label="Ground circle"
+              checked={controls.orbit.marker}
+              onChange={(e) => controls.setMarker(e.target.checked)}
+            />{' '}
+            Circle
+          </label>
+        </div>
       )}
-      {(
-        [
-          ['Rotate left', ArrowLeft, () => move(-15, 0)],
-          ['Rotate right', ArrowRight, () => move(15, 0)],
-          ['Zoom out', Minus, () => zoom(1 / 1.18)],
-          ['Zoom in', Plus, () => zoom(1.18)],
-          ['Reset camera', RotateCcw, () => set(home)],
-        ] as const
-      ).map(([label, Icon, action]) => (
-        <button
-          key={label}
-          className="rounded-lg p-2 hover:bg-slate-700 focus-visible:ring-2"
-          aria-label={label}
-          title={label}
-          onClick={action}
-        >
-          <Icon size={16} />
-        </button>
-      ))}
     </div>
   );
 }
@@ -311,6 +365,7 @@ export default function PitcherView({
   useLayoutEffect(() => {
     renderer.current?.draw(1 - teamIndex, left, false, undefined, time, 'Pitcher only', motion, {
       ...controls.orbit,
+      pitcherName: arm.name,
       preview: { ...offering, x: 0, z: 2.5, call: 'Called strike', flight: null },
     });
   }, [controls.orbit, offering, time, left, teamIndex, motion, venue, away, home]);

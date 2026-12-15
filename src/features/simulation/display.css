@@ -28,6 +28,20 @@
 .sim-player {
   background: #020617;
 }
+/* Match the on-air frame, 392 × 246 at 1920 × 1080, with the
+   diamonds inside the bounds. Anchor to the canvas, even in fullscreen. */
+.sim-broadcast-score {
+  position: absolute;
+  right: 4.27%;
+  bottom: 3.24%;
+  width: 20.42%;
+  height: auto;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 35%));
+}
+.sim-viewport:has(.sim-broadcast-score) .sim-play-status {
+  max-width: 70%;
+}
 .sim-player .sim-lineup {
   background: #0f172a;
 }
@@ -420,8 +434,8 @@
     padding-top: 3px;
     border-top: 1px solid rgb(100 116 139 / 0.35);
   }
-  .sim-main[data-expanded='true'] .sim-rail :is(button, .sim-mode) {
-    height: clamp(33px, (100dvh - var(--sim-safe-y) - 22px) / 9, 44px);
+  .sim-main[data-expanded='true'] .sim-rail :is(button, .sim-mode, .sim-presentation, label) {
+    height: clamp(33px, (100dvh - var(--sim-safe-y) - 22px) / 10, 44px);
     min-height: 0;
   }
   .sim-main[data-expanded='true']
@@ -500,4 +514,8 @@
     gap: 0.5rem;
     padding-inline: 0;
   }
+}
+@media (orientation: landscape) and (max-height: 560px) {
+  .sim-main[data-expanded='true'] .sim-presentation span { display:none; }
+  .sim-main[data-expanded='true'] .sim-rail { overflow-y:auto; scrollbar-width:none; }
 }

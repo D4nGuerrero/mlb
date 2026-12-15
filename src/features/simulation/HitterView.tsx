@@ -12,6 +12,7 @@ import {
   StepBack,
   StepForward,
 } from 'lucide-react';
+import { StadiumWorld } from './world';
 import { createBroadcast, inspectOrbit } from './broadcast';
 import {
   arrival,
@@ -134,7 +135,11 @@ function flightMarks(
   };
 }
 
+import { broadcastLabel, program, type Program } from './presentation';
+
 interface Turn {
+  broadcast?: boolean;
+  show?: Program;
   timing?: TimingWindow | null;
   stick?: StickSwing;
   stamp?: number;
@@ -149,6 +154,8 @@ interface Turn {
   sample?: boolean;
 }
 interface Props {
+  broadcast: boolean;
+  sound: import('./stadiumSound').StadiumSound;
   game: Game;
   clubs: Team[];
   venue: Team;
@@ -245,6 +252,8 @@ function Feedback({
 }
 
 export default function HitterView({
+  sound,
+  broadcast,
   game,
   clubs,
   settings,
@@ -285,7 +294,7 @@ export default function HitterView({
   const fieldCall = useRef<HTMLSpanElement>(null);
   const [inPlay, setInPlay] = useState(false);
   const scoreboard = inPlay && turn ? turn.before : game;
-  const { side, southpaw, batsLeft, batter, pitcher } = matchup(
+  const { side, southpaw, batsLeft, batter, onDeck, pitcher } = matchup(
     clubs,
     turn?.before ?? game,
     active,
@@ -350,7 +359,7 @@ export default function HitterView({
   );
 
   useLayoutEffect(() => {
-    const engine = createBroadcast(field.current!, venue, [away, home]);
+    const engine = createBroadcast(field.current!, venue, [away, home], new StadiumWorld([away, home]));
     renderer.current = engine;
     setNoGL(!engine);
     return () => {
@@ -491,6 +500,7 @@ export default function HitterView({
       }
       setTurn({
         before: game,
+        broadcast,
         next,
         input,
         stick: input.pad ? newSwing(speed) : undefined,
@@ -502,7 +512,7 @@ export default function HitterView({
           speed,
           batter.id,
         ),
-        time: 0,
+        time: broadcast && next.events.at(-1)?.changed ? -6.2 : 0,
         pending: false,
         scored: false,
         replay: false,
@@ -516,6 +526,7 @@ export default function HitterView({
       !turn ||
       !p ||
       phase !== 'pitch' ||
+      turn.time < 0 ||
       turn.stick ||
       turn.pending ||
       turn.input.swing ||
@@ -770,6 +781,9 @@ export default function HitterView({
             if (playedBar.current)
               playedBar.current.style.width = `${((ms - min) / Math.max(1, max - min)) * 100}%`;
           }
+        } else if (turn.time < 0) {
+          // Ignore hitter input during the bullpen call.
+          turn.time += dt;
         } else if (turn.stick && !turn.scored && !turn.input.swing) {
           const stick = turn.stick;
           const end = plate + contactLimit(p);
@@ -814,6 +828,7 @@ export default function HitterView({
           turn.time >= plate + (p.impact?.time ?? contactLimit(p))
         ) {
           turn.scored = true;
+          if (turn.broadcast) turn.show = program(event!, turn.next.done);
           setInPlay(!!event?.fielding);
           commit(turn.next, turn.input);
           phaseSet('finish');
@@ -826,7 +841,10 @@ export default function HitterView({
           if (!turn.replay && elapsed >= event.fielding.call + 0.14)
             setInPlay(false);
         }
-        if (!inspect && turn.time >= clipTiming(event!).end) {
+        if (
+          !inspect &&
+          turn.time >= (turn.show?.end ?? clipTiming(event!).end)
+        ) {
           stop();
           return;
         }
@@ -835,6 +853,20 @@ export default function HitterView({
         turn?.stick && turn.pending && p
           ? Math.min(turn.time, arrival(p))
           : (turn?.time ?? 0);
+      // The worker replaces the tentative pitch when the swing resolves.
+      // Keep scrubbing silent and key playback to the resolved result.
+      const show = turn?.replay
+        ? undefined
+        : (turn?.show ??
+          (turn?.broadcast && t < 0 && event ? program(event) : undefined));
+      const shot = show?.frame(t, true);
+      const next = clubs[side].bats[onDeck];
+      if (shot && fieldCall.current && shot.shot !== 'live')
+        fieldCall.current.textContent =
+          broadcastLabel(shot.shot, next?.name) || event?.result || '';
+      if (turn?.scored)
+        sound.frame(turn.next, event, t, inspect, show, next?.id);
+      else sound.frame();
       if (turn || !id)
         engine!.draw(
           side,
@@ -852,8 +884,14 @@ export default function HitterView({
           usingPad,
           batter.id,
           difficulty,
+          onDeck,
+          show,
+          pitcher.name,
+          (turn?.before ?? game).sides,
+          turn?.scored && !turn.replay ? turn.next : undefined,
         );
-      if (turn?.replay) c!.clearRect(0, 0, 1440, 810);
+      if (turn?.replay || (shot && shot.shot !== 'live'))
+        c!.clearRect(0, 0, 1440, 810);
       else
         guide(
           c!,
@@ -877,6 +915,7 @@ export default function HitterView({
           p,
           t,
           window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+          show?.fence,
         );
       if ((turn && !inspect) || (!turn && usingPad))
         id = requestAnimationFrame(draw);
@@ -903,9 +942,11 @@ export default function HitterView({
     };
   }, [
     turn,
+    sound,
     game,
     side,
     batter.id,
+    onDeck,
     southpaw,
     batsLeft,
     away,
@@ -1194,12 +1235,10 @@ export default function HitterView({
           {canSkip && (
             <div className="sim-result pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 rounded-md bg-slate-950/85 px-3 py-1.5 text-xs font-bold">
               {turn?.sample ? 'Demo · ' : turn?.replay ? 'Replay · ' : ''}
-              {active?.fielding ? (
-                <span ref={fieldCall}>In play</span>
-              ) : (
-                active?.result
-              )}
-              {active?.pitch?.impact
+              <span ref={fieldCall}>
+                {active?.fielding ? 'In play' : active?.result}
+              </span>
+              {!turn?.show && active?.pitch?.impact
                 ? ' · ' + Math.round(active.pitch.impact.ev) + ' mph'
                 : ''}
             </div>

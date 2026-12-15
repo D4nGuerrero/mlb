@@ -8,14 +8,15 @@ export function drawHomeRun(
   pitch: Pitch,
   time: number,
   reduced: boolean,
+  fence = fenceTime(pitch),
 ) {
-  const t = time - fenceTime(pitch);
+  const t = time - fence;
   const { width, height } = c.canvas;
   c.clearRect(0, 0, width, height);
   if (!pitch.flight || t < 0 || t > 2.25) return;
   c.save();
   c.scale(width / 960, height / 540);
-  c.translate(480, 243);
+  c.translate(480, 108);
   c.globalAlpha = (reduced ? 1 : ease(0, 0.09, t)) * (1 - ease(1.85, 2.25, t));
   if (!reduced) {
     const spread = 1 - Math.exp(-3.8 * t);
@@ -43,7 +44,7 @@ export function drawHomeRun(
     }
   }
   const u = reduced ? 1 : clamp(t / 0.41);
-  const size = 1 + 2.7 * (u - 1) ** 3 + 1.7 * (u - 1) ** 2;
+  const size = 0.57 * (1 + 2.7 * (u - 1) ** 3 + 1.7 * (u - 1) ** 2);
   c.scale(size, size);
   c.rotate(-0.059);
   c.textAlign = 'center';

@@ -36,6 +36,15 @@ export default defineConfig({
   base,
   plugins: [
     react(),
+    // GitHub Pages serves this file at the requested URL on a cold deep link.
+    {
+      name: 'pages-route-fallback',
+      apply: 'build',
+      async closeBundle() {
+        const { copyFile } = await import('node:fs/promises')
+        await copyFile('dist/index.html', 'dist/404.html')
+      },
+    },
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',
@@ -73,11 +82,17 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff2,webmanifest,wasm}'],
+        globIgnores: ['pa/**'],
+        globPatterns: ['**/*.{js,css,html,ico,png,jpg,svg,woff2,webmanifest,wasm,mp3,wav}'],
         navigateFallback: 'index.html',
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         // Never offline-cache the rankings proxy or snapshot — always network.
         runtimeCaching: [
+          {
+            urlPattern: /\/pa\/\d+\.mp3$/,
+            handler: 'StaleWhileRevalidate',
+            options: { cacheName: 'park-pa', expiration: { maxEntries: 60 } },
+          },
           {
             urlPattern: /\/mlb-data-graph(?:\?|$)/,
             handler: 'NetworkOnly',

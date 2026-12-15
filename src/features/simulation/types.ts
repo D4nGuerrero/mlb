@@ -1,11 +1,19 @@
 import type { Difficulty } from './difficulty';
 
 export interface Person {
+  power?: number;
+  miss?: number;
+  pull?: number;
+  loft?: number;
+  swing?: [number, number];
   id: number;
   name: string;
   hand: string;
 }
 export interface Team {
+  uniformSeed?: number;
+  horizon?: import('./scenery').Horizon;
+  night?: boolean;
   id: number;
   name: string;
   code: string;
@@ -43,6 +51,7 @@ export interface Flight {
 export type Vec3 = [number, number, number];
 export type StickKey = [clock: number, pose: number, x: number, y: number, tilt: number];
 export interface Aim {
+  tempo?: number;
   track?: StickKey[];
   checked?: boolean;
   tilt?: number;
@@ -52,6 +61,7 @@ export interface Aim {
   rate?: number;
 }
 export interface BatInput {
+  probe?: boolean;
   directional?: boolean;
   difficulty?: Difficulty;
   pad?: boolean;
@@ -105,6 +115,7 @@ export interface FieldThrow {
   caught: number;
 }
 export interface FieldPlay {
+  cover_first?: number | null;
   starts: [number, number][];
   zone: number;
   reaction: number;

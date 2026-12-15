@@ -1,5 +1,7 @@
 // Run with node --experimental-strip-types engine/tests/animation.mjs on Node 22.
 import assert from 'node:assert/strict';
+import { buildClub, deployment } from '../../src/features/simulation/roster.ts';
+import { gearRoute, Preparation } from '../../src/features/simulation/onDeck.ts';
 import './pitching.mjs';
 import './seager.mjs';
 import { checkClearance } from './gloves.mjs';
@@ -8,6 +10,15 @@ import { armJoints, armLength, torsoRotation } from '../../src/features/simulati
 import { v } from '../../src/features/simulation/diamond3d.ts';
 import { watchPlay } from '../../src/features/simulation/plateUmpire.ts';
 import { liveBall } from '../../src/features/simulation/fielding.ts';
+import { returnFrame, trackFromPlate } from '../../src/features/simulation/between.ts';
+import { program, openingProgram, walkTime } from '../../src/features/simulation/presentation.ts';
+import { noDoubt, pocketTime, foulPoint } from '../../src/features/simulation/motion.ts';
+import { throwGlove } from '../../src/features/simulation/gloveThrow.ts';
+import { returnToBench, walkToPlate, leaveBox } from '../../src/features/simulation/walk.ts';
+import { runningAnimations } from '../../src/features/simulation/baserunning.ts';
+import { turf, dugoutPoint } from '../../src/features/simulation/dugout.ts';
+import { Mesh, MeshBasicMaterial, Raycaster } from 'three';
+import { soundCues } from '../../src/features/simulation/soundCues.ts';
 import {
   examplePlay,
   playResult,
@@ -34,7 +45,9 @@ import {
   endTime,
   flightRate,
   flightDuration,
+  driveReaction,
   fenceTime,
+  seatsTime,
   flightTime,
   matchup,
   pitchPosition,
@@ -67,6 +80,68 @@ function run(request) {
   );
 }
 const teams = run({ mode: 'rosters' });
+let fallback = 0;
+for (const team of teams) {
+  const club = buildClub(team, 42);
+  const again = buildClub(team, 42);
+  const known = new Set([...club.members.values()].filter((p) => !p.assigned).map((p) => p.number));
+  for (const person of club.members.values()) {
+    assert.match(person.number, /^\d{1,2}$/);
+    assert.equal(person.number, again.members.get(person.id).number);
+    if (person.assigned) {
+      assert(!known.has(person.number));
+      known.add(person.number);
+      fallback++;
+    }
+  }
+  assert(club.call && club.answer && club.manager && club.bases.every(Boolean));
+  if (team.id === 140) assert.equal(club.members.get(608369).number, '5');
+  if (team.id === 147) assert.equal(club.members.get(592450).number, '99');
+  for (const [i, pitcher] of club.arms.entries()) {
+    const order = club.defaultOrder.slice();
+    if (i > 8) order[0] = i;
+    const side = { order, pitchers: club.arms.map((_, j) => ({ pitches: j < i ? 5 : 0 })) };
+    for (const batting of [false, true]) {
+      const active = [order[0], order[8], order[7]].map((k) => club.bats[k].id);
+      const a = deployment(club, side, batting, pitcher, active, order[1]);
+      if (!batting) assert.equal(a.field.size, 9);
+      else assert.equal(a.preparing.id, club.bats[order[1]].id);
+      const ids = [
+        ...a.field,
+        ...[...a.bench, ...a.rail, ...a.pen, club.call, club.answer, ...club.receivers].map(
+          (p) => p.id,
+        ),
+      ];
+      assert.equal(ids.length, new Set(ids).size, team.code + ' duplicated a person');
+      assert.deepEqual(new Set(ids), new Set(club.members.keys()));
+      assert(!a.pen.includes(pitcher));
+    }
+  }
+}
+for (const d of [-1, 1])
+  for (const i of [0, 6, 12]) {
+    const route = gearRoute(i, d, 1234 + i);
+    const prep = new Preparation(route, 13);
+    assert(!prep.advance(13.25));
+    const old = prep.distance;
+    prep.advance(13.25);
+    assert.equal(prep.distance, old);
+    assert(!route.sample(route.pickup).wearing);
+    assert(route.sample(route.carry).wearing);
+    assert(route.route(route.stairs).y < 0);
+    assert(Math.abs(route.route(route.outside).y) < 0.01);
+    for (let x = 0; x < route.length; x += 0.1) {
+      const frame = route.sample(x);
+      assert(Number.isFinite(frame.pose.hip.length() + frame.hat.length() + frame.held.length()));
+    }
+    assert(prep.advance(45));
+    assert(route.route(prep.distance).distanceTo(route.circle) < 0.01);
+  }
+console.log(
+  'Verified 30 club rosters, unique assignments, gear pickup, stairs and ' +
+    fallback +
+    ' fallback numbers.',
+);
 const hands = new Set();
 const calls = new Set();
 let count = 0,
@@ -267,6 +342,211 @@ for (const result of testPlays) {
   }
   if (result === 'Home run') {
     const at = fenceTime(pitch);
+    const seats = seatsTime(pitch);
+    assert.equal(driveReaction(pitch, arrival(pitch) - 0.01), 0);
+    assert.equal(driveReaction(pitch, arrival(pitch) + 0.4), 1);
+    assert.equal(driveReaction(pitch, arrival(pitch) + 2), 0);
+    assert.equal(driveReaction({ ...pitch, flight: null }, arrival(pitch) + 0.4), 0);
+    const home = previewMatchup(live, sample, 1);
+    const away = previewMatchup(live, sample, 0);
+    assert.equal(home.batter, live.sides[1].order[live.sides[1].current]);
+    assert.equal(away.pitcher, live.sides[1].pitcher);
+    const cues = soundCues(home);
+    assert.deepEqual(
+      cues.map((c) => c.name),
+      [cues[0].name, 'clutchHR', 'clutchSustain'],
+    );
+    assert.deepEqual(soundCues(away), [cues[0]]);
+    assert.equal(cues[0].time, arrival(pitch));
+    assert(cues[1].time > cues[0].time && cues[1].time < seats);
+    assert.equal(cues[2].time, seats);
+    const touch = cues[2].until - arrival(pitch);
+    assert(progress(focus, touch - 0.01).d < 360 && progress(focus, touch + 0.01).d >= 360);
+    const sounds = (p) => soundCues({ ...home, pitch: p });
+    const early = sounds({ ...pitch, impact: { time: -0.04, ev: 48 } });
+    assert.equal(early[0].time, arrival(pitch) - 0.04);
+    assert(early[0].gain < cues[0].gain);
+    const miss = { ...pitch, flight: null, call: 'Swinging strike' };
+    const strike = {
+      ...home,
+      paths: [],
+      pitch: miss,
+      outs: 1,
+      runs: 0,
+      running: '',
+      result: 'Strikeout',
+      changed: true,
+    };
+    const introduction = openingProgram(strike);
+    assert.equal(introduction.frame(-walkTime, true).shot, 'phone');
+    assert.equal(introduction.frame(-2.5, true).shot, 'bullpen');
+    assert(introduction.frame(-2.5, true).approach > 0.5);
+    assert.equal(introduction.frame(-1.5, true).shot, 'walkup');
+    assert.equal(openingProgram({ ...strike, changed: false }).frame(-5, true).shot, 'walkup');
+    assert.equal(introduction.frame(-0.01, true).approach, 1);
+    assert.equal(introduction.frame(0, true).shot, 'live');
+    assert.equal(introduction.toss, undefined);
+    const dirt = { ...miss, impact: { point: [0, 2, 0], velocity: [40, -40, 10] } };
+    assert(foulPoint(dirt, 0.1, false)[1] > foulPoint(dirt, 0.05, false)[1]);
+    assert(foulPoint(dirt, 1, true)[0] < 40);
+    const around = program(strike);
+    assert.equal(around.frame(-4, true).shot, 'phone');
+    assert.equal(around.frame(-2, true).shot, 'bullpen');
+    assert.equal(around.frame(arrival(miss) + 0.8, true).shot, 'toss');
+    assert.equal(around.toss.legs.length, 5);
+    const plate = arrival(miss);
+    const legs = around.toss.legs;
+    const during = (i) => plate + (legs[i].release + legs[i].caught) / 2;
+    assert(around.announce < plate + legs[0].caught);
+    assert.equal(around.frame(during(0), true).shot, 'toss');
+    assert.equal(around.frame(during(2), true).shot, 'walkup');
+    assert.equal(around.frame(during(4), true).shot, 'receive');
+    assert(around.end >= plate + around.toss.end);
+    assert(around.end < plate + around.toss.end + 1);
+    assert.equal(around.frame(around.end, true).approach, 1);
+    let lastApproach = 0;
+    for (const i of legs.keys()) {
+      const time = during(i);
+      const picture = around.frame(time, true);
+      assert.equal(picture.picture, time);
+      assert.equal(picture.approach, around.frame(time, false).approach);
+      assert(picture.approach > lastApproach);
+      assert(returnFrame(around.toss, miss, time - plate, false, false).air);
+      lastApproach = picture.approach;
+    }
+    const award = program({
+      ...strike,
+      result: 'Walk',
+      pitch: { ...miss, call: 'Ball' },
+      paths: [{ id: 0, from: 0, to: 1, out: false, speed: 27 }],
+    });
+    assert(award.frame(plate + 1.5, true).approach > 0);
+    assert(award.announce < plate + award.toss.end);
+    assert(award.end < plate + 8);
+    const thirdOut = program({ ...strike, outs: 3 });
+    assert.equal(thirdOut.frame(thirdOut.end, true).approach, -1);
+    assert.equal(
+      program({ ...strike, paths: [{ id: 2, from: 1, to: 1, out: false, speed: 28 }] }).toss.legs
+        .length,
+      1,
+    );
+    assert.equal(program({ ...strike, result: 'Ball' }).toss.legs.length, 1);
+    assert.equal(program({ ...strike, outs: 3 }).toss, undefined);
+    assert.equal(program({ ...strike, running: 'Wild pitch' }).toss, undefined);
+    for (const left of [false, true]) {
+      const catcher = receive(miss, arrival(miss), left, false, false);
+      trackFromPlate(catcher, 2, v(30, 3, -70));
+      assert(catcher.hip.y > 2.5 && catcher.hip.x < -1.9);
+      const retired = batterPose(miss, arrival(miss) + 1, left, false);
+      leaveBox(retired, 6, left, 1);
+      assert(retired.pose.hip.x > 10);
+      assert(Math.abs(retired.axis.length() - 1) < 1e-5);
+      const frame = (t) => returnFrame(around.toss, miss, t, !left, left);
+      const reset = frame(around.end - plate);
+      assert(reset.catcher.hip.y < 1.3);
+      assert(reset.ball.distanceTo(reset.pitcher.hands[left ? 0 : 1].clone().add(rubber)) < 0.001);
+      const called = { ...miss, call: 'Called strike' };
+      const armAt = (t) => receive(called, plate + t, left, true, false).hands[0].y;
+      assert(armAt(0.55) > armAt(2) + 1.8);
+      for (const leg of around.toss.legs) {
+        for (const time of [leg.release, leg.caught])
+          assert(frame(time - 0.0001).ball.distanceTo(frame(time + 0.0001).ball) < 0.055);
+        assert(frame((leg.release + leg.caught) / 2).air);
+        assert.equal(frame(leg.caught).spin, frame(leg.caught + 0.1).spin);
+      }
+    }
+    const routine = {
+      ...strike,
+      pitch: { ...pitch, flight: { ...pitch.flight, homer: false } },
+      result: 'Flyout',
+      fielding: { style: 'catch', pickup: 2, call: 2, throws: [], air: true },
+    };
+    const replay = (e) => program(e).frame(clipTiming(e).end + 0.3, true).shot;
+    assert.notEqual(replay(routine), 'defense');
+    const dive = { ...routine, fielding: { ...routine.fielding, style: 'dive' } };
+    assert.equal(replay(dive), 'defense');
+    const highlight = program(dive);
+    const backLive = clipTiming(dive).end + 3.25;
+    assert(highlight.frame(backLive, true).approach > 0.5);
+    assert.equal(
+      highlight.frame(backLive, true).approach,
+      highlight.frame(backLive, false).approach,
+    );
+    assert.notEqual(replay({ ...dive, fielding: { ...dive.fielding, bobble: true } }), 'defense');
+    assert.deepEqual(
+      sounds(miss).map((c) => c.name),
+      ['mitt'],
+    );
+    assert.equal(sounds(miss)[0].time, arrival(miss) + pocketTime(miss));
+    assert.deepEqual(soundCues({ ...home, pitch: miss, running: 'Wild pitch' }), []);
+    assert.deepEqual(sounds({ ...miss, call: 'Hit by pitch' }), []);
+    assert.equal(
+      program({ ...home, pitch: miss, paths: [], result: 'Swinging strike', runs: 0 }).announce,
+      Infinity,
+    );
+    assert.equal(
+      noDoubt({ ...pitch, flight: { ...pitch.flight, distance: pitch.flight.fence + 39 } }),
+      false,
+    );
+    assert.equal(
+      noDoubt({ ...pitch, flight: { ...pitch.flight, distance: pitch.flight.fence + 40 } }),
+      true,
+    );
+    assert.equal(
+      noDoubt({ ...pitch, flight: { ...pitch.flight, homer: false, distance: 500 } }),
+      false,
+    );
+    for (const left of [false, true]) {
+      const poseAt = (t) => {
+        const pose = delivery(arrival(pitch) + t, left);
+        throwGlove(pose, t, left);
+        return pose;
+      };
+      assert(!poseAt(0.499).thrownGlove);
+      assert(poseAt(0.5).thrownGlove.position.distanceTo(poseAt(0.5).hands[left ? 0 : 1]) < 0.13);
+      assert(poseAt(0.72).thrownGlove.position.y < 0);
+      assert(poseAt(1.5).thrownGlove.position.distanceTo(poseAt(6).thrownGlove.position) < 0.01);
+    }
+    const show = program(home);
+    assert(show.duration >= 22 && show.duration <= 26);
+    assert(Math.abs(show.home - arrival(pitch) - show.duration) < 1e-6);
+    assert(Math.abs(progress(focus, show.runnerTime(focus, show.home)).d - 360) < 0.001);
+    assert.equal(show.frame(show.home, true).shot, 'home');
+    assert.equal(show.frame(show.home + 1, true).shot, 'return');
+    assert.equal(show.frame(show.announce, true).shot, 'return');
+    assert(show.frame(show.home + 2, true).approach > 0);
+    assert.equal(show.frame(show.home + 5, true).shot, 'walkup');
+    assert(show.frame(show.home + 5, true).approach > 0.65);
+    assert(show.end < show.home + 7.5);
+    for (const side of [0, 1])
+      for (const left of [true, false]) {
+        const spot = v(side ? 42 : -42, 0, 8);
+        for (let t = 1; t < 4.4; t += 0.08) {
+          const u = show.frame(show.home + t, true).approach;
+          const next = walkToPlate(spot, u, left, 608369);
+          assert(
+            next.pose.hip.distanceTo(returnToBench(t, side).hip) > 2,
+            'scorer ran into next hitter',
+          );
+        }
+      }
+    assert.equal(show.frame(at + 8.8, true).shot === 'live', false);
+    assert.equal(show.frame(arrival(pitch) + 14, true).shot, 'swing');
+    assert.equal(show.frame(arrival(pitch) + 14, false).shot, 'live');
+    assert.equal(program(home, true).announce, Infinity);
+    assert.equal(program({ ...home, outs: 3 }).announce, Infinity);
+    assert.deepEqual(
+      sounds({ ...miss, call: 'Foul' }).map((c) => c.name),
+      ['contact'],
+    );
+    assert.equal(sounds({ ...miss, impact: { barrel: 2.05, ev: 100 } })[0].name, 'barrel');
+    assert.equal(
+      sounds({ ...pitch, flight: { ...pitch.flight, distance: pitch.flight.fence + 50 } })[0].name,
+      'barrel',
+    );
+    assert.equal(sounds({ ...pitch, flight: { ...pitch.flight, homer: false } }).length, 1);
+    assert(seats >= at && seats <= arrival(pitch) + Math.min(3.6, pitch.flight.hang) + 1e-6);
+    assert.equal(seatsTime({ ...pitch, flight: { ...pitch.flight, homer: false } }), Infinity);
     assert(at > arrival(pitch) && endTime(pitch) - at > 1.5);
     const ball = battedPoint(pitch, (at - arrival(pitch)) * flightRate(pitch));
     assert(Math.abs(Math.hypot(ball.x - pitch.x, ball.z) - pitch.flight.fence) < 0.01);
@@ -435,6 +715,7 @@ for (let i = 0; i < teams.length; i += 2) {
       if (r.slide) {
         const final = runnerPose(r, r.touch);
         assert(final.hip.y < 0.6);
+        assert(runnerPose(r, r.finish + 1.1).hip.y > 2.4);
         assert(final.feet[0].distanceTo(bags[r.to]) < 0.7);
       }
       if (r.through) assert(progress(r, r.finish).d > 90);
@@ -459,7 +740,9 @@ for (let i = 0; i < teams.length; i += 2) {
     count++;
     checkInfield(event);
     calls.add(p.call);
-    const { side, pitcher, batter, southpaw, batsLeft } = matchup(clubs, game, event);
+    const { side, pitcher, batter, southpaw, batsLeft, onDeck } = matchup(clubs, game, event);
+    const order = game.sides[side].order;
+    assert.equal(onDeck, order[(order.indexOf(event.batter) + 1) % order.length]);
     assert.equal(pitcher, clubs[1 - event.side].arms[event.pitcher]);
     assert.equal(batter, clubs[event.side].bats[event.batter]);
     assert.equal(side, event.side);
@@ -504,3 +787,23 @@ for (const call of ['In play', 'Ball', 'Called strike', 'Swinging strike', 'Hit 
 console.log(
   `Verified ${count} deliveries and ${flights} fair trajectories in 15 games across all 30 clubs.`,
 );
+assert.equal(runningAnimations['original funny'], runnerPose);
+const field = new Mesh(turf(), new MeshBasicMaterial());
+field.rotation.x = -Math.PI / 2;
+field.position.z = -170;
+field.updateMatrixWorld();
+const surfaceAt = (p) => new Raycaster(p, v(0, -1, 0)).intersectObject(field);
+assert(surfaceAt(v(1, 10, -40)).length);
+for (const d of [-1, 1]) {
+  assert(!surfaceAt(dugoutPoint(d, 0, 10, 0)).length);
+  assert(surfaceAt(dugoutPoint(d, 0, 10, 8)).length);
+  const p = returnToBench(6, d === 1 ? 1 : 0);
+  assert(p.hip.y < 0);
+  assert(p.hip.distanceTo(dugoutPoint(d, 28 * d, -0.78, -1.5)) < 0.2);
+  for (const u of [0, 0.1, 0.5, 0.97, 1]) {
+    const walk = walkToPlate(v(42 * d, 0, 8), u, d === 1, 608369);
+    assert(Number.isFinite(walk.pose.hip.length()));
+    assert(Math.abs(walk.axis.length() - 1) < 0.001);
+  }
+}
+console.log('Verified broadcast clock, glove throw, PA, catcher pop and dugout access.');

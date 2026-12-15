@@ -89,7 +89,7 @@ export type Route = ReturnType<typeof route>;
 // A short speed-up after the fence shot keeps a four-base trot watchable.
 // Route and pose calculations share the same clock, including in slow motion.
 const clock = (r: Route, t: number) => (r.homer && t > 4 ? 4 + 1.75 * (t - 4) : t);
-const playback = (r: Route, t: number) => (r.homer && t > 4 ? 4 + (t - 4) / 1.75 : t);
+export const playback = (r: Route, t: number) => (r.homer && t > 4 ? 4 + (t - 4) / 1.75 : t);
 
 function buildPlan(event: Play) {
   const routes = event.paths.map((path) => route(path, event));
@@ -149,11 +149,17 @@ export function progress(r: Route, t: number) {
   const forward = location(r, d + 0.05)
     .sub(location(r, d - 0.05))
     .normalize();
-  const slide = r.slide ? ease(r.finish - 0.84, r.finish - 0.31, s) : 0;
+  const slide = r.slide
+    ? ease(r.finish - 0.84, r.finish - 0.31, s) * (1 - ease(r.finish + 0.11, r.finish + 0.97, s))
+    : 0;
   return { s, d, center, forward, slide };
 }
 
-export function runnerPose(r: Route, t: number): Pose {
+// Preserve the first running cycle independently of future presentation styles.
+export const runningAnimations = { 'original funny': originalFunny };
+export const runnerPose = runningAnimations['original funny'];
+
+function originalFunny(r: Route, t: number): Pose {
   const { s, d, center, forward, slide } = progress(r, t);
   if (r.tag || r.pickoff)
     forward.applyAxisAngle(

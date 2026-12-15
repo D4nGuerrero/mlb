@@ -35,6 +35,8 @@ impl Difficulty {
 pub struct Command {
     pub step: u32,
     #[serde(default)]
+    pub probe: bool,
+    #[serde(default)]
     pub difficulty: Difficulty,
     pub family: Option<usize>,
     #[serde(default)]
@@ -59,6 +61,7 @@ mod tests {
                 x: 0.,
                 y: height,
                 offset: 0.,
+                tempo: None,
                 rate: 1.,
                 track: None,
                 checked: false,
@@ -84,6 +87,13 @@ mod tests {
         assert!(hit.spray.abs() < 1e-6 && hit.angle.abs() < 1e-6);
         let (_, slower) = fixture(2.5, 70.);
         assert!(hit.ev > collide(&pitch, &slower).unwrap().ev);
+    }
+    #[test]
+    fn hard_contact_loses_energy_consistently() {
+        let (pitch, swing) = fixture(2.5, 172.);
+        let hit = collide(&pitch, &swing).unwrap();
+        assert!(hit.ev > 112. && hit.ev <= 122.9);
+        assert!((hit.ev - len(hit.velocity) / MPH).abs() < 1e-8);
     }
     #[test]
     fn pitch_rotation_changes_surface_slip_and_carry() {
@@ -133,6 +143,8 @@ pub struct Aim {
     x: f64,
     y: f64,
     offset: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tempo: Option<f64>,
     #[serde(default = "normal_speed")]
     rate: f64,
     // Seconds from plate crossing on the swing clock, pose time, PCI x/y, tilt.
@@ -168,6 +180,7 @@ impl Command {
                     && s.aim.x.abs() <= 2.
                     && (0.4..=4.6).contains(&s.aim.y)
                     && s.aim.offset.abs() <= 7.
+                    && s.aim.tempo.is_none_or(|t| (0.8..=1.25).contains(&t))
                     && s.frames.iter().all(|[a, b]| {
                         a.iter().chain(b).all(|n| n.abs() < 15.)
                             && (2.45..2.49).contains(&len(sub(*b, *a)))
@@ -339,7 +352,9 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
         // Impulse with an effective mass at the point of impact. A handle
         // hit loses more energy. Bound tangential transfer by Coulomb friction.
         let barrel = u * 2.47;
-        let quality = (-((barrel - 2.05) / 0.72).powi(2)).exp();
+        // Narrow the high-restitution region. Only impacts near the
+        // center of percussion receive the full barrel response.
+        let quality = (-((barrel - 2.05) / 0.44).powi(2)).exp();
         let effective_mass = 0.46 + 0.23 * quality;
         let restitution = 0.25 + 0.24 * quality;
         let normal = -(1. + restitution) * vn / (1. + 0.145 / effective_mass);
@@ -354,6 +369,16 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
         let tangent = add(sub(relative, scale(n, vn)), cross(omega, radius));
         let friction = (0.23 * normal / len(tangent).max(1e-9)).min(0.16);
         let velocity = sub(add(ball, scale(n, normal)), scale(tangent, friction));
+        // High deformation dissipates energy on extreme impacts. Smoothly
+        // compress the upper tail instead of clipping only the displayed EV.
+        // Keep direction and feed the same velocity to flight and replay.
+        let raw = len(velocity) / MPH;
+        let velocity = if raw > 106. {
+            let speed = 106. + 16.9 * ((raw - 106.) / 16.9).tanh();
+            scale(velocity, speed / raw)
+        } else {
+            velocity
+        };
         let angular = add(
             omega,
             scale(cross(radius, tangent), -friction / (0.4 * BALL * BALL)),
@@ -383,6 +408,10 @@ fn collide(d: &Delivery, s: &Sweep) -> Option<Impact> {
 
 pub fn control(d: &mut Delivery, cmd: &Command, park: &Team, cfg: &Settings) {
     d.controlled = true;
+    if cmd.probe {
+        d.call = "In flight";
+        return;
+    }
     d.difficulty = cmd.difficulty;
     d.pad = cmd.pad;
     d.call = if d.x.abs() <= 0.85 && (1.5..=3.5).contains(&d.z) {

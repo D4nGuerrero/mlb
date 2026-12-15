@@ -8,6 +8,7 @@ import { connect, texture, v, type Model, type V } from './diamond3d.ts';
 
 type Role = 'pitcher' | 'hitter' | 'catcher' | 'umpire' | 'infielder' | 'baseUmpire';
 export interface Pose {
+  helmetLift?: number;
   rig?: RigPose;
   fitted?: boolean; // Fitted deliveries already supply solved elbow and knee positions.
   hip: V;
@@ -29,6 +30,7 @@ export interface Pose {
   legLength?: number;
   gripAxis?: V;
   pitchGrip?: PitchGrip;
+  thrownGlove?: { position: V; spin: number };
   gloveYaw?: number;
   gloveTilt?: number;
   gloveRoll?: number;
@@ -144,7 +146,7 @@ export function kneeOf(p: Pose, i: number, hip: V) {
 }
 
 // Two-link inverse kinematics. The bend hint picks the side of the limb to flex.
-function hinge(a: V, b: V, hint: V, length: number) {
+export function hinge(a: V, b: V, hint: V, length: number) {
   const axis = b.clone().sub(a),
     distance = axis.length();
   axis.normalize();
@@ -157,6 +159,14 @@ function hinge(a: V, b: V, hint: V, length: number) {
 const dark = '#101827',
   silver = '#a9b8c7',
   skin = '#bd7b56';
+
+export function surname(name = '') {
+  const parts = name
+    .trim()
+    .replace(/\s+(?:jr\.?|sr\.?|ii|iii|iv)$/i, '')
+    .split(/\s+/);
+  return parts.slice(parts.length > 1 ? 1 : 0).join(' ');
+}
 
 export function athlete(
   parent: T.Scene,
@@ -203,6 +213,12 @@ export function athlete(
   mesh.scale.z = 0.67;
   m.oval(pelvis, pants, v(0, -0.17, 0), 0.59, 0.39, 0.44);
   m.oval(pelvis, dark, v(0, 0.035, 0), 0.61, 0.13, 0.446);
+  if (role === 'umpire') {
+    for (const side of [-1, 1]) {
+      m.block(pelvis, '#141821', v(side * 0.63, -0.23, 0.15), 0.28, 0.61, 0.66);
+      m.block(pelvis, '#292e37', v(side * 0.63, 0.04, 0.15), 0.32, 0.085, 0.7);
+    }
+  }
   m.block(pelvis, silver, v(0, 0.043, 0.44), 0.2, 0.12, 0.045);
   m.oval(body, skin, v(0, 1.92, 0), 0.24, 0.42, 0.24);
   m.oval(body, cap, v(0, 1.88, 0), 0.37, 0.078, 0.32);
@@ -227,15 +243,17 @@ export function athlete(
         c.stroke();
       }
     });
-    for (const d of [-1, 1]) {
-      const mark = m.panel(body, label, v(0, 1.17, d * 0.54), 1.03, 1.12, true);
-      mark.rotation.y = d === 1 ? 0 : Math.PI;
-    }
+    m.panel(body, label, v(0, 1.17, 0.54), 1.03, 1.12, true);
   } else if (!ump) {
     m.oval(body, cap, v(0, 1.1, 0.41), 0.76, 1, 0.23);
     for (let i = 0; i < 7; i++) m.block(body, dark, v(0, 0.55 + i * 0.17, 0.633), 0.94, 0.06, 0.04);
     m.block(body, secondary, v(0, 1.26, 0.65), 0.065, 1.18, 0.036);
   }
+  const print = m.lettering(body, v(0, 0.976, 0), trim, 'kit');
+  const helmet = new T.Group();
+  head.add(helmet);
+  if (!ump)
+    m.panel(helmet, m.badge(team), v(0, 0.326, 0.448), 0.243, 0.231, true).rotation.x = -0.18;
   m.oval(head, skin, v(), 0.35, 0.47, 0.384);
   m.oval(head, skin, v(0, -0.18, 0.09), 0.31, 0.3, 0.33);
   m.oval(head, '#422a23', v(0, 0.04, -0.17), 0.368, 0.409, 0.32);
@@ -246,14 +264,14 @@ export function athlete(
     m.oval(head, dark, v(d * 0.14, 0.008, 0.356), 0.046, 0.027, 0.027);
     m.block(head, '#4d3229', v(d * 0.136, 0.067, 0.355), 0.13, 0.028, 0.026);
   }
-  m.oval(head, cap, v(0, 0.25, -0.03), 0.405, 0.327, 0.47);
-  m.oval(head, cap, v(0, 0.155, 0.387), 0.391, 0.047, 0.354).rotation.x = 0.09;
-  m.oval(head, cap, v(0, 0.552, -0.04), 0.071, 0.046, 0.062);
+  m.oval(helmet, cap, v(0, 0.25, -0.03), 0.405, 0.327, 0.47);
+  m.oval(helmet, cap, v(0, 0.155, 0.387), 0.391, 0.047, 0.354).rotation.x = 0.09;
+  m.oval(helmet, cap, v(0, 0.552, -0.04), 0.071, 0.046, 0.062);
   if (hitter) {
-    m.oval(head, cap, v(0, 0.07, -0.216), 0.416, 0.4, 0.334);
+    m.oval(helmet, cap, v(0, 0.07, -0.216), 0.416, 0.4, 0.334);
     const d = left ? -1 : 1;
-    m.oval(head, cap, v(d * 0.368, -0.03, 0.023), 0.078, 0.28, 0.204);
-    m.oval(head, dark, v(d * 0.44, -0.028, 0.035), 0.019, 0.078, 0.068);
+    m.oval(helmet, cap, v(d * 0.368, -0.03, 0.023), 0.078, 0.28, 0.204);
+    m.oval(helmet, dark, v(d * 0.44, -0.028, 0.035), 0.019, 0.078, 0.068);
   }
   if (mask) {
     m.oval(head, dark, v(0, 0.02, -0.22), 0.408, 0.4, 0.275);
@@ -275,6 +293,7 @@ export function athlete(
 
   const glove = !ump && !hitter ? fieldingGlove(m, role, left) : null;
   if (glove) g.add(glove);
+  const bare = role === 'pitcher' ? m.oval(g, skin, v(), 0.14, 0.2, 0.12) : null;
   const throwHand = role === 'pitcher' ? throwingHand(g, m, skin, left) : null;
   const limbs = [-1, 1].map((d) => {
     const leadArm = hitter && d === (left ? -1 : 1);
@@ -327,7 +346,13 @@ export function athlete(
     true,
   );
   shadow.rotation.x = -Math.PI / 2;
+  let named: Parameters<typeof print>[0];
+  function setName(member?: Parameters<typeof print>[0]) {
+    named = member;
+    print(member);
+  }
   function pose(p: Pose) {
+    m.locate(g, named, role, p.hip, p.yaw);
     const spine = p.shoulders.clone().sub(p.hip);
     body.position.copy(p.hip);
     body.scale.y = spine.length() / 1.68;
@@ -342,6 +367,8 @@ export function athlete(
     pelvis.quaternion.copy(pelvisRotation(p));
     const arms = armJoints(p, shouldersOf(p, body.quaternion));
     head.position.copy(headCenter(p));
+    helmet.position.set(0, (p.helmetLift ?? 0) * 0.72, (p.helmetLift ?? 0) * 0.26);
+    helmet.rotation.x = -0.23 * (p.helmetLift ?? 0);
     if (p.rig) head.quaternion.copy(p.rig.frames.head.rotation);
     else head.rotation.set(p.tilt, p.look, 0, 'YXZ');
     shadow.position.set(p.hip.x, 0.048, p.hip.z);
@@ -390,6 +417,17 @@ export function athlete(
         shoulder.clone().lerp(elbow, 0.58),
       );
       if (glove && !limb.hand) {
+        if (bare && i === (left ? 0 : 1)) {
+          bare.visible = !!p.thrownGlove;
+          if (p.thrownGlove) {
+            bare.position.copy(hand);
+            glove.position.copy(p.thrownGlove.position);
+            glove.rotation.set(-0.32 - p.thrownGlove.spin, left ? -0.4 : 0.4, 0.22);
+            connect(limb.forearm, elbow, hand);
+            connect(limb.wrist, elbow.clone().lerp(hand, 0.69), elbow.clone().lerp(hand, 0.86));
+            return;
+          }
+        }
         const wrist =
           throwHand && p.pitchGrip && i === (left ? 1 : 0)
             ? throwHand(hand, p.pitchGrip)
@@ -415,5 +453,5 @@ export function athlete(
       }
     });
   }
-  return { g, head, pose };
+  return { g, head, helmet, glove, shadow, pose, setName };
 }

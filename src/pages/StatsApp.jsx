@@ -12,6 +12,7 @@ import { TABLE_TEXT_CLASS } from '../theme/tableTheme';
 import TeamAbbrCell from '../components/TeamAbbrCell';
 import { restoreListScroll, saveListScroll } from '../utils/listScrollRestore';
 import {
+  CURRENT_SEASON as impactYear, PREVIOUS_SEASON as previousYear,
   enrichMoversWithDeltaScores,
   formatDeltaScore,
 } from '../utils/playerDeltaScore';
@@ -700,7 +701,7 @@ function MoverPlayerCard({ player, onPlayerClick }) {
                   {player.fullName}
                 </Link>
                 <div className="text-[10px] uppercase tracking-wider text-slate-500 mt-0.5">
-                  Role-adjusted 2025 → 2026
+                  Role-adjusted {previousYear} → {impactYear}
                 </div>
               </div>
               <div className={`flex-shrink-0 px-2.5 py-1 rounded-xl border text-center ${tone.badge}`}>
@@ -713,11 +714,11 @@ function MoverPlayerCard({ player, onPlayerClick }) {
 
             <div className="mt-2 grid grid-cols-3 gap-2 text-[10px] sm:text-[11px]">
               <div className="rounded-xl border border-white/5 bg-black/20 px-2 py-1.5">
-                <div className="text-slate-500 uppercase tracking-wider">2025 Value</div>
+                <div className="text-slate-500 uppercase tracking-wider">{previousYear} Value</div>
                 <div className="text-slate-200 font-bold tabular-nums">{player.prevValue ?? '—'}</div>
               </div>
               <div className="rounded-xl border border-white/5 bg-black/20 px-2 py-1.5">
-                <div className="text-slate-500 uppercase tracking-wider">2026 Adj</div>
+                <div className="text-slate-500 uppercase tracking-wider">{impactYear} Adj</div>
                 <div className="text-slate-200 font-bold tabular-nums">{player.currentValue ?? '—'}</div>
               </div>
               <div className="rounded-xl border border-white/5 bg-black/20 px-2 py-1.5">
@@ -868,7 +869,14 @@ export default function StatsApp() {
 
   const [formerTeamId, setFormerTeamId] = useState(() => restoredNumber(initialReturnState?.formerTeamId, 140));
   const [exodusResults, setExodusResults] = useState(() => restoredArray(initialReturnState?.exodusResults));
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [analysis, setAnalysis] = useState({});
+  const jobs = useRef({});
+  const [missingTeams, setMissingTeams] = useState([]);
+  const isAnalyzing = analysis[rosterImpactView] === 'loading';
+  useEffect(() => () => {
+    for (const controller of Object.values(jobs.current)) controller.abort();
+    searchSeqRef.current++;
+  }, []);
 
   const [acquisitionTeamId, setAcquisitionTeamId] = useState(() => restoredNumber(initialReturnState?.acquisitionTeamId, 140));
   const [acquisitionResults, setAcquisitionResults] = useState(() => restoredArray(initialReturnState?.acquisitionResults));
@@ -954,32 +962,34 @@ export default function StatsApp() {
       setSearchMessage(`Found ${sortedPeople.length} player${sortedPeople.length !== 1 ? 's' : ''}. Loading stat previews...`);
 
       let completed = 0;
-      await Promise.allSettled(
-        sortedPeople.map(async (p) => {
-          try {
-            const res = await fetch(`https://statsapi.mlb.com/api/v1/people/${p.id}?hydrate=${hydrate}`);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const person = (await res.json()).people?.[0];
-            if (!person || seq !== searchSeqRef.current) return;
-            const mapped = mapSearchPerson(person);
-            setSearchResults((current) =>
-              sortMappedSearchResults(current.map((row) => (row.id === mapped.id ? { ...row, ...mapped } : row))),
-            );
-            setWatchlist((current) =>
-              current.map((row) => (row.id === mapped.id ? { ...row, ...mapped } : row)),
-            );
-          } finally {
-            completed += 1;
-            if (seq === searchSeqRef.current) {
-              setSearchMessage(
-                completed < sortedPeople.length
-                  ? `Loading stat previews ${completed}/${sortedPeople.length}...`
-                  : '',
+      for (let i = 0; i < sortedPeople.length && seq === searchSeqRef.current; i += 6) {
+        await Promise.allSettled(
+          sortedPeople.slice(i, i + 6).map(async (p) => {
+            try {
+              const res = await fetch(`https://statsapi.mlb.com/api/v1/people/${p.id}?hydrate=${hydrate}`);
+              if (!res.ok) throw new Error(`HTTP ${res.status}`);
+              const person = (await res.json()).people?.[0];
+              if (!person || seq !== searchSeqRef.current) return;
+              const mapped = mapSearchPerson(person);
+              setSearchResults((current) =>
+                sortMappedSearchResults(current.map((row) => (row.id === mapped.id ? { ...row, ...mapped } : row))),
               );
+              setWatchlist((current) =>
+                current.map((row) => (row.id === mapped.id ? { ...row, ...mapped } : row)),
+              );
+            } finally {
+              completed += 1;
+              if (seq === searchSeqRef.current) {
+                setSearchMessage(
+                  completed < sortedPeople.length
+                    ? `Loading stat previews ${completed}/${sortedPeople.length}...`
+                    : '',
+                );
+              }
             }
-          }
-        }),
-      );
+          }),
+        );
+      }
     } catch (err) {
       if (seq === searchSeqRef.current) {
         setError(err.message);
@@ -1010,97 +1020,6 @@ export default function StatsApp() {
     addToWatchlist(player);
     setWatchAnimId(player.id);
     window.setTimeout(() => setWatchAnimId(null), 250);
-  };
-
-  const analyzeTeamExodus = async () => {
-    if (!formerTeamId) return;
-    setIsAnalyzing(true);
-    setExodusResults([]);
-
-    try {
-      const res = await fetch(
-        `https://statsapi.mlb.com/api/v1/teams/${formerTeamId}/roster?season=2025&rosterType=fullRoster&hydrate=person(stats(type=yearByYear))`
-      );
-      const data = await res.json();
-      const roster = data.roster ?? [];
-
-      const movers = roster
-        .map((entry) => {
-          const person = entry.person;
-          const prev = processPlayerSeason(person, '2025');
-          const current = processPlayerSeason(person, '2026');
-
-          if (!prev || !current) return null;
-
-          const wasOnFormerTeam = prev.teams.some((t) => t.id === formerTeamId);
-          const stillOnFormerTeam = current.teams.some((t) => t.id === formerTeamId);
-
-          if (!wasOnFormerTeam || stillOnFormerTeam) return null;
-
-          return {
-            fullName: person.fullName,
-            playerId: person.id,
-            photo: `https://img.mlbstatic.com/mlb-photos/image/upload/w_180,q_auto:best/v1/people/${person.id}/headshot/67/current`,
-            teams2025: prev.teams,
-            teams2026: current.teams,
-            statsPrev: prev.stat,
-            statsCurrent: current.stat,
-            group: prev.group,
-          };
-        })
-        .filter(Boolean);
-
-      const scored = await enrichMoversWithDeltaScores(movers);
-      setExodusResults(sortMoversByChange(scored));
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setIsAnalyzing(false);
-    }
-  };
-
-  const analyzeTeamAcquisitions = async () => {
-    if (!acquisitionTeamId) return;
-    setIsAnalyzing(true);
-    setAcquisitionResults([]);
-    try {
-      const res = await fetch(
-        `https://statsapi.mlb.com/api/v1/teams/${acquisitionTeamId}/roster?season=2026&rosterType=fullRoster&hydrate=person(stats(type=yearByYear))`
-      );
-      const data = await res.json();
-      const roster = data.roster ?? [];
-
-      const acquired = roster
-        .map((entry) => {
-          const person = entry.person;
-          const prev = processPlayerSeason(person, '2025');
-          const current = processPlayerSeason(person, '2026');
-          if (!prev || !current) return null;
-
-          const wasOnTeam = prev.teams.some((t) => t.id === acquisitionTeamId);
-          const isOnTeamNow = current.teams.some((t) => t.id === acquisitionTeamId);
-          if (wasOnTeam || !isOnTeamNow) return null;
-
-          return {
-            fullName: person.fullName,
-            playerId: person.id,
-            photo: `https://img.mlbstatic.com/mlb-photos/image/upload/w_180,q_auto:best/v1/people/${person.id}/headshot/67/current`,
-            teams2025: prev.teams,
-            teams2026: current.teams,
-            statsPrev: prev.stat,
-            statsCurrent: current.stat,
-            group: current.group,
-          };
-        })
-        .filter(Boolean);
-
-      const scored = await enrichMoversWithDeltaScores(acquired);
-      setAcquisitionResults(sortMoversByChange(scored));
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setIsAnalyzing(false);
-    }
   };
 
   const fetchHotCold = async (days = hotColdDays) => {
@@ -1168,8 +1087,8 @@ export default function StatsApp() {
     roster
       .map((entry) => {
         const person = entry.person;
-        const prev = processPlayerSeason(person, '2025');
-        const current = processPlayerSeason(person, '2026');
+        const prev = processPlayerSeason(person, previousYear);
+        const current = processPlayerSeason(person, impactYear);
         if (!prev || !current) return null;
 
         const wasOnTeam = prev.teams.some((t) => t.id === teamId);
@@ -1182,39 +1101,57 @@ export default function StatsApp() {
       })
       .filter(Boolean);
 
-  const analyzeImpactRankings = async () => {
+  async function roster(id, year, signal) {
+    const response = await fetch(`https://statsapi.mlb.com/api/v1/teams/${id}/roster?season=${year}&rosterType=fullRoster&hydrate=person(stats(type=yearByYear))`, { signal });
+    if (!response.ok) throw new Error('Roster unavailable');
+    const data = await response.json();
+    if (!Array.isArray(data.roster)) throw new Error('Missing roster');
+    return getTeamRosterMovers(data.roster, id, year === previousYear ? 'lost' : 'added');
+  }
+
+  const lost = rosterImpactView === 'exodus';
+  const setRows = lost ? setExodusResults : setAcquisitionResults;
+  const status = value => setAnalysis(prev => ({ ...prev, [rosterImpactView]: value }));
+
+  function selectTeam(id) {
+    jobs.current[rosterImpactView]?.abort();
+    (lost ? setFormerTeamId : setAcquisitionTeamId)(id);
+    setRows([]);
+    status('idle');
+  }
+
+  async function analyzeTeam() {
+    jobs.current[rosterImpactView]?.abort();
+    const controller = new AbortController();
+    jobs.current[rosterImpactView] = controller;
+    setRows([]);
+    status('loading');
+    try {
+      const movers = await roster(lost ? formerTeamId : acquisitionTeamId, lost ? previousYear : impactYear, controller.signal);
+      const scored = await enrichMoversWithDeltaScores(movers, controller.signal);
+      if (controller.signal.aborted) return;
+      setRows(sortMoversByChange(scored));
+      status('success');
+    } catch {
+      if (!controller.signal.aborted) status('error');
+    }
+  }
+
+  const analyzeImpactRankings = async (retry = false) => {
+    const controller = new AbortController();
+    jobs.current.rankings = controller;
+    const pending = retry ? missingTeams : mlbTeams;
+    const failed = [];
     setIsRankingLoading(true);
-    setImpactRankings([]);
-    setImpactProgress({ current: 0, total: mlbTeams.length, teamName: 'Starting analysis…' });
-
-    const rankings = [];
-
-    for (let i = 0; i < mlbTeams.length; i += 1) {
-      const team = mlbTeams[i];
-      setImpactProgress({ current: i, total: mlbTeams.length, teamName: team.name });
-
+    const rankings = retry ? [...impactRankings] : [];
+    if (!retry) setImpactRankings([]);
+    setMissingTeams([]);
+    for (const [i, team] of pending.entries()) {
+      setImpactProgress({ current: i, total: pending.length, teamName: team.name });
       try {
-        const [prevRosterRes, currentRosterRes] = await Promise.all([
-          fetch(
-            `https://statsapi.mlb.com/api/v1/teams/${team.id}/roster?season=2025&rosterType=fullRoster&hydrate=person(stats(type=yearByYear))`
-          ),
-          fetch(
-            `https://statsapi.mlb.com/api/v1/teams/${team.id}/roster?season=2026&rosterType=fullRoster&hydrate=person(stats(type=yearByYear))`
-          ),
-        ]);
-
-        const [prevRosterData, currentRosterData] = await Promise.all([
-          prevRosterRes.json(),
-          currentRosterRes.json(),
-        ]);
-
-        const lostMovers = getTeamRosterMovers(prevRosterData.roster ?? [], team.id, 'lost');
-        const addedMovers = getTeamRosterMovers(currentRosterData.roster ?? [], team.id, 'added');
-        const [lostPlayers, addedPlayers] = await Promise.all([
-          enrichMoversWithDeltaScores(lostMovers),
-          enrichMoversWithDeltaScores(addedMovers),
-        ]);
-
+        const [lostPlayers, addedPlayers] = await Promise.all([previousYear, impactYear].map(async year =>
+          enrichMoversWithDeltaScores(await roster(team.id, year, controller.signal), controller.signal)));
+        controller.signal.throwIfAborted();
         const addedValue = addedPlayers.reduce((sum, player) => sum + moverWeightedValue(player), 0);
         const lostValue = lostPlayers.reduce((sum, player) => sum + moverWeightedValue(player), 0);
         const netImpact = addedValue - lostValue;
@@ -1235,13 +1172,13 @@ export default function StatsApp() {
           trendLabel: trend.label,
           trendClassName: trend.className,
         });
-      } catch (err) {
-        console.error(`Failed to analyze team ${team.id}`, err);
-      } finally {
-        setImpactProgress({ current: i + 1, total: mlbTeams.length, teamName: team.name });
+        setImpactRankings([...rankings]);
+      } catch {
+        if (controller.signal.aborted) return;
+        failed.push(team);
       }
     }
-
+    setMissingTeams(failed);
     rankings.sort((a, b) => b.netImpact - a.netImpact);
     setImpactRankings(rankings);
     setImpactProgress({ current: mlbTeams.length, total: mlbTeams.length, teamName: 'Complete' });
@@ -1567,27 +1504,28 @@ export default function StatsApp() {
             />
           </div>
 
+      {analysis[rosterImpactView] === 'error' && <p role="alert">Analysis unavailable. Please retry.</p>}
       {rosterImpactView === 'exodus' && (
         <div>
           <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 sm:p-6 mb-6">
             <h3 className="font-semibold text-lg mb-1">Team Exodus Analyzer</h3>
             <p className="text-sm text-slate-400 mb-4">
-              Players who left after 2025 — sorted by adjusted 2026 value. Change blends production, WAR, Statcast quality, role size, and small-sample regression.
+              Players who left after {previousYear} — sorted by change in adjusted value. Change blends production, WAR, Statcast quality, role size, and small-sample regression.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-end">
               <div className="flex-1 w-full">
                 <label className="text-xs text-slate-400 block mb-1.5 font-medium tracking-wide">
-                  TEAM THEY LEFT (2025 ROSTER)
+                  TEAM THEY LEFT ({previousYear} ROSTER)
                 </label>
                 <Select
                   value={formerTeamId}
-                  onChange={setFormerTeamId}
+                  onChange={selectTeam}
                   options={TEAM_OPTIONS}
                   buttonClassName="border-slate-600 py-3"
                 />
               </div>
               <button
-                onClick={analyzeTeamExodus}
+                onClick={analyzeTeam}
                 disabled={isAnalyzing}
                 className="px-6 py-3 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white font-semibold rounded-2xl text-sm active:scale-[0.985] transition-all flex-shrink-0 w-full sm:w-auto"
               >
@@ -1604,9 +1542,9 @@ export default function StatsApp() {
             </div>
           )}
 
-          {!isAnalyzing && exodusResults.length === 0 && (
+          {analysis[rosterImpactView] === 'success' && exodusResults.length === 0 && (
             <div className="p-8 text-center text-slate-500 text-sm">
-              No players left this roster after 2025. Try a different team.
+              No players left this roster after {previousYear}. Try a different team.
             </div>
           )}
         </div>
@@ -1617,22 +1555,22 @@ export default function StatsApp() {
           <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 sm:p-6 mb-6">
             <h3 className="font-semibold text-lg mb-1">Team Acquisitions Analyzer</h3>
             <p className="text-sm text-slate-400 mb-4">
-              Players added for 2026 — sorted by adjusted 2026 value. Change compares each player to their own 2025 baseline, weighted by role and sample reliability.
+              Players added for {impactYear} — sorted by change in adjusted value. Change compares each player to their own {previousYear} baseline, weighted by role and sample reliability.
             </p>
             <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-end">
               <div className="flex-1 w-full">
                 <label className="text-xs text-slate-400 block mb-1.5 font-medium tracking-wide">
-                  TEAM (2026 ROSTER)
+                  TEAM ({impactYear} ROSTER)
                 </label>
                 <Select
                   value={acquisitionTeamId}
-                  onChange={setAcquisitionTeamId}
+                  onChange={selectTeam}
                   options={TEAM_OPTIONS}
                   buttonClassName="border-slate-600 py-3"
                 />
               </div>
               <button
-                onClick={analyzeTeamAcquisitions}
+                onClick={analyzeTeam}
                 disabled={isAnalyzing}
                 className="px-6 py-3 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white font-semibold rounded-2xl text-sm active:scale-[0.985] transition-all flex-shrink-0 w-full sm:w-auto"
               >
@@ -1649,7 +1587,7 @@ export default function StatsApp() {
             </div>
           )}
 
-          {!isAnalyzing && acquisitionResults.length === 0 && (
+          {analysis[rosterImpactView] === 'success' && acquisitionResults.length === 0 && (
             <div className="p-8 text-center text-slate-500 text-sm">
               No acquisitions detected (or not enough stats yet). Try a different team.
             </div>
@@ -1662,16 +1600,24 @@ export default function StatsApp() {
           <div className="bg-slate-900 border border-slate-700 rounded-3xl p-5 sm:p-6 mb-6">
             <h3 className="font-semibold text-lg mb-1">League Impact Rankings</h3>
             <p className="text-sm text-slate-400 mb-4">
-              Which teams gained the most roster value? Net impact compares adjusted 2026 value added against adjusted 2026 value lost.
+              Which teams gained the most roster value? Net impact compares adjusted {impactYear} value added against adjusted {impactYear} value lost.
             </p>
             <button
-              onClick={analyzeImpactRankings}
+              onClick={() => analyzeImpactRankings()}
               disabled={isRankingLoading}
               className="px-6 py-3 bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-white font-semibold rounded-2xl text-sm active:scale-[0.985] transition-all"
             >
               {isRankingLoading ? 'Analyzing all 30 teams…' : 'Calculate League-Wide Impact Rankings'}
             </button>
 
+            {isRankingLoading && <button className="ml-3 underline" onClick={() => {
+              jobs.current.rankings.abort();
+              setIsRankingLoading(false);
+              setMissingTeams(mlbTeams.filter(t => !impactRankings.some(row => row.teamId === t.id)));
+            }}>Cancel</button>}
+            {!isRankingLoading && missingTeams.length > 0 && <p role="status">
+              {impactRankings.length} of {mlbTeams.length} teams included. <button className="underline" onClick={() => analyzeImpactRankings(true)}>Retry missing teams</button>
+            </p>}
             {isRankingLoading && (
               <div className="mt-5">
                 <div className="flex items-center justify-between gap-3 text-xs text-slate-400 mb-2">

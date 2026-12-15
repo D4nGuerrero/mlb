@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useState, useEffect, useMemo } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Settings } from 'lucide-react';
 import TeamAbbrCell from '../components/TeamAbbrCell';
 import { TabBar, Select, SegmentedControl, BaseballSpinner, stickyTeamHead, stickyTeamCell, statHead, statCell, TABLE_SCROLL, TABLE_BASE } from '../components/ui';
@@ -81,15 +81,23 @@ const loadStandingsLeague = () => {
 
 export default function Standings() {
   const navigate = useNavigate();
-  const cache = useRef({});
-  const [season, setSeason] = useState(() => String(CURRENT_YEAR));
+  const [params, setParams] = useSearchParams();
+  const season = SEASON_OPTIONS.find(o => o.value === params.get('season'))?.value ?? String(CURRENT_YEAR);
+  const activeTab = STANDINGS_TABS.find(o => o.key === params.get('tab'))?.key ?? 'standings';
+  const viewScope = VIEW_SCOPE_OPTIONS.find(o => o.value === params.get('scope'))?.value ?? 'division';
+  const sortCol = params.get('sort') || (activeTab === 'wildcard' ? DEFAULT_SORT.wildcard : DEFAULT_SORT[activeTab][viewScope]);
+  const sortDir = params.get('dir') === 'desc' ? 'desc' : 'asc';
+  const update = changes => {
+    const next = new URLSearchParams(params);
+    for (const [key,value] of Object.entries(changes)) {
+      if (value) next.set(key,value);
+      else next.delete(key);
+    }
+    setParams(next, { replace: true });
+  };
   const [standingsData, setStandingsData] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [activeTab, setActiveTab] = useState('standings');
-  const [viewScope, setViewScope] = useState('division');
-  const [sortCol, setSortCol] = useState('divisionRank');
-  const [sortDir, setSortDir] = useState('asc');
   const [standingsLeague, setStandingsLeague] = useState(loadStandingsLeague);
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [columnSettingsOpen, setColumnSettingsOpen] = useState(false);
@@ -106,14 +114,6 @@ export default function Standings() {
   );
 
   useEffect(() => {
-    const key = `${standingsLeague}:${season}:${standingsType}`;
-    if (cache.current[key]) {
-      setStandingsData(cache.current[key]);
-      setIsLoading(false);
-      setError(null);
-      return undefined;
-    }
-
     const controller = new AbortController();
     setIsLoading(true);
     setError(null);
@@ -130,7 +130,7 @@ export default function Standings() {
       signal: controller.signal,
     })
       .then((data) => {
-        cache.current[key] = data;
+        if (controller.signal.aborted) return;
         setStandingsData(data);
         setIsLoading(false);
       })
@@ -162,12 +162,8 @@ export default function Standings() {
   );
 
   const handleSort = (col) => {
-    if (sortCol === col) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
-    } else {
-      setSortCol(col);
-      setSortDir(['pct', 'wins', 'runsScored', 'runDiff'].includes(col) ? 'desc' : 'asc');
-    }
+    const desc = sortCol === col ? sortDir === 'asc' : ['pct', 'wins', 'runsScored', 'runDiff'].includes(col);
+    update({ sort: col, dir: desc ? 'desc' : 'asc' });
   };
 
   const compareWcGb = (a, b) => {
@@ -232,24 +228,8 @@ export default function Standings() {
     };
   };
 
-  const handleTabChange = (key) => {
-    setActiveTab(key);
-    if (key === 'wildcard') {
-      setSortCol(DEFAULT_SORT.wildcard);
-      setSortDir('asc'); // wcGb asc: +ahead, —, then games behind
-      return;
-    }
-    const scope = viewScope;
-    setSortCol(DEFAULT_SORT[key]?.[scope] ?? 'divisionRank');
-    setSortDir('asc');
-  };
-
-  const handleViewScopeChange = (scope) => {
-    setViewScope(scope);
-    if (activeTab === 'wildcard') return;
-    setSortCol(DEFAULT_SORT[activeTab]?.[scope] ?? 'divisionRank');
-    setSortDir('asc');
-  };
+  const handleTabChange = tab => update({ tab, sort: null, dir: null });
+  const handleViewScopeChange = scope => update({ scope, sort: null, dir: null });
 
   const StreakBadge = ({ streak }) => {
     if (!streak || streak === '-') return <span className="text-slate-600">—</span>;
@@ -275,9 +255,11 @@ export default function Standings() {
     return (
       <th
         className={`${statHead(`cursor-pointer select-none bg-[#0b1220] uppercase tracking-wider transition-colors ${active ? 'text-accent-400' : 'text-slate-400 hover:text-slate-200'}`, { align: 'text-center' })} ${className}`}
-        onClick={() => handleSort(col)}
+        aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
       >
-        {label}{active ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+        <button type="button" onClick={() => handleSort(col)} className="w-full uppercase">
+          {label}{active ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+        </button>
       </th>
     );
   };
@@ -520,7 +502,7 @@ export default function Standings() {
             <i className="fa-solid fa-clock-rotate-left text-[11px] text-accent-400" aria-hidden />
             Timeline
           </button>
-          <Select value={season} onChange={setSeason} options={SEASON_OPTIONS} buttonClassName="min-w-[100px]" />
+          <Select value={season} onChange={season => update({ season })} options={SEASON_OPTIONS} buttonClassName="min-w-[100px]" />
         </div>
       </div>
 

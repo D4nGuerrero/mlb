@@ -10,6 +10,7 @@
     "check:sim": "tsc -p src/features/simulation/tsconfig.json",
     "prebuild": "node scripts/fetch-pipeline-rankings.mjs",
     "lint": "eslint .",
+    "test:app": "node --test scripts/appData.test.mjs",
     "generate:historical-trades": "python scripts/generate_historical_trades.py",
     "generate:pipeline-rankings": "node scripts/fetch-pipeline-rankings.mjs",
     "preview": "vite preview"

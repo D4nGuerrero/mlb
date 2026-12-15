@@ -1,3 +1,5 @@
+import { affiliateGames, rateValue, buildDiscoveryTags } from '../utils/appData';
+import { fetchJson } from '../lib/mlb/client';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -28,7 +30,7 @@ const ALL_MLB_ORG = 'all';
 const MLB_LEAGUE_LOGO = 'https://www.mlbstatic.com/team-logos/league-on-dark/1.svg';
 const PROSPECT_WATCHLIST_KEY = 'mlbProspectWatchlist';
 const PROSPECT_NOTES_KEY = 'mlbProspectNotes';
-const CURRENT_SEASON = 2026;
+const CURRENT_SEASON = new Date().getFullYear();
 const MINOR_SPORT_IDS = new Set([11, 12, 13, 14, 16]);
 // Same-origin Vite proxy (dev/preview). Direct data-graph.mlb.com is CORS-blocked in browsers.
 const DATA_GRAPH_PROXY_URL = '/mlb-data-graph';
@@ -624,36 +626,6 @@ function prospectExcitementScore(player) {
   return (eraScore + whipScore + k9 * 4.2 - bb9 * 1.5 + ip * 0.35) * sample * levelBoost;
 }
 
-function buildDiscoveryTags(player) {
-  const stat = player.stat ?? player.season ?? {};
-  const sportId = player.affiliate?.sport?.id ?? player.affiliate?.sportId;
-  const tags = [];
-
-  if (player.kind === 'batting') {
-    const ops = Number(stat.ops) || 0;
-    const avg = Number(stat.avg) || 0;
-    const hr = Number(stat.homeRuns) || 0;
-    const sb = Number(stat.stolenBases) || 0;
-    if (ops >= 0.9) tags.push('OPS .900+');
-    if (avg >= 0.32) tags.push('Hot Bat');
-    if (hr >= 2 || (player.mode === 'season' && hr >= 10)) tags.push('Power Spike');
-    if (sb >= 3 || (player.mode === 'season' && sb >= 15)) tags.push('Speed Threat');
-    if ((sportId === 13 || sportId === 14 || sportId === 16) && ops >= 0.82) tags.push('Sleeper Bat');
-  } else {
-    const era = Number(stat.era) || 99;
-    const whip = Number(stat.whip) || 99;
-    const k9 = Number(stat.strikeoutsPer9Inn) || 0;
-    const bb9 = Number(stat.walksPer9Inn) || 0;
-    if (era <= 2.75) tags.push('Shut-Down Arm');
-    if (k9 >= 10.5) tags.push('K Machine');
-    if (whip <= 1.1) tags.push('Command Zone');
-    if (bb9 >= 4.5) tags.push('Control Issue');
-    if ((sportId === 13 || sportId === 14 || sportId === 16) && era <= 3.5) tags.push('Sleeper Arm');
-  }
-
-  return tags.slice(0, 3);
-}
-
 function boxPlayerPosition(player) {
   const positions = [
     player.position?.abbreviation,
@@ -776,16 +748,15 @@ async function fetchSeasonStatGroup(team, group) {
     season: String(CURRENT_SEASON),
   });
 
-  const response = await fetch(`https://statsapi.mlb.com/api/v1/stats?${params.toString()}`);
-  const data = await response.json();
+  const data = await fetchJson(`https://statsapi.mlb.com/api/v1/stats?${params}`, { ttl: 300000 });
   return data.stats?.[0]?.splits ?? [];
 }
 
 async function fetchAffiliateActiveRoster(team) {
-  const response = await fetch(
+  const data = await fetchJson(
     `https://statsapi.mlb.com/api/v1/teams/${team.id}/roster?rosterType=active&season=${CURRENT_SEASON}&hydrate=person(currentTeam)`,
+    { ttl: 300000 },
   );
-  const data = await response.json();
   const entries = (data.roster ?? []).filter(
     (entry) => entry.status?.code === 'A' && entry.person?.currentTeam?.id === team.id,
   );
@@ -881,6 +852,7 @@ async function fetchPipelineRankingsFromGraph(selectionSlug, limit = 30) {
 
 async function fetchPipelineRankingsFromSnapshot(selectionSlug, limit = 30) {
   const snapshot = await loadPipelineSnapshot();
+  if (Number(snapshot.season) !== CURRENT_SEASON) throw new Error('Rankings are unavailable for this season.');
   const rows = snapshot?.selections?.[selectionSlug];
   if (!Array.isArray(rows) || !rows.length) {
     throw new Error(`No snapshot rankings for ${selectionSlug}`);
@@ -1318,9 +1290,9 @@ function prospectSortValue(player, key) {
     case 'bb':
       return Number(stat.baseOnBalls) || 0;
     case 'era':
-      return Number(stat.era) || 99;
+      return rateValue(stat.era);
     case 'whip':
-      return Number(stat.whip) || 99;
+      return rateValue(stat.whip);
     case 'k':
       return Number(stat.strikeOuts) || 0;
     case 'ip':
@@ -1387,6 +1359,7 @@ function ProspectOrgTable({
 
       const av = prospectSortValue(a, effectiveSort.key);
       const bv = prospectSortValue(b, effectiveSort.key);
+      if (av === Infinity || bv === Infinity) return av === bv ? 0 : av === Infinity ? 1 : -1;
       if (typeof av === 'string' || typeof bv === 'string') {
         return String(av).localeCompare(String(bv)) * direction;
       }
@@ -1580,7 +1553,7 @@ function AffiliateCard({ affiliate, onSelectPlayer, isWatched, onToggleWatch }) 
   return (
     <div className="relative overflow-hidden rounded-2xl border border-slate-800 bg-slate-900/70">
       <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/35 to-transparent pointer-events-none" />
-      {!game && (
+      {!game && !affiliate.unavailable && (
         <div className="absolute right-4 top-4 z-10 flex items-center gap-1.5  px-2.5 py-1 text-[10px] font-black uppercase tracking-wider text-slate-400">
           <span className="relative inline-flex">
             <Gamepad2 size={18} />
@@ -1612,7 +1585,7 @@ function AffiliateCard({ affiliate, onSelectPlayer, isWatched, onToggleWatch }) 
               className="mt-1 inline-block rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950"
             >
               <h2 className="text-lg sm:text-xl font-display tracking-tight text-white transition-colors hover:text-emerald-200">
-              {affiliate.name}
+              {affiliate.name}{affiliate.number && ` · Game ${affiliate.number}`}
               </h2>
             </Link>
             <p className="text-sm text-slate-400">{affiliate.venue?.name ?? affiliate.locationName}</p>
@@ -2288,6 +2261,8 @@ export default function ProspectWatch() {
   const [date, setDate] = useState(todayIso);
   const [levelFilter, setLevelFilter] = useState('all');
   const [pageTab, setPageTab] = useState('overview');
+  const [retry, setRetry] = useState(0);
+  const [partial, setPartial] = useState(false);
   const [cards, setCards] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
   const [selectedPlayer, setSelectedPlayer] = useState(null);
@@ -2359,78 +2334,41 @@ export default function ProspectWatch() {
       }
 
       try {
-        const affiliateRes = await fetch(`https://statsapi.mlb.com/api/v1/teams/${orgId}/affiliates`);
-        const affiliateData = await affiliateRes.json();
-        const activeAffiliates = sortAffiliates(affiliateData.teams ?? []);
-
-        const loadedCards = await Promise.all(
-          activeAffiliates.map(async (affiliate) => {
-            const emptyForm = { season: { hitters: [], pitchers: [] } };
-            try {
-              const [
-                scheduleRes,
-                activeRosterIds,
-                seasonHitters,
-                seasonPitchers,
-              ] = await Promise.all([
-                fetch(
-                  `https://statsapi.mlb.com/api/v1/schedule?teamId=${affiliate.id}&sportId=${affiliate.sport.id}&date=${date}&hydrate=team,linescore`,
-                ),
-                fetchAffiliateActiveRoster(affiliate),
-                fetchSeasonStatGroup(affiliate, 'hitting'),
-                fetchSeasonStatGroup(affiliate, 'pitching'),
-              ]);
-
-              const scheduleData = await scheduleRes.json();
-              const game = scheduleData.dates?.[0]?.games?.[0] ?? null;
-              let side = null;
-              let hitters = [];
-              let pitchers = [];
-
-              if (game) {
-                side = game.teams?.home?.team?.id === affiliate.id ? 'home' : 'away';
-                const boxscoreRes = await fetch(`https://statsapi.mlb.com/api/v1/game/${game.gamePk}/boxscore`);
-                const boxscore = await boxscoreRes.json();
-                const todayPlayers = extractTeamPlayers(boxscore, side, affiliate);
-                // Today's table should mirror the official game box score,
-                // including rehab/temporary players who may not be active-roster.
-                hitters = todayPlayers.hitters;
-                pitchers = todayPlayers.pitchers;
-              }
-
-              return {
-                ...affiliate,
-                game,
-                side,
-                rosterPlayers: activeRosterIds.players,
-                hitters,
-                pitchers,
-                forms: {
-                  season: {
-                    hitters: seasonHitters
-                      .filter((split) => activeRosterIds.ids.has(Number(split?.player?.id)))
-                      .map((split) => mapStatSplitPlayer(split, 'batting', affiliate, 'season')),
-                    pitchers: seasonPitchers
-                      .filter((split) => activeRosterIds.ids.has(Number(split?.player?.id)))
-                      .map((split) => mapStatSplitPlayer(split, 'pitching', affiliate, 'season')),
-                  },
-                },
-              };
-            } catch {
-              return {
-                ...affiliate,
-                game: null,
-                side: null,
-                rosterPlayers: [],
-                hitters: [],
-                pitchers: [],
-                forms: emptyForm,
-              };
-            }
-          }),
-        );
-
-        if (!cancelled) setCards(loadedCards);
+        const affiliateData = await fetchJson(`https://statsapi.mlb.com/api/v1/teams/${orgId}/affiliates`, { ttl: 300000 });
+        let failed = false;
+        const optional = (promise, fallback) => promise.catch(() => {
+          failed = true;
+          return fallback;
+        });
+        const groups = await Promise.all(sortAffiliates(affiliateData.teams ?? []).map(async affiliate => {
+          const [schedule, roster, hitters, pitchers] = await Promise.all([
+            optional(fetchJson(`https://statsapi.mlb.com/api/v1/schedule?teamId=${affiliate.id}&sportId=${affiliate.sport.id}&date=${date}&hydrate=team,linescore`), null),
+            optional(fetchAffiliateActiveRoster(affiliate), null),
+            optional(fetchSeasonStatGroup(affiliate, 'hitting'), []),
+            optional(fetchSeasonStatGroup(affiliate, 'pitching'), []),
+          ]);
+          const seasonRows = (rows, kind) => rows
+            .filter(split => !roster || roster.ids.has(Number(split.player?.id)))
+            .map(split => mapStatSplitPlayer(split, kind, affiliate, 'season'));
+          const season = { hitters: seasonRows(hitters, 'batting'), pitchers: seasonRows(pitchers, 'pitching') };
+          return Promise.all(affiliateGames(schedule).map(async ({ game, number }) => {
+            const side = game?.teams.home.team.id === affiliate.id ? 'home' : 'away';
+            const box = game && await optional(fetchJson(`https://statsapi.mlb.com/api/v1/game/${game.gamePk}/boxscore`), null);
+            const today = box ? extractTeamPlayers(box, side, affiliate) : { hitters: [], pitchers: [] };
+            const mark = player => ({ ...player, gameNumber: number });
+            return {
+              ...affiliate, game, side, number, unavailable: !schedule || (game && !box),
+              hitters: today.hitters.map(mark), pitchers: today.pitchers.map(mark),
+              rosterPlayers: roster?.players ?? [], forms: { season },
+            };
+          }));
+        }));
+        if (!cancelled) {
+          setCards(groups.flat());
+          setPartial(failed);
+        }
+      } catch {
+        if (!cancelled) setPartial(true);
       } finally {
         if (!cancelled) setIsLoading(false);
       }
@@ -2440,7 +2378,7 @@ export default function ProspectWatch() {
     return () => {
       cancelled = true;
     };
-  }, [orgId, date]);
+  }, [orgId, date, retry]);
 
   const visibleCards = useMemo(
     () => cards.filter((card) => levelFilter === 'all' || String(card.sport?.id) === levelFilter),
@@ -2667,6 +2605,9 @@ export default function ProspectWatch() {
           })}
         </nav>
 
+        {partial && !isLoading && !allMlbSelected && ['overview','table'].includes(pageTab) && (
+          <p role="alert" className="my-3 text-sm text-amber-500">Some affiliate data is unavailable. <button className="underline" onClick={() => setRetry(n => n+1)}>Retry</button></p>
+        )}
         {pageTab === 'overview' && (
           <>
             {allMlbSelected ? (
@@ -2734,7 +2675,7 @@ export default function ProspectWatch() {
                 <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
                   {todayTopPerformances.length ? todayTopPerformances.map((player) => (
                     <PlayerChip
-                      key={`today-${player.kind}-${player.id}`}
+                      key={`today-${player.kind}-${player.id}-${player.gameNumber}`}
                       player={player}
                       onSelect={selectProspectPlayer}
                       isWatched={isWatched(player.id)}
@@ -2789,7 +2730,7 @@ export default function ProspectWatch() {
               <div className="mt-6 grid gap-5">
                 {visibleCards.map((affiliate) => (
                   <AffiliateCard
-                    key={affiliate.id}
+                    key={affiliate.game?.gamePk ?? affiliate.id}
                     affiliate={affiliate}
                     onSelectPlayer={selectProspectPlayer}
                     isWatched={isWatched}

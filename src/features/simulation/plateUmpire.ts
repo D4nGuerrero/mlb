@@ -14,6 +14,7 @@ export function watchPlay(
   routes: Route[],
   throws: FieldThrow[] = [],
   call?: number,
+  runnerClock?: (route:Route)=>number,
 ) {
   const slot = left ? 1 : -1;
   const rise = ball ? ease(0.08, 0.73, t) : 0;
@@ -40,7 +41,7 @@ export function watchPlay(
     // clock so a compressed home run trot still reaches the plate on cue.
     for (const route of routes) {
       if (route.to !== 4) continue;
-      const { s, center, slide } = progress(route, t);
+      const { s, center, slide } = progress(route,runnerClock?.(route)??t);
       const near =
         ease(route.touch - 0.8, route.touch - 0.1, s) *
         (1 - ease(route.touch + 0.45, route.touch + 1, s));

@@ -1,5 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { RotateCcw, Video, SkipForward, Focus } from 'lucide-react';
+import PlayerBehavior from './PlayerBehavior';
+import { managerEye, spectatorSeat } from './stadiumMap';
+import { StadiumWorld, type Agent } from './world';
+import { useMemo, useLayoutEffect, useRef, useState } from 'react';
+import { Dices, RotateCcw, Video, SkipForward, Focus } from 'lucide-react';
 import { cameras, createBroadcast, initialOrbit, inspectOrbit, type Camera } from './broadcast';
 import type { Game, Pitch, Play, Team } from './types';
 import {
@@ -16,7 +19,8 @@ import {
   target,
   type Point,
 } from './motion';
-import { getTeamColorPalette } from '../../utils/teamColors.js';
+import { useLocalStorageState } from '../../hooks/useStorageState';
+import { BroadcastScoreBug, ClassicScoreBug } from './scoreBug';
 import { height, line, oval, stadium, width, type Context } from './ballpark';
 import { drawBatter, drawBattery, drawPitcher } from './players';
 import { colors } from './uniform';
@@ -30,12 +34,20 @@ import { MobileTools, RailButton, RailControls } from './display';
 import { usePitchOrbit, OrbitButtons } from './PitcherView';
 import { motionFor, releasePoint, type PitchingMotion } from './pitching';
 
+import { broadcastLabel, type Program } from './presentation';
+
 export interface Clip {
+  change?: boolean;
+  pending?: 'delivery' | 'swing';
+  intro?: boolean;
+  show?: Program;
   game: Game;
   event: Play;
   start: number;
   replay: boolean;
   preview?: boolean;
+  // Test plays can open on Pitcher side and cut to Broadcast just before release.
+  windupCamera?: boolean;
 }
 
 export function clipRate(clip: Clip) {
@@ -152,36 +164,97 @@ function scene(
     movingBall(c, p, time, releasePoint(southpaw, motion), batsLeft, uncaught);
 }
 
-function ScoreBug({ game, clubs }: { game: Game; clubs: Team[] }) {
+type BroadcastEngine = NonNullable<ReturnType<typeof createBroadcast>>;
+function Activity({ agent }: { agent: Agent }) {
+  const [label, setLabel] = useState(agent.label);
+  useLayoutEffect(() => {
+    setLabel(agent.label);
+    const timer = window.setInterval(() => setLabel(agent.label), 200);
+    return () => window.clearInterval(timer);
+  }, [agent]);
+  return <span className="font-semibold text-emerald-200">{label}</span>;
+}
+function PersonnelCard({
+  renderer,
+  pen,
+}: {
+  renderer: React.RefObject<BroadcastEngine | null>;
+  pen: boolean;
+}) {
+  const [state, setState] = useState<ReturnType<BroadcastEngine['roster']>>();
+  useLayoutEffect(() => {
+    const refresh = () => setState(renderer.current?.roster());
+    const timer = window.setInterval(refresh, 250);
+    return () => window.clearInterval(timer);
+  }, [renderer]);
+  if (!state) return null;
+  const { club, assignment, activity } = state;
+  const focus = pen ? assignment.pen[0] : assignment.preparing;
+  const label = pen ? 'Warming up' : activity;
+  const groups = [
+    { name: 'Dugout', players: [...assignment.bench, ...assignment.rail, club.call] },
+    { name: 'Bullpen', players: [...assignment.pen, club.answer, ...club.receivers] },
+    {
+      name: 'On the field',
+      players: [...assignment.field]
+        .filter((id) => id !== assignment.preparing?.id)
+        .map((id) => club.members.get(id)),
+    },
+  ];
+  if (pen) groups.unshift(groups.splice(1, 1)[0]);
   return (
-    <div
-      aria-hidden="true"
-      className="hidden shrink-0 overflow-hidden rounded-md bg-slate-950/90 text-[11px] font-bold tabular-nums shadow sm:flex"
-    >
-      {clubs.map((team, i) => (
-        <div
-          key={team.id}
-          className="min-w-12 border-t-[3px] px-2 py-1 text-center"
-          style={{ borderColor: getTeamColorPalette(team.id).primary }}
-        >
-          <div className="text-slate-300">{team.code}</div>
-          <div className="text-base leading-tight">{game.sides[i].score}</div>
-        </div>
-      ))}
-      <div className="flex min-w-[78px] flex-col items-center justify-center bg-slate-100 px-2 text-slate-950">
-        <span>{game.done ? 'FINAL' : (game.side ? '▼ ' : '▲ ') + game.inning}</span>
-        {!game.done && (
-          <span>
-            {game.balls}–{game.strikes} · {game.outs} out
-            {game.outs === 1 ? '' : 's'}
+    <details className="absolute left-2 top-11 z-10 max-h-[60%] max-w-[80%] overflow-y-auto overscroll-contain rounded-md bg-slate-950/90 text-xs text-white shadow-lg sm:left-3 sm:top-12">
+      <summary
+        className="sticky top-0 cursor-pointer bg-slate-950/95 px-2.5 py-2 font-semibold"
+        title="Show roster"
+      >
+        {club.team.code} roster{' '}
+        {focus && (
+          <span className="ml-1 text-emerald-300">
+            {label} · #{focus.number} {focus.back}
           </span>
         )}
+      </summary>
+      <div className="w-72 max-w-full px-3 pb-2">
+        {groups.map(({ name, players }) => (
+          <div key={name}>
+            <h4 className="mb-1 mt-2 border-b border-slate-700 pb-1 font-bold text-emerald-300">
+              {name}
+            </h4>
+            {players.map(
+              (p) =>
+                p && (
+                  <div key={p.id} className="flex gap-2 py-0.5">
+                    <span
+                      className="w-7 text-slate-400"
+                      title={p.assigned ? 'Assigned at setup' : undefined}
+                    >
+                      {p.number}
+                      {p.assigned ? '*' : ''}
+                    </span>
+                    <span>{p.name}</span>
+                    <span className="ml-auto text-right text-slate-400">{p.title}</span>
+                  </div>
+                ),
+            )}
+          </div>
+        ))}
+        {club.staff.some((c) => c.assigned) && (
+          <div className="mt-2 text-slate-400">* Number assigned at setup</div>
+        )}
       </div>
-    </div>
+    </details>
   );
 }
 
 export default function PitchScene({
+  now,
+  pace,
+  changePace,
+  auto,
+  world: liveWorld,
+  finishChange,
+  sound,
   action,
   game,
   clubs,
@@ -191,6 +264,13 @@ export default function PitchScene({
   skip,
   disabled,
 }: {
+  auto: boolean;
+  now: () => number;
+  pace: number;
+  changePace: (next: number) => void;
+  world: StadiumWorld;
+  finishChange: (clip: Clip) => void;
+  sound: import('./stadiumSound').StadiumSound;
   action: React.ReactNode;
   game: Game;
   clubs: Team[];
@@ -202,42 +282,124 @@ export default function PitchScene({
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const celebration = useRef<HTMLCanvasElement>(null);
+  const breakText = useRef<HTMLSpanElement>(null);
   const callText = useRef<HTMLDivElement>(null);
   const renderer = useRef<ReturnType<typeof createBroadcast>>(null);
   const [camera, setCamera] = useState<Camera>('Broadcast');
+  const [scorebug] = useLocalStorageState('game-scorebug', 'broadcast');
+  // Bring the field into view once on Auto start. Repeated scrolling as
+  // the worker commits each pitch makes the pause button a moving target.
+  const manualClip = !auto && !clip?.pending && !clip?.change ? clip : undefined;
   useLayoutEffect(() => {
-    if (clip)
+    if (auto || manualClip)
       canvas.current?.parentElement?.scrollIntoView({
         block: 'nearest',
         inline: 'nearest',
       });
-  }, [clip]);
+  }, [auto, manualClip]);
   const isolated = camera === 'Pitcher only';
   const free = camera === 'Free camera';
   const [fallback, setFallback] = useState(false);
   const [away, home] = clubs;
+  const sample = clip?.preview || clip?.replay ? clip.event : undefined;
+  const world = useMemo(
+    () => (sample ? new StadiumWorld([away, home]) : liveWorld),
+    [sample, away, home, liveWorld],
+  );
+  const testChange = !!(clip?.preview && clip.event.scenario?.startsWith('Third out'));
+  const committed = testChange
+    ? { ...game, side: 1 - clip!.event.side, done: false, bases: [null, null, null] }
+    : clip?.show && (!sample || (clip.preview && clip.event.outs < 3)) && !clip.pending
+      ? clip.game
+      : undefined;
   const background = useRef<HTMLCanvasElement | null>(null);
   const last = game.events.at(-1);
   const event = clip?.event ?? (game.done ? last : undefined);
-  const { side, pitcher, pitcherIndex, batter, southpaw, batsLeft } = matchup(clubs, game, event);
-  const cameraHome = free ? inspectOrbit(batsLeft) : initialOrbit;
-  const controls = usePitchOrbit(canvas, isolated || free, cameraHome, true, () =>
+  const { side, pitcher, pitcherIndex, batter, onDeck, southpaw, batsLeft } = matchup(
+    clubs,
+    game,
+    event,
+  );
+  const upcoming = clip?.change && committed ? matchup(clubs, committed) : undefined;
+  const spectator = camera === 'Spectator';
+  const manager = camera === 'Manager';
+  const follow = camera === 'Follow player';
+  const interactive = isolated || free || spectator || manager || follow;
+  const [managerSide, setManagerSide] = useState(1);
+  const [who, setWho] = useState('');
+  const subject =
+    (clip?.change || world.byKey.get(who)?.homeRole !== 'Umpiring'
+      ? world.byKey.get(who)
+      : undefined) ?? world.agents.get(world.clubs[side].bats.find((p) => p.id === batter.id)!)!;
+  useLayoutEffect(() => {
+    world.park = venue.park;
+    world.advance(performance.now() / 1000);
+    world.pace = pace * (clip?.replay ? 0.5 : 1);
+  }, [world, venue.park, pace, clip?.replay]);
+  function randomSeat() {
+    return { ...initialOrbit, seat: spectatorSeat(venue), azimuth: 0, elevation: 0 };
+  }
+  const [seat, setSeat] = useState(randomSeat);
+  const managerHome = (side: number) => ({
+    ...initialOrbit,
+    seat: managerEye(side),
+    azimuth: 0,
+    elevation: 0,
+  });
+  const followHome = { ...initialOrbit, azimuth: 0, elevation: 10 };
+  const cameraHome = manager
+    ? managerHome(managerSide)
+    : follow
+      ? followHome
+      : spectator
+        ? seat
+        : free
+          ? inspectOrbit(batsLeft)
+          : initialOrbit;
+  const controls = usePitchOrbit(canvas, interactive, cameraHome, true, () =>
     renderer.current?.focus.toArray(),
   );
   const motion = motionFor(pitcher.id);
   const fielding = clubs[1 - side],
     batting = clubs[side];
-  const result = clip ? (!clip.preview && clip.game === game ? clip.event : undefined) : last;
+  const result = clip
+    ? !clip.pending && !clip.preview && clip.game === game
+      ? clip.event
+      : undefined
+    : last;
   const canReplay = game.events.some(animated);
   function switchCamera(angle: Camera) {
     setCamera(angle);
-    controls.set(angle === 'Free camera' ? inspectOrbit(batsLeft) : initialOrbit);
+    if (angle === 'Spectator') {
+      const seat = randomSeat();
+      setSeat(seat);
+      controls.set(seat);
+    } else if (angle === 'Manager') controls.set(managerHome(managerSide));
+    else if (angle === 'Follow player') {
+      setWho(subject.key);
+      controls.set(followHome);
+    } else controls.set(angle === 'Free camera' ? inspectOrbit(batsLeft) : initialOrbit);
     canvas.current?.focus({ preventScroll: true });
   }
+  const speedControl = (
+    <select
+      aria-label="Game speed"
+      title="Game speed"
+      className="rounded-md bg-slate-950/90 px-1 py-1.5"
+      value={pace}
+      onChange={(e) => changePace(Number(e.target.value))}
+    >
+      {[1, 2, 4, 8].map((n) => (
+        <option value={n} key={n}>
+          {n}×
+        </option>
+      ))}
+    </select>
+  );
   const stopLabel = clip?.preview ? 'End test' : clip?.replay ? 'End replay' : 'Skip';
   useLayoutEffect(() => {
     if (!canvas.current) return;
-    const broadcast = createBroadcast(canvas.current, venue, [away, home]);
+    const broadcast = createBroadcast(canvas.current, venue, [away, home], world);
     renderer.current = broadcast;
     setFallback(!broadcast);
     if (broadcast)
@@ -253,12 +415,22 @@ export default function PitchScene({
     ctx.scale(1.5, 1.5);
     stadium(ctx, venue.venue, colors(venue, false).cap);
     background.current = bg;
-  }, [venue, away, home]);
+  }, [venue, away, home, world]);
   useLayoutEffect(() => {
     const engine = renderer.current;
+    if (
+      clip?.change &&
+      (!engine || window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    ) {
+      world.release(true);
+      finishChange(clip);
+      return;
+    }
+    if (!clip) world.release();
     const plan = groundPlay(clip?.event);
     const focus = basePlan(clip?.event)?.focus;
-    const duration = clip ? clipTiming(clip.event).end : 0;
+    const duration = clip ? (clip.show?.end ?? clipTiming(clip.event).end) : 0;
+    const next = batting.bats[onDeck];
     const call = celebration.current?.getContext('2d');
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const c = engine ? null : canvas.current?.getContext('2d');
@@ -266,7 +438,56 @@ export default function PitchScene({
     c?.setTransform(1.5, 0, 0, 1.5, 0, 0);
     let frame = 0;
     const draw = () => {
-      const elapsed = clip ? ((performance.now() - clip.start) * clipRate(clip)) / 1000 : 0;
+      const clock = clip ? ((now() - clip.start) * clipRate(clip)) / 1000 : 0;
+      const elapsed = clip?.change
+        ? duration
+        : clip?.pending
+          ? Math.min(clock, arrival(clip.event.pitch!) - 0.04)
+          : clock;
+      const introducing = clip?.intro && elapsed < 0;
+      const announced = introducing ? batter : next;
+      // Feed the live timeline before choosing a camera or sampling a replay.
+      if (clip) {
+        world.advance(performance.now() / 1000);
+        const pitch = clip.event.pitch;
+        const seconds = elapsed - (pitch ? arrival(pitch) : 0);
+        const legs = clip.show?.toss?.legs;
+        let receiver = elapsed < release ? 8 : undefined;
+        if (legs && seconds > 0) {
+          receiver = clip.show?.toss?.fresh && seconds < 1.66 ? -1 : 7;
+          for (const [i, leg] of legs.entries()) {
+            if (seconds < leg.release) break;
+            receiver = seconds < leg.caught ? -1 : i === legs.length - 1 ? 8 : i;
+          }
+        }
+        world.track(clip.event, clip.game, seconds, receiver);
+        if (committed && clip.show && elapsed >= clip.show.dead) world.react(clip.event, committed);
+      }
+      const releaseCut = release - 0.08;
+      const directed: Camera =
+        clip?.windupCamera && !clip.change
+          ? elapsed < releaseCut
+            ? 'Pitcher side'
+            : 'Broadcast'
+          : camera;
+      if (clip?.windupCamera && !clip.change && camera !== directed) setCamera(directed);
+      const shot = clip?.show?.frame(elapsed, directed === 'Broadcast');
+      const leadoff = clip?.change ? world.leadoff : undefined;
+      sound.frame(
+        clip?.event,
+        clip?.pending ? undefined : clip?.event,
+        elapsed,
+        false,
+        clip?.show,
+        announced?.id,
+        leadoff && {
+          id: leadoff.person.id,
+          outside:
+            leadoff.gear === 'bat' &&
+            leadoff.position.y >= 0 &&
+            (world.break?.remaining ?? 0) <= 20,
+        },
+      );
       if (engine)
         engine.draw(
           side,
@@ -274,26 +495,46 @@ export default function PitchScene({
           batsLeft,
           clip?.event,
           elapsed,
-          camera,
+          directed,
           motion,
-          controls.orbit,
+          follow ? { ...controls.orbit, subject: subject.key } : controls.orbit,
           game.bases,
           false,
           1,
           undefined,
           false,
           batter.id,
+          undefined,
+          introducing ? clip.event.batter : onDeck,
+          clip?.show,
+          pitcher.name,
+          game.sides,
+          committed,
         );
       else if (c && bg)
         scene(c, bg, fielding, batting, side, southpaw, batsLeft, clip?.event, elapsed, motion);
-      if (call && clip?.event.pitch) drawHomeRun(call, clip.event.pitch, elapsed, reduced);
-      if (callText.current && clip && (clip.event.fielding || plan || focus)) {
+      if (call && clip?.event.pitch)
+        drawHomeRun(call, clip.event.pitch, elapsed, reduced, clip.show?.fence);
+      if (callText.current && clip) {
         const seconds = elapsed - (clip.event.pitch ? arrival(clip.event.pitch) : 0);
-        const caption = clip.event.fielding
-          ? liveCaption(clip.event, seconds)
-          : plan
-            ? fieldCaption(plan, seconds)
-            : baseCaption(focus!, seconds);
+        const caption = clip.change
+          ? 'Changing sides'
+          : introducing && shot?.shot === 'walkup'
+            ? broadcastLabel('walkup', batter.name)
+            : elapsed < 0 && clip.event.changed
+              ? 'Pitching change'
+              : clip.show?.homer && elapsed < clip.show.fence
+                ? ''
+                : (shot && broadcastLabel(shot.shot, next?.name)) ||
+                  (shot && shot.shot !== 'live'
+                    ? ''
+                    : clip.event.fielding
+                      ? liveCaption(clip.event, seconds)
+                      : plan
+                        ? fieldCaption(plan, seconds)
+                        : focus
+                          ? baseCaption(focus, clip.show?.runnerTime(focus, elapsed) ?? seconds)
+                          : '');
         if (callText.current.textContent !== caption) {
           callText.current.textContent = caption;
           callText.current.dataset.call = caption.startsWith('OUT')
@@ -303,23 +544,38 @@ export default function PitchScene({
               : 'play';
         }
       }
-      if (clip && elapsed < duration) frame = requestAnimationFrame(draw);
+      if (breakText.current && world.break) {
+        const label = world.break.caption;
+        if (breakText.current.textContent !== label) breakText.current.textContent = label;
+      }
+      if (clip?.change && world.ready) {
+        finishChange(clip);
+        return;
+      }
+      if (clip && (elapsed < duration || clip.change)) frame = requestAnimationFrame(draw);
     };
     draw();
     return () => cancelAnimationFrame(frame);
   }, [
+    now,
     venue,
     fielding,
     batting,
     batter.id,
+    onDeck,
     side,
     southpaw,
     batsLeft,
     clip,
+    sound,
     camera,
     motion,
     controls.orbit,
     game.bases,
+    world,
+    finishChange,
+    follow,
+    subject,
   ]);
 
   return (
@@ -364,9 +620,9 @@ export default function PitchScene({
           height={height * 1.5}
           className={
             'block h-auto w-full' +
-            (isolated || free ? ' touch-none cursor-grab active:cursor-grabbing' : '')
+            (interactive ? ' touch-none cursor-grab active:cursor-grabbing' : '')
           }
-          tabIndex={isolated || free ? 0 : undefined}
+          tabIndex={interactive ? 0 : undefined}
           role="img"
           aria-label={
             isolated
@@ -374,7 +630,7 @@ export default function PitchScene({
               : `${southpaw ? 'Left' : 'Right'}-handed pitcher, ${batsLeft ? 'left' : 'right'}-handed batter and catcher at ${venue.venue}. ${fallback ? 'Center field' : camera} view.`
           }
         />
-        {(isolated || free) && (
+        {interactive && (
           <div className="sim-desktop absolute right-2 top-12 sm:right-3">
             <OrbitButtons controls={controls} home={cameraHome} />
             {free && (
@@ -385,7 +641,13 @@ export default function PitchScene({
           </div>
         )}
         {!isolated &&
-          (clip?.event.fielding || groundPlay(clip?.event) || basePlan(clip?.event)?.focus) && (
+          !follow &&
+          !clip?.change &&
+          (clip?.show ||
+            clip?.event.changed ||
+            clip?.event.fielding ||
+            groundPlay(clip?.event) ||
+            basePlan(clip?.event)?.focus) && (
             <div
               className={
                 'pointer-events-none absolute inset-x-0 top-11 flex sm:top-3 ' +
@@ -410,27 +672,102 @@ export default function PitchScene({
             className="pointer-events-none absolute inset-0 h-full w-full"
           />
         )}
+        {!fallback && !clip?.change && (camera === 'Dugout' || camera === 'Bullpen') && (
+          <PersonnelCard key={camera} renderer={renderer} pen={camera === 'Bullpen'} />
+        )}
         <div className="absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2 text-xs text-white sm:p-3">
           {fallback ? (
-            <span className="rounded-md bg-slate-950/85 px-2 py-1" title="3D views require WebGL 2">
-              2D view
-            </span>
-          ) : (
-            <label className="flex items-center gap-1 rounded-md bg-slate-950/85 px-2 font-semibold text-white shadow hover:bg-slate-800">
-              <Video size={15} />
-              <select
-                aria-label="Camera angle"
-                className="cursor-pointer bg-transparent py-1.5"
-                value={camera}
-                onChange={(e) => switchCamera(e.target.value as Camera)}
+            <div className="flex items-center gap-1.5">
+              <span
+                className="rounded-md bg-slate-950/85 px-2 py-1"
+                title="3D views require WebGL 2"
               >
-                {cameras.map((angle) => (
-                  <option className="bg-slate-900" key={angle}>
-                    {angle}
-                  </option>
-                ))}
-              </select>
-            </label>
+                2D view
+              </span>
+              {speedControl}
+            </div>
+          ) : (
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <label className="flex items-center gap-1 rounded-md bg-slate-950/85 px-2 font-semibold text-white shadow hover:bg-slate-800">
+                <Video size={15} />
+                <select
+                  aria-label="Camera angle"
+                  className="cursor-pointer bg-transparent py-1.5"
+                  value={camera}
+                  onChange={(e) => switchCamera(e.target.value as Camera)}
+                >
+                  {cameras.map((angle) => (
+                    <option className="bg-slate-900" key={angle}>
+                      {angle}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {spectator && (
+                <button
+                  type="button"
+                  aria-label="New spectator seat"
+                  title="New spectator seat"
+                  onClick={() => switchCamera('Spectator')}
+                  className="grid size-8 place-items-center rounded-md bg-slate-950/90 text-emerald-300 shadow hover:bg-teal-800 focus-visible:ring-2"
+                >
+                  <Dices size={17} />
+                </button>
+              )}
+              {manager && (
+                <select
+                  className="rounded-md bg-slate-950/90 px-2 py-1.5 font-semibold"
+                  aria-label="Manager dugout"
+                  value={managerSide}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setManagerSide(n);
+                    controls.set(managerHome(n));
+                  }}
+                >
+                  {clubs.map((c, i) => (
+                    <option key={i} value={i}>
+                      {c.code}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {follow && (
+                <select
+                  aria-label="Follow player"
+                  className="max-w-[38vw] rounded-md bg-slate-950/90 px-1 py-1.5 font-semibold sm:max-w-52"
+                  value={subject.key}
+                  onChange={(e) => {
+                    setWho(e.target.value);
+                    controls.set(followHome);
+                  }}
+                >
+                  {clip?.change && (
+                    <optgroup label="Officials">
+                      {world.officials.map((a) => (
+                        <option key={a.key} value={a.key}>
+                          {a.person.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {world.clubs.map((c, i) => (
+                    <optgroup label={c.team.name} key={i}>
+                      <option value={world.attendants[i].key}>{c.team.code} · Bat attendant</option>
+                      {Array.from(c.members.values(), (p) => (
+                        <option key={p.id} value={i + ':' + p.id}>
+                          {c.team.code} · #{p.number} {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              )}
+              {follow && !sample && subject.homeRole !== 'Umpiring' && (
+                <PlayerBehavior key={subject.key} agent={subject} />
+              )}
+              {speedControl}
+            </div>
           )}
           {clip ? (
             <button
@@ -457,33 +794,54 @@ export default function PitchScene({
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2 text-xs text-white sm:p-3">
           <div
             role="status"
-            className="flex flex-wrap items-center gap-x-2 rounded-md bg-slate-950/85 px-2.5 py-1.5 font-semibold"
+            className="sim-play-status flex flex-wrap items-center gap-x-2 rounded-md bg-slate-950/85 px-2.5 py-1.5 font-semibold"
           >
             <span className="flex items-center gap-2">
               <span className="size-1.5 rounded-full bg-emerald-400" />
-              {clip?.preview
-                ? 'Test · ' + previewLabel(clip.event) + (clip.replay ? ' · ½×' : '')
-                : clip?.replay
-                  ? 'Replay · ½×'
-                  : (result?.result ??
-                    (clip
-                      ? clip.event.fielding || groundPlay(clip.event) || basePlan(clip.event)?.focus
-                        ? 'Live'
-                        : 'Pitching…'
-                      : 'Ready'))}
+              {clip?.change && !follow ? null : follow ? (
+                <Activity agent={subject} />
+              ) : clip?.preview && !clip.change ? (
+                'Test · ' + previewLabel(clip.event) + (clip.replay ? ' · ½×' : '')
+              ) : clip?.replay ? (
+                'Replay · ½×'
+              ) : (
+                (result?.result ??
+                (clip
+                  ? clip.event.fielding || groundPlay(clip.event) || basePlan(clip.event)?.focus
+                    ? 'Live'
+                    : 'Pitching…'
+                  : 'Ready'))
+              )}
             </span>
-            {result?.pitch && (
+            {clip?.change && (
+              <span ref={breakText} className="tabular-nums text-emerald-200">
+                Changing sides
+              </span>
+            )}
+            {!clip?.change && result?.pitch && (
               <span className="text-slate-200">
                 {result.pitch.kind} · {result.pitch.mph.toFixed(1)} mph
               </span>
             )}
           </div>
-          <ScoreBug game={game} clubs={clubs} />
+          {scorebug === 'classic' && (
+            <ClassicScoreBug
+              game={upcoming && committed ? committed : clip?.preview ? { ...game, side } : game}
+              clubs={clubs}
+            />
+          )}
         </div>
+        {scorebug !== 'classic' && (
+          <BroadcastScoreBug
+            game={upcoming && committed ? committed : game}
+            event={clip?.change || game.done ? undefined : clip?.event}
+            clubs={clubs}
+          />
+        )}
       </div>
       <div className="sim-lineup flex flex-wrap items-center gap-2 border-t border-slate-800 bg-slate-900 px-3 py-2.5 text-sm font-semibold text-white sm:px-4">
         {action}
-        {!fallback && (isolated || free) && (
+        {!fallback && interactive && (
           <MobileTools label="Camera options">
             <OrbitButtons controls={controls} home={cameraHome} />
             <p className="mt-1 text-center">
@@ -494,16 +852,23 @@ export default function PitchScene({
         )}
         <div>
           <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-            Pitching · {southpaw ? 'LHP' : 'RHP'} ·{' '}
-            {game.sides[1 - side].pitchers[pitcherIndex].pitches} P
+            {upcoming ? 'Warming up' : 'Pitching'} ·{' '}
+            {(upcoming?.southpaw ?? southpaw) ? 'LHP' : 'RHP'} ·{' '}
+            {
+              game.sides[1 - (upcoming?.side ?? side)].pitchers[
+                upcoming?.pitcherIndex ?? pitcherIndex
+              ].pitches
+            }{' '}
+            P
           </div>
-          {pitcher.name}
+          {upcoming?.pitcher.name ?? pitcher.name}
         </div>
         <div className="ml-auto text-right">
           <div className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
-            At bat · {batsLeft ? 'LHB' : 'RHB'} · {batting.code}
+            {upcoming ? 'Due up' : 'At bat'} · {(upcoming?.batsLeft ?? batsLeft) ? 'LHB' : 'RHB'} ·{' '}
+            {clubs[upcoming?.side ?? side].code}
           </div>
-          {batter.name}
+          {upcoming?.batter.name ?? batter.name}
         </div>
       </div>
     </section>

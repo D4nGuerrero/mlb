@@ -601,6 +601,28 @@ impl Game {
                 home: i == 1,
             }
             .pitch(rng, trace || cfg.live_defense, input);
+            // A live pitch stops here. The follow-up request replays the same
+            // random stream through release with a committed swing (or take).
+            if input.is_some_and(|cmd| cmd.probe) {
+                self.events.push(Event {
+                    inning: self.inning,
+                    side: i,
+                    batter: b,
+                    pitcher: a,
+                    changed,
+                    balls: self.balls,
+                    strikes: self.strikes,
+                    outs: self.outs,
+                    runs: 0,
+                    pitch: Some(d),
+                    result: "In flight",
+                    running: "",
+                    paths: Vec::new(),
+                    fielding: None,
+                });
+                self.steps += 1;
+                return;
+            }
             if bunt && d.call == "In play" {
                 d.flight = Some(physics::flight(
                     32. + rng.unit() * 22.,

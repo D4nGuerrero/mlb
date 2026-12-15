@@ -347,7 +347,7 @@ export function defenseFrame(plan: GroundPlay, t: number) {
 
 // Reconstruct the catcher's transfer and the swipe at second. The runner's
 // recorded outcome determines which side of the footfall the tag lands on.
-function popThrow(pitch: Pitch, left: boolean, release: number, t: number, target?: V) {
+export function popThrow(pitch: Pitch, left: boolean, release: number, t: number, target?: V) {
   const p = receive(pitch, arrival(pitch) + t, left, false, false, target);
   const received = pocketTime(pitch);
   const up = ease(received, release - 0.12, t);

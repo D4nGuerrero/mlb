@@ -3024,6 +3024,19 @@ function GamePageContent({ gamePk, navigate, location }) {
     };
   }, [gamePk]);
 
+  const preview = feed?.gameData?.status?.abstractGameState === 'Preview';
+  const scheduleStatus = daySchedule.find(g => String(g.gamePk) === String(gamePk))?.status?.abstractGameState;
+  useEffect(() => {
+    if (!preview) return;
+    // A preview has no live socket yet. Check first pitch even if the strip shows a different day.
+    const check = () => {
+      if (document.visibilityState !== 'hidden') void refreshLiveFeed();
+    };
+    if (scheduleStatus && scheduleStatus !== 'Preview') check();
+    const timer = setInterval(check, 60000);
+    return () => clearInterval(timer);
+  }, [preview, scheduleStatus, refreshLiveFeed]);
+
   const { status: wsStatus, lastUpdate } = useMLBWebSocket(
     gamePk ? parseInt(gamePk) : null,
     feed?.gameData?.status?.abstractGameState,

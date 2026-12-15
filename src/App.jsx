@@ -226,6 +226,7 @@ function TopNavBar({ showPrimaryLinks, moreActive, isDark }) {
               <NavLink
                 key={to}
                 to={to}
+                aria-label={label}
                 end={end}
                 className={(state) => navLinkClass(state, { isDark })}
               >

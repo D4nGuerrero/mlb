@@ -1,8 +1,8 @@
 /** Role-adjusted YoY value score: 0 ≈ same, + = better, − = worse. */
 
 const NEUTRAL_THRESHOLD = 5;
-const CURRENT_SEASON = '2026';
-const PREVIOUS_SEASON = '2025';
+export const CURRENT_SEASON = String(new Date().getFullYear());
+export const PREVIOUS_SEASON = String(Number(CURRENT_SEASON) - 1);
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
@@ -283,11 +283,12 @@ export async function fetchPlayerStatcastBatting(playerId, season) {
   }
 }
 
-export async function enrichMoversWithDeltaScores(movers) {
+export async function enrichMoversWithDeltaScores(movers, signal) {
   const batchSize = 6;
   const enriched = [];
 
   for (let i = 0; i < movers.length; i += batchSize) {
+    signal?.throwIfAborted();
     const batch = movers.slice(i, i + batchSize);
     const scored = await Promise.all(
       batch.map(async (mover) => {

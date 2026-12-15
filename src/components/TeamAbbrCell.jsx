@@ -28,7 +28,7 @@ export default function TeamAbbrCell({
   nameClassName = 'text-sm font-medium',
 }) {
   const id = teamId ?? team?.id;
-  const abbr = getTeamAbbr(team ?? id);
+  const abbr = team?.abbreviation || getTeamAbbr(team ?? id);
   const name = teamName ?? team?.name ?? team?.teamName ?? abbr;
   const showAbbr = !(hidePlaceholderAbbr && abbr === '—');
 

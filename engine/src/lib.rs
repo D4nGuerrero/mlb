@@ -38,7 +38,8 @@ fn roster(team: &Team) -> serde_json::Value {
         .iter()
         .map(|b| {
             serde_json::json!({
-                "name":b.name,"hand":b.hand,"id":b.id
+                "name":b.name,"hand":b.hand,"id":b.id,"power":b.power,"miss":b.miss,
+                "swing":b.swing,"loft":b.loft,"pull":b.pull
             })
         })
         .collect();
@@ -94,7 +95,9 @@ pub fn run(input: &[u8]) -> Result<Vec<u8>, String> {
     {
         return Err("Invalid teams, players or simulation parameters".into());
     }
-    if !request.inputs.iter().all(contact::Command::valid)
+    if request.inputs.iter().any(|c| {
+        c.probe && (request.mode != "game" || Some(c.step) != request.steps || c.swing.is_some())
+    }) || !request.inputs.iter().all(contact::Command::valid)
         || request.inputs.windows(2).any(|w| w[0].step >= w[1].step)
     {
         return Err("Invalid batting input or step order".into());

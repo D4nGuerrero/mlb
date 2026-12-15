@@ -32,16 +32,20 @@ function prepareBarrel(root: T.Object3D, feetPerUnit: number) {
 
 // Simple Bat by Blender3D, CC BY 4.0. Static mesh with its local origin
 // between the hands and +Y along the barrel. GLB units are meters.
-export function createBat(scene: T.Scene, redraw: () => void) {
-  const group = new T.Group();
-  scene.add(group);
+export function batMesh() {
   const outline = batProfile.map(([y, r]) => new T.Vector2(r, y));
   outline.unshift(new T.Vector2(0, batProfile[0][0]));
   outline.push(new T.Vector2(0, batProfile.at(-1)![0]));
-  const proxy = new T.Mesh(
+  return new T.Mesh(
     new T.LatheGeometry(outline, 24),
     new T.MeshStandardMaterial({ color: 0xc79363 }),
   );
+}
+
+export function createBat(scene: T.Scene, redraw: () => void) {
+  const group = new T.Group();
+  scene.add(group);
+  const proxy = batMesh();
   group.add(proxy);
   let difficulty: Difficulty | undefined;
   let setBarrel = prepareBarrel(proxy, 1);
