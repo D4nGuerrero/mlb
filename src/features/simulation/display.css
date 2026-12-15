@@ -28,19 +28,49 @@
 .sim-player {
   background: #020617;
 }
-/* Match the on-air frame, 392 × 246 at 1920 × 1080, with the
-   diamonds inside the bounds. Anchor to the canvas, even in fullscreen. */
-.sim-broadcast-score {
+/* FOX is 392 × 246 on a 1920 × 1080 frame. Medium is that width.
+   Small and Large are 25% under and over each bug's own medium width. */
+.sim-fox-score,
+.sim-rsn-score,
+.sim-classic-score {
+  --bug-scale: 1;
+}
+.sim-fox-score[data-size='small'],
+.sim-rsn-score[data-size='small'],
+.sim-classic-score[data-size='small'] {
+  --bug-scale: 0.75;
+}
+.sim-fox-score[data-size='large'],
+.sim-rsn-score[data-size='large'],
+.sim-classic-score[data-size='large'] {
+  --bug-scale: 1.25;
+}
+.sim-fox-score {
   position: absolute;
   right: 4.27%;
   bottom: 3.24%;
-  width: 20.42%;
+  width: calc(20.42% * var(--bug-scale));
   height: auto;
   pointer-events: none;
   filter: drop-shadow(0 1px 1px rgb(0 0 0 / 35%));
 }
-.sim-viewport:has(.sim-broadcast-score) .sim-play-status {
+.sim-viewport:has(.sim-fox-score) .sim-play-status {
   max-width: 70%;
+}
+.sim-rsn-score {
+  position: absolute;
+  right: 4.27%;
+  bottom: 3.24%;
+  width: calc(25% * var(--bug-scale));
+  height: auto;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 35%));
+}
+.sim-viewport:has(.sim-rsn-score) .sim-play-status {
+  max-width: 16%;
+}
+.sim-classic-score {
+  zoom: var(--bug-scale);
 }
 .sim-player .sim-lineup {
   background: #0f172a;

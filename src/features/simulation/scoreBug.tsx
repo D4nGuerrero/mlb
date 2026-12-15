@@ -4,7 +4,8 @@ import type { Game, Play, Team } from './types';
 import { getTeamColorPalette } from '../../utils/teamColors.js';
 import { teamLogoUrl } from '../../utils/mlbHelpers.js';
 
-export type ScorebugStyle = 'broadcast' | 'classic';
+export type ScorebugStyle = 'fox' | 'classic' | 'rsn';
+export type ScorebugSize = 'small' | 'medium' | 'large';
 
 function backName(name: string) {
   const parts = name
@@ -17,11 +18,20 @@ function backName(name: string) {
     .toLocaleUpperCase();
 }
 
-export function ClassicScoreBug({ game, clubs }: { game: Game; clubs: Team[] }) {
+export function ClassicScoreBug({
+  game,
+  clubs,
+  size = 'medium',
+}: {
+  game: Game;
+  clubs: Team[];
+  size?: ScorebugSize;
+}) {
   return (
     <div
       aria-hidden="true"
-      className="hidden shrink-0 overflow-hidden rounded-md bg-slate-950/90 text-[11px] font-bold tabular-nums shadow sm:flex"
+      data-size={size}
+      className="sim-classic-score hidden shrink-0 overflow-hidden rounded-md bg-slate-950/90 text-[11px] font-bold tabular-nums shadow sm:flex"
     >
       {clubs.map((team, i) => (
         <div
@@ -34,7 +44,9 @@ export function ClassicScoreBug({ game, clubs }: { game: Game; clubs: Team[] }) 
         </div>
       ))}
       <div className="flex min-w-[78px] flex-col items-center justify-center bg-slate-100 px-2 text-slate-950">
-        <span>{game.done ? 'FINAL' : (game.side ? '▼ ' : '▲ ') + game.inning}</span>
+        <span>
+          {game.done ? 'FINAL' : (game.side ? '▼ ' : '▲ ') + game.inning}
+        </span>
         {!game.done && (
           <span>
             {game.balls}–{game.strikes} · {game.outs} out
@@ -80,7 +92,11 @@ function NumberMark({
       fillRule="evenodd"
     >
       {chars.map((c, i) => (
-        <path key={i} transform={`translate(${i * 38})`} d={digits[Number(c)]} />
+        <path
+          key={i}
+          transform={`translate(${i * 38})`}
+          d={digits[Number(c)]}
+        />
       ))}
     </g>
   );
@@ -147,7 +163,10 @@ const bags = [
 ];
 function Bases({ game, id }: { game: Game; id: string }) {
   return (
-    <g strokeLinejoin="round" style={{ filter: 'drop-shadow(0px 3px 2.5px #0009)' }}>
+    <g
+      strokeLinejoin="round"
+      style={{ filter: 'drop-shadow(0px 3px 2.5px #0009)' }}
+    >
       {[1, 0, 2].map((i) => {
         const path = bags[i];
         const on = !!game.bases[2 - i];
@@ -184,7 +203,10 @@ function nameWidth(name: string) {
   // Condense long surnames before they reach the right-aligned statistics.
   return Math.min(
     222,
-    Array.from(name).reduce((w, c) => w + ("I.' ".includes(c) ? 7 : 'MW'.includes(c) ? 21 : 16), 0),
+    Array.from(name).reduce(
+      (w, c) => w + ("I.' ".includes(c) ? 7 : 'MW'.includes(c) ? 21 : 16),
+      0,
+    ),
   );
 }
 
@@ -192,10 +214,12 @@ export function BroadcastScoreBug({
   game,
   clubs,
   event,
+  size = 'medium',
 }: {
   game: Game;
   clubs: Team[];
   event?: Play;
+  size?: ScorebugSize;
 }) {
   const id = useId();
   const { side, pitcher, pitcherIndex, batter } = matchup(clubs, game, event);
@@ -212,14 +236,19 @@ export function BroadcastScoreBug({
   const hitter = backName(batter.name);
   const count = game.balls + '-' + game.strikes;
   const outs = outCount === 1 ? 'OUT' : 'OUTS';
-  const runners = game.bases.flatMap((r, i) => (r ? ['first', 'second', 'third'][i] : []));
-  const score = clubs.map((team, i) => team.code + ' ' + game.sides[i].score).join(', ');
+  const runners = game.bases.flatMap((r, i) =>
+    r ? ['first', 'second', 'third'][i] : [],
+  );
+  const score = clubs
+    .map((team, i) => team.code + ' ' + game.sides[i].score)
+    .join(', ');
   const label = game.done
     ? 'Final. ' + score
     : `${score}. ${side ? 'Bottom' : 'Top'} ${inning}, ${count}, ${outCount} ${outs}. ${runners.length ? 'Runners on ' + runners.join(', ') : 'Bases empty'}. ${arm} pitching, ${pitches} ${pitches === 1 ? 'pitch' : 'pitches'}. ${hitter} batting, ${line.h} for ${line.ab}.`;
   return (
     <svg
-      className="sim-broadcast-score"
+      className="sim-fox-score"
+      data-size={size}
       viewBox="0 0 400 251"
       role="img"
       aria-label={label}
@@ -257,10 +286,24 @@ export function BroadcastScoreBug({
       </defs>
       {!game.done && (
         <g fontSize="29.5">
-          <rect width="400" height="40" fill={getTeamColorPalette(clubs[1 - side].id).primary} />
-          <rect y="40" width="400" height="39" fill={getTeamColorPalette(clubs[side].id).primary} />
+          <rect
+            width="400"
+            height="40"
+            fill={getTeamColorPalette(clubs[1 - side].id).primary}
+          />
+          <rect
+            y="40"
+            width="400"
+            height="39"
+            fill={getTeamColorPalette(clubs[side].id).primary}
+          />
           <rect width="400" height="79" fill={`url(#${id}-shade)`} />
-          <text x="42" y="30.5" textLength={nameWidth(arm)} lengthAdjust="spacingAndGlyphs">
+          <text
+            x="42"
+            y="30.5"
+            textLength={nameWidth(arm)}
+            lengthAdjust="spacingAndGlyphs"
+          >
             {arm}
           </text>
           <text
@@ -277,14 +320,21 @@ export function BroadcastScoreBug({
               {slot + 1}.
             </text>
           )}
-          <text x="42" y="70" textLength={nameWidth(hitter)} lengthAdjust="spacingAndGlyphs">
+          <text
+            x="42"
+            y="70"
+            textLength={nameWidth(hitter)}
+            lengthAdjust="spacingAndGlyphs"
+          >
             {hitter}
           </text>
           <text
             x="386"
             y="70"
             textAnchor="end"
-            textLength={50 + 16 * (String(line.h).length + String(line.ab).length)}
+            textLength={
+              50 + 16 * (String(line.h).length + String(line.ab).length)
+            }
             lengthAdjust="spacingAndGlyphs"
           >
             {line.h}
@@ -293,9 +343,20 @@ export function BroadcastScoreBug({
           </text>
         </g>
       )}
-      <SidePlate team={clubs[0]} score={game.sides[0].score} home={false} id={id} />
+      <SidePlate
+        team={clubs[0]}
+        score={game.sides[0].score}
+        home={false}
+        id={id}
+      />
       <SidePlate team={clubs[1]} score={game.sides[1].score} home id={id} />
-      <rect x="129" y="88" width="142" height="132" fill={`url(#${id}-center)`} />
+      <rect
+        x="129"
+        y="88"
+        width="142"
+        height="132"
+        fill={`url(#${id}-center)`}
+      />
       <g fill="#161616" fontWeight="900">
         {game.done ? (
           <text
@@ -310,7 +371,9 @@ export function BroadcastScoreBug({
           </text>
         ) : (
           <>
-            <path d={side ? 'M143 110H159L151 124Z' : 'M143 123H159L151 109Z'} />
+            <path
+              d={side ? 'M143 110H159L151 124Z' : 'M143 123H159L151 109Z'}
+            />
             <NumberMark
               value={inning}
               height={27}
@@ -329,7 +392,12 @@ export function BroadcastScoreBug({
                 {count}
               </text>
             )}
-            <NumberMark value={outCount} x={outCount === 1 ? 166 : 161} y={147} height={27} />
+            <NumberMark
+              value={outCount}
+              x={outCount === 1 ? 166 : 161}
+              y={147}
+              height={27}
+            />
             <text
               x={outCount === 1 ? 184 : 181}
               y="174"
@@ -343,6 +411,257 @@ export function BroadcastScoreBug({
         )}
       </g>
       {!game.done && <Bases game={game} id={id} />}
+    </svg>
+  );
+}
+
+function gem(x: number, y: number, r: number) {
+  return `M${x} ${y - r}L${x + r} ${y}L${x} ${y + r}L${x - r} ${y}Z`;
+}
+
+// Optical centers measured from the cropped 2030 × 610 lower third.
+// Both panels use the same inset border, score column and cap-logo sizing.
+function RsnPanel({
+  team,
+  score,
+  home,
+  id,
+}: {
+  team: Team;
+  score: number;
+  home: boolean;
+  id: string;
+}) {
+  const divider = home ? 1677 : 353;
+  const digits = String(score).length;
+  return (
+    <g>
+      <rect
+        x={home ? 1015 : 0}
+        width="1015"
+        height="432"
+        fill={getTeamColorPalette(team.id).primary}
+      />
+      <rect
+        x={home ? 1015 : 0}
+        width="1015"
+        height="432"
+        fill={`url(#${id}-light)`}
+      />
+      <rect
+        x={divider - 4}
+        y="12"
+        width="12"
+        height="413"
+        fill="#000"
+        opacity=".38"
+      />
+      <rect
+        x={divider + (home ? 4 : -4)}
+        y="14"
+        width="3"
+        height="410"
+        fill="#fff"
+        opacity=".16"
+      />
+      <image
+        href={teamLogoUrl(team.id, { preferDark: true, forceRegular: false })}
+        x={(home ? 1476 : 555) - 194}
+        y="18"
+        width="388"
+        height="388"
+        preserveAspectRatio="xMidYMid meet"
+        style={{ filter: 'drop-shadow(0px 15px 12px #0007)' }}
+      />
+      <text
+        x={home ? 1852 : 180}
+        y="303"
+        fontSize="250"
+        fontWeight="700"
+        textLength={digits === 1 ? 145 : 298}
+        lengthAdjust="spacingAndGlyphs"
+        style={{ filter: 'drop-shadow(0px 6px 8px #0003)' }}
+      >
+        {score}
+      </text>
+    </g>
+  );
+}
+
+export function RsnScoreBug({
+  game,
+  clubs,
+  event,
+  size = 'medium',
+}: {
+  game: Game;
+  clubs: Team[];
+  event?: Play;
+  size?: ScorebugSize;
+}) {
+  const id = useId();
+  const changing = event && !event.scenario && event.side !== game.side;
+  const half = event?.side ?? game.side;
+  const inning = changing ? event.inning : game.inning;
+  const outCount = changing ? event.outs : game.outs;
+  const runners = game.bases.flatMap((r, i) =>
+    r ? ['first', 'second', 'third'][i] : [],
+  );
+  const scoreLine = clubs
+    .map((team, i) => team.code + ' ' + game.sides[i].score)
+    .join(', ');
+  const outWord = outCount === 1 ? 'OUT' : 'OUTS';
+  const label = game.done
+    ? 'Final. ' + scoreLine
+    : `${scoreLine}. ${half ? 'Bottom' : 'Top'} ${inning}, ${game.balls}-${game.strikes}, ${outCount} ${outWord}. ${runners.length ? 'Runners on ' + runners.join(', ') : 'Bases empty'}.`;
+  const bases = [
+    { x: 1015, y: 178, base: 1 },
+    { x: 889, y: 305, base: 2 },
+    { x: 1141, y: 305, base: 0 },
+  ];
+  return (
+    <svg
+      className="sim-rsn-score"
+      data-size={size}
+      viewBox="0 0 2030 610"
+      role="img"
+      aria-label={label}
+      fontFamily="'Arial', 'Helvetica Neue', sans-serif"
+      textAnchor="middle"
+      fill="#fff"
+      fontWeight="700"
+    >
+      <defs>
+        <clipPath id={id + '-bar'}>
+          <rect width="2030" height="432" rx="39" />
+        </clipPath>
+        <radialGradient id={id + '-light'} cx="39%" cy="19%" r="90%">
+          <stop stopColor="#fff" stopOpacity=".04" />
+          <stop offset="1" stopColor="#000" stopOpacity=".32" />
+        </radialGradient>
+        <linearGradient id={id + '-black'} x2="0" y2="1">
+          <stop stopColor="#090909" />
+          <stop offset="1" stopColor="#121212" />
+        </linearGradient>
+      </defs>
+      <rect
+        x="160"
+        y="382"
+        width="1708"
+        height="194"
+        rx="31"
+        stroke="#171717"
+        strokeWidth="5"
+        fill={`url(#${id}-black)`}
+      />
+      <rect
+        x="162"
+        y="382"
+        width="1704"
+        height="192"
+        rx="29"
+        stroke="#ffffff"
+        strokeOpacity=".22"
+        strokeWidth="2"
+        fill="none"
+      />
+      <g clipPath={`url(#${id}-bar)`}>
+        {clubs.map((team, i) => (
+          <RsnPanel
+            key={i}
+            team={team}
+            score={game.sides[i].score}
+            home={i === 1}
+            id={id}
+          />
+        ))}
+        <rect
+          x="10"
+          y="11"
+          width="2010"
+          height="415"
+          rx="32"
+          stroke="#000"
+          strokeOpacity=".42"
+          strokeWidth="6"
+          fill="none"
+        />
+        <rect
+          x="13"
+          y="14"
+          width="2004"
+          height="410"
+          rx="29"
+          stroke="#fff"
+          strokeOpacity=".10"
+          strokeWidth="2"
+          fill="none"
+        />
+      </g>
+      <path
+        d={gem(1015, 305, 300)}
+        fill="#101010"
+        stroke="#f7f7f7"
+        strokeWidth="7"
+      />
+      {game.done ? (
+        <text
+          x="1015"
+          y="341"
+          fontSize="111"
+          textLength="340"
+          lengthAdjust="spacingAndGlyphs"
+        >
+          FINAL
+        </text>
+      ) : (
+        <>
+          {bases.map(({ x, y, base }) => {
+            const on = !!game.bases[base];
+            return (
+              <path
+                key={base}
+                d={gem(x, y, 104)}
+                fill={on ? '#fff' : 'none'}
+                stroke={on ? '#fff' : '#747474'}
+                strokeWidth="6"
+              />
+            );
+          })}
+          <path
+            d="M985 348L1015 318L1045 348Z"
+            fill={half ? '#515151' : '#fff'}
+          />
+          <text
+            x="1015"
+            y="489"
+            fontSize="157"
+            textLength={inning < 10 ? 90 : 168}
+            lengthAdjust="spacingAndGlyphs"
+          >
+            {inning}
+          </text>
+          <path d="M984 513H1046L1015 545Z" fill={half ? '#fff' : '#515151'} />
+          <g fontSize="121">
+            <text
+              x="550"
+              y="547"
+              textLength="205"
+              lengthAdjust="spacingAndGlyphs"
+            >
+              {game.balls}-{game.strikes}
+            </text>
+            <text
+              x="1524"
+              y="547"
+              textLength={outCount === 1 ? 375 : 464}
+              lengthAdjust="spacingAndGlyphs"
+            >
+              {outCount} {outWord}
+            </text>
+          </g>
+        </>
+      )}
     </svg>
   );
 }

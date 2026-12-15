@@ -101,7 +101,8 @@ function Setup({
 }) {
   const [draft, setDraft] = useState(settings);
   const [revision, setRevision] = useState(0);
-  const [scorebug, setScorebug] = useLocalStorageState('game-scorebug', 'broadcast');
+  const [scorebug, setScorebug] = useLocalStorageState('game-scorebug', 'fox');
+  const [scoreSize, setScoreSize] = useLocalStorageState('game-scorebug-size', 'medium');
   const venue = teams[draft.park ?? draft.teams[1]];
   function change(
     key: 'teams' | 'leadoff' | 'starters',
@@ -267,11 +268,24 @@ function Setup({
             Scorebug
             <select
               className={cn(input, text)}
-              value={scorebug === 'classic' ? 'classic' : 'broadcast'}
+              value={scorebug === 'classic' || scorebug === 'rsn' ? scorebug : 'fox'}
               onChange={(e) => setScorebug(e.target.value)}
             >
-              <option value="broadcast">Broadcast</option>
+              <option value="fox">FOX</option>
+              <option value="rsn">RSN</option>
               <option value="classic">Classic</option>
+            </select>
+          </label>
+          <label className={label}>
+            Size
+            <select
+              className={cn(input, text)}
+              value={scoreSize === 'small' || scoreSize === 'large' ? scoreSize : 'medium'}
+              onChange={(e) => setScoreSize(e.target.value)}
+            >
+              <option value="small">Small</option>
+              <option value="medium">Medium</option>
+              <option value="large">Large</option>
             </select>
           </label>
         </div>

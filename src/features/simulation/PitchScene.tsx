@@ -20,7 +20,7 @@ import {
   type Point,
 } from './motion';
 import { useLocalStorageState } from '../../hooks/useStorageState';
-import { BroadcastScoreBug, ClassicScoreBug } from './scoreBug';
+import { BroadcastScoreBug, ClassicScoreBug, RsnScoreBug } from './scoreBug';
 import { height, line, oval, stadium, width, type Context } from './ballpark';
 import { drawBatter, drawBattery, drawPitcher } from './players';
 import { colors } from './uniform';
@@ -286,7 +286,9 @@ export default function PitchScene({
   const callText = useRef<HTMLDivElement>(null);
   const renderer = useRef<ReturnType<typeof createBroadcast>>(null);
   const [camera, setCamera] = useState<Camera>('Broadcast');
-  const [scorebug] = useLocalStorageState('game-scorebug', 'broadcast');
+  const [scorebug] = useLocalStorageState('game-scorebug', 'fox');
+  const [scoreSize] = useLocalStorageState('game-scorebug-size', 'medium');
+  const bugSize = scoreSize === 'small' || scoreSize === 'large' ? scoreSize : 'medium';
   // Bring the field into view once on Auto start. Repeated scrolling as
   // the worker commits each pitch makes the pause button a moving target.
   const manualClip = !auto && !clip?.pending && !clip?.change ? clip : undefined;
@@ -828,15 +830,26 @@ export default function PitchScene({
             <ClassicScoreBug
               game={upcoming && committed ? committed : clip?.preview ? { ...game, side } : game}
               clubs={clubs}
+              size={bugSize}
             />
           )}
         </div>
-        {scorebug !== 'classic' && (
-          <BroadcastScoreBug
+        {scorebug === 'rsn' ? (
+          <RsnScoreBug
             game={upcoming && committed ? committed : game}
             event={clip?.change || game.done ? undefined : clip?.event}
             clubs={clubs}
+            size={bugSize}
           />
+        ) : (
+          scorebug !== 'classic' && (
+            <BroadcastScoreBug
+              game={upcoming && committed ? committed : game}
+              event={clip?.change || game.done ? undefined : clip?.event}
+              clubs={clubs}
+              size={bugSize}
+            />
+          )
         )}
       </div>
       <div className="sim-lineup flex flex-wrap items-center gap-2 border-t border-slate-800 bg-slate-900 px-3 py-2.5 text-sm font-semibold text-white sm:px-4">
