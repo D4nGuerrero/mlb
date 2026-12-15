@@ -27,7 +27,9 @@ import {
   release,
 } from './motion';
 import { ballpark, ballShadow, connect, models, v, type V } from './diamond3d';
-import { athlete } from './athlete';
+import { athlete, type Pose } from './athlete';
+import { defenderPose } from './defenderPose';
+import type { Member } from './roster';
 import { watchPlay } from './plateUmpire';
 import {
   battedPoint,
@@ -78,8 +80,12 @@ export type Orbit = typeof initialOrbit & {
   seat?: [number, number, number];
   subject?: string;
   firstPerson?: boolean;
+  maskView?: boolean;
   marker?: boolean;
   free?: boolean;
+  // In eye-level mode center stores the camera position instead of an orbit pivot.
+  walk?: boolean;
+  target?: string;
   sideView?: boolean;
   preview?: Pitch;
   followBall?: boolean;
@@ -91,6 +97,7 @@ export type Orbit = typeof initialOrbit & {
   // it was opened from. Absent values keep the inspect-orbit defaults.
   distance?: number;
   fov?: number;
+  roll?: number;
   // Clip plane of that mode. The catcher and eye lenses sit inside a mesh,
   // and a closer plane draws the inside of the helmet instead of the field.
   near?: number;
@@ -149,6 +156,7 @@ export function orbitFromFrame(frame: {
   fov: number;
   aim: [number, number, number];
   near?: number;
+  roll?: number;
 }): Orbit {
   const aim = framedAim(frame.eye, frame.aim);
   const dx = frame.eye[0] - aim[0];
@@ -165,8 +173,34 @@ export function orbitFromFrame(frame: {
     distance,
     fov: frame.fov,
     near: frame.near,
+    roll: frame.roll,
   };
 }
+// A broadcast lens can be hundreds of feet from its target. Preserve that
+// optical center when zooming. Inspection presets still dolly around contact.
+export function freeProjection(p: Orbit) {
+  const radius = p.distance ?? (p.sideView ? 30 : inspectDistance);
+  const base = p.fov ?? (p.sideView ? 16 : 35);
+  const half = Math.tan(base * Math.PI / 360);
+  const optical = p.distance !== undefined && p.fov !== undefined;
+  const distance = optical ? radius : radius / p.zoom;
+  const tangent = optical ? half / p.zoom : half;
+  return {
+    distance,
+    fov: Math.atan(tangent) * 360 / Math.PI,
+    height: 2 * distance * tangent,
+    minZoom: optical ? Math.min(1, half / Math.tan(105 * Math.PI / 360)) : 0.1,
+    maxZoom: optical ? Math.max(1, Math.min(10, half / Math.tan(0.75 * Math.PI / 360))) : 10,
+    sensitivity: optical ? clamp(tangent / Math.tan(35 * Math.PI / 360), 0.025, 1) : 1,
+  };
+}
+
+export function cameraFloor(x: number, z: number) {
+  const underStand = (Math.abs(x) + z - 66) / Math.SQRT2;
+  const along = (Math.abs(x) - z - 90) / Math.SQRT2;
+  return Math.abs(along) < 31 && underStand > -6.5 && underStand < 26 ? -3.2 : 0.28;
+}
+
 const warmup: Pitch = {
   kind: 'Four-seam',
   mph: 95,
@@ -254,7 +288,7 @@ export function createBroadcast(
   const fanClock = { value: 0 };
   const cheer = { value: new T.Vector3(0, -10, 0) };
   const earlyFans = { value: 0 };
-  const fielders = ballpark(scene, m, venue, generic, fanClock, cheer, earlyFans);
+  ballpark(scene, m, venue, generic, fanClock, cheer, earlyFans);
   const people = world && worldView(scene, m, world);
   const squads = world?.clubs ?? clubs.map((team) => buildClub(team, team.uniformSeed));
   const personnel = sidelines(scene, m, squads, venue, world);
@@ -295,8 +329,9 @@ export function createBroadcast(
   const model = baseball(scene, () => renderer.render(scene, lens));
   const { ball } = model;
   const shadow = ballShadow(scene);
+  const cameraFocusTarget = v(0, 2.5, 0);
   const cameraFocus = v(0, 2.5, 0);
-  const framed = { eye: v(0, 8, 20), aim: v(0, 2.5, 0), fov: 35, near: 0.3 };
+  const framed = { eye: v(0, 8, 20), aim: v(0, 2.5, 0), fov: 35, near: 0.3, roll: 0 };
   const marker = new T.Group();
   for (const [inside, outside, opacity] of [
     [0.95, 1, 0.96],
@@ -332,17 +367,8 @@ export function createBroadcast(
   const bat = createBat(scene, () => renderer.render(scene, lens));
   const actors = new Map<string, ReturnType<typeof players>>();
   const runners = new Map<number, ReturnType<typeof athlete>>();
-  const relayTeams = new Map<number, ReturnType<typeof athlete>[]>();
-  const infielders = new Map<number, ReturnType<typeof defense>>();
-  function defense(side: number) {
-    const team = clubs[1 - side];
-    return {
-      infielder: athlete(scene, m, team, side === 1, 'infielder'),
-      baseman: athlete(scene, m, team, side === 1, 'infielder'),
-      relay: athlete(scene, m, team, side === 1, 'infielder'),
-      official: athlete(scene, m, team, side === 1, 'baseUmpire'),
-    };
-  }
+  const defenders = new Map<Member, ReturnType<typeof athlete>>();
+  const official = athlete(scene, m, clubs[0], false, 'baseUmpire');
   function players(side: number, left: boolean, batsLeft: boolean) {
     const defensive = clubs[1 - side],
       offense = clubs[side];
@@ -524,51 +550,33 @@ export function createBroadcast(
       !solo && p && show?.toss && t > 0.06
         ? returnFrame(show.toss, p, t, batsLeft, left, pocket)
         : undefined;
-    if (exchange?.fielders.length && !relayTeams.has(side)) {
-      relayTeams.set(
-        side,
-        exchange.fielders.map(() => athlete(scene, m, clubs[1 - side], side === 1, 'infielder')),
-      );
+    official.g.visible = false;
+    for (const rig of defenders.values()) rig.g.visible = false;
+    function positionDefender(zone: number, pose: Pose) {
+      const member = zone === 8 ? arm : names[zone];
+      if (!member || solo || world?.changing) return;
+      let rig = defenders.get(member);
+      if (!rig) {
+        rig = athlete(scene, m, clubs[1 - side], side === 1,
+          zone >= 4 && zone < 7 ? 'outfield' : 'infielder');
+        rig.setName(member);
+        defenders.set(member, rig);
+      }
+      rig.g.visible = true;
+      rig.pose(pose);
     }
-    for (const [team, actors] of relayTeams) {
-      actors.forEach((actor, i) => {
-        const pose = team === side && exchange?.fielders[i];
-        actor.g.visible = !!pose;
-        if (pose) {
-          actor.setName(names?.[i]);
-          actor.pose(pose);
-        }
-      });
-    }
-    fielders(
-      clubs[1 - side],
-      p?.flight ?? null,
-      t,
-      play?.zone,
-      solo,
-      !!steal,
-      live,
-      !!exchange?.fielders.length,
-      names,
-    );
-    if ((play || steal || live) && !infielders.has(side)) infielders.set(side, defense(side));
-    for (const [team, group] of infielders) {
-      for (const player of Object.values(group)) player.g.visible = team === side && !!play;
-      group.relay.g.visible = false;
-    }
-    if (steal) {
-      const { infielder } = infielders.get(side)!;
-      infielder.g.visible = true;
-      infielder.setName(names?.[2]);
-      infielder.pose(steal.fielder);
+    if (!solo && !world?.changing) {
+      for (let zone = 0; zone < 7; zone++) {
+        const assigned = exchange?.fielders[zone] ??
+          (zone === 2 ? steal?.fielder : undefined) ??
+          (play?.zone === zone ? action?.fielder : undefined) ??
+          (zone === 3 ? action?.first : undefined);
+        if (!assigned && field?.players.some(player => player.zone === zone)) continue;
+        positionDefender(zone, assigned ?? defenderPose(zone, p?.flight ?? null, t, live));
+      }
     }
     if (action) {
-      const { infielder, baseman, official } = infielders.get(side)!;
-      infielder.setName(names?.[play!.zone]);
-      baseman.setName(names?.[3]);
-      infielder.pose(action.fielder);
-      baseman.g.visible = !!action.first;
-      if (action.first) baseman.pose(action.first);
+      official.g.visible = true;
       official.pose(action.umpire);
     }
     const missed = event?.running === 'Wild pitch' || event?.running === 'Uncaught third strike';
@@ -679,6 +687,9 @@ export function createBroadcast(
       if (!runners.has(id)) runners.set(id, athlete(scene, m, clubs[side], side === 0, 'hitter'));
       const body = runners.get(id)!;
       body.setName(batting.bats[route.id]);
+      const runnerHand = clubs[side].bats[route.id]?.hand;
+      body.helmet.getObjectByName('jaw')!.scale.x =
+        runnerHand === 'L' || (runnerHand === 'S' && !left) ? -1 : 1;
       const clock = show?.runnerTime(route, time) ?? t;
       const { s } = progress(route, clock);
       const after = show && route.to === 4 && !route.out ? time - show.touch(route) : -1;
@@ -778,24 +789,21 @@ export function createBroadcast(
       exchange?.catcher ?? steal?.catcher ?? receive(p, time, batsLeft, false, missed, pocket);
     catcher.pose(receiving);
     if (field) {
-      const { infielder, baseman, relay, official } = infielders.get(side)!;
-      field.players.forEach(({ zone, pose }, i) => {
+      field.players.forEach(({ zone, pose }) => {
         // Let the pitcher finish his delivery and catcher receive before
         // switching to the fielding pose behind the broadcast cut.
         if (zone >= 7 && t < (zone === 8 && live?.cover_first ? 0.62 : 0.49)) return;
         if (zone === 8) pitcher.g.visible = false;
-        const actor = zone === 7 ? catcher : [infielder, baseman, relay][i];
-        actor.g.visible = true;
-        actor.setName(zone === 8 ? arm : names?.[zone]);
-        actor.pose(pose);
+        if (zone === 7) catcher.pose(pose);
+        else positionDefender(zone, pose);
       });
       if (field.umpire) {
         official.g.visible = true;
         official.pose(field.umpire);
       }
     }
-    umpire.g.visible = camera !== 'Umpire' && camera !== 'Catcher' && camera !== 'Behind plate';
-    catcher.head.visible = camera !== 'Catcher';
+    umpire.g.visible = (camera !== 'Umpire' || !!orbit.maskView) && camera !== 'Catcher' && camera !== 'Behind plate';
+    catcher.head.visible = camera !== 'Catcher' || !!orbit.maskView;
     bat.pose(batter.grip, batter.axis, p ? p.difficulty : readyDifficulty);
     hitter.head.visible = true;
     const cut =
@@ -811,7 +819,7 @@ export function createBroadcast(
       if (eyes) hitter.head.visible = false;
       umpire.g.visible = false;
       catcher.g.visible = catcherLens;
-      if (catcherLens) catcher.head.visible = false;
+      if (catcherLens) catcher.head.visible = !!orbit.maskView;
       const phase = p?.aim ? batTime - arrival(p) - p.aim.offset : 0;
       const swinging = !!p?.aim && phase >= -0.132 && phase < 0.21;
       // The eye camera sits inside the stance, so the bat stays out of that
@@ -973,6 +981,7 @@ export function createBroadcast(
       delete lens.userData.aim;
       framed.eye.copy(pos);
       framed.aim.copy(aim);
+      framed.roll = 0;
       framed.fov = fov;
       framed.near = lens.near;
     }
@@ -1027,7 +1036,7 @@ export function createBroadcast(
       }
       if (world.break) {
         umpire.g.visible = false;
-        for (const group of infielders.values()) group.official.g.visible = false;
+        official.g.visible = false;
       }
       people.render((insert || replay) && !world.changing, !!(field?.umpire || action));
       const toss = world.returnThrow;
@@ -1371,6 +1380,7 @@ export function createBroadcast(
           break;
         case 'Umpire': {
           view(umpView.eye, umpView.aim, umpView.fov);
+          framed.roll = umpView.roll;
           lens.rotateZ(umpView.roll);
           break;
         }
@@ -1389,7 +1399,17 @@ export function createBroadcast(
         default:
           view(v(-15.5, 24, -310), v(0, 3.34 + 0.83 * early, -30), 3.04 + 0.32 * early);
       }
-    if (eyes && box) {
+    const throughMask = orbit.maskView && (box ? catcherLens :
+      camera === 'Umpire' || camera === 'Catcher');
+    if (throughMask && !world?.changing) {
+      const head = camera === 'Umpire' ? umpire.head : catcher.head;
+      // Clip the face just ahead of the nose, keeping the actual cage in frame.
+      const eye = head.localToWorld(v(0, 0.008, 0.36));
+      const gaze = head.localToWorld(v(0, -0.155, 1.36));
+      lens.near = 0.125;
+      view(eye, gaze, 66);
+      if (box) useAimCamera(lens);
+    } else if (eyes && box) {
       // Head local +Z is the face; the eyes sit at local (0, 0.008, 0.36).
       // From a righty's stance the zone is about local (-1.8, -2.6, 1.9), so
       // look down and toward the plate. That bias still follows the head.
@@ -1441,18 +1461,35 @@ export function createBroadcast(
       const a = (orbit.azimuth * Math.PI) / 180,
         e = (orbit.elevation * Math.PI) / 180;
       const eye = v(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
-      const position = aim
-        .clone()
-        .addScaledVector(
-          eye,
-          (orbit.distance ?? (orbit.sideView ? 30 : inspectDistance)) / orbit.zoom,
-        );
-      const underStand = (Math.abs(position.x) + position.z - 66) / Math.SQRT2;
-      const along = (Math.abs(position.x) - position.z - 90) / Math.SQRT2;
-      const inDugout = Math.abs(along) < 31 && underStand > -6.5 && underStand < 26;
-      position.y = Math.max(position.y, inDugout ? -3.2 : 0.28);
+      const projection = freeProjection(orbit);
+      const position = orbit.walk ? aim.clone() : aim.clone().addScaledVector(eye, projection.distance);
+      position.y = Math.max(position.y, cameraFloor(position.x, position.z));
+      if (orbit.walk) {
+        aim.copy(position).addScaledVector(eye, -projection.distance);
+        const target = orbit.target;
+        const agent = target && world?.byKey.get(target);
+        const bag = 90 / Math.SQRT2;
+        if (target === 'ball') {
+          if (world?.break?.battery.active) aim.copy(world.break.battery.position);
+          else if (ball.visible) aim.copy(ball.position);
+          else aim.copy(cameraFocusTarget);
+        } else if (target === 'home') aim.set(0, 0, 0);
+        else if (target === 'first') aim.set(bag, 0, -bag);
+        else if (target === 'second') aim.set(0, 0, -2 * bag);
+        else if (target === 'third') aim.set(-bag, 0, -bag);
+        else if (target === 'batter') hitter.head.getWorldPosition(aim);
+        else if (target === 'pitcher') pitcher.head.getWorldPosition(aim);
+        else if (target === 'catcher') catcher.head.getWorldPosition(aim);
+        else if (agent) aim.copy(agent.position).add(v(0, agent.activity === 'Bench' ? 2.7 : 3.4, 0));
+        if (target) {
+          cameraFocusTarget.copy(aim);
+          marker.position.set(aim.x, 0.09, aim.z);
+        }
+      }
       lens.near = orbit.near ?? 0.045;
-      view(position, aim, orbit.fov ?? (orbit.sideView ? 16 : 35));
+      view(position, aim, projection.fov);
+      framed.roll = orbit.roll ?? 0;
+      lens.rotateZ(framed.roll);
       // Catcher and the eye lens sit inside a helmet. Those modes hide the
       // head; Free camera has to keep doing that until the lens backs out.
       hitter.head.visible = position.distanceTo(hitter.head.position) > 1.05;
@@ -1487,11 +1524,15 @@ export function createBroadcast(
   return {
     draw,
     focus: cameraFocus,
+    players: world?.clubs.flatMap((club, i) => Array.from(club.members.values(), p => ({
+      key: i + ':' + p.id, label: club.team.code + ' · ' + p.name,
+    }))),
     pose: () => ({
       eye: framed.eye.toArray() as [number, number, number],
       aim: framed.aim.toArray() as [number, number, number],
       fov: framed.fov,
       near: framed.near,
+      roll: framed.roll,
     }),
     roster: () => status,
     dispose: () => {

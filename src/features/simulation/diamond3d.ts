@@ -1,12 +1,11 @@
 import { uniformKit } from './uniformKit.ts';
-import { perimeter, stations, penSection, plateSeat } from './stadiumMap.ts';
+import { perimeter, penSection, plateSeat } from './stadiumMap.ts';
 import type { Member } from './roster.ts';
 import { dugoutPoint, turf } from './dugout.ts';
 import * as T from 'three';
-import { fieldingGlove } from './glove.ts';
 import { box, plateWidth } from './homePlate.ts';
 import { getTeamColorPalette } from '../../utils/teamColors.js';
-import type { Flight, Team } from './types';
+import type { Team } from './types';
 
 export const v = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z);
 const up = v(0, 1, 0);
@@ -26,14 +25,19 @@ export const jerseyProfile = [
 ];
 export const jerseyDepth = 0.67;
 
-function jerseyRadius(height: number) {
-  for (let i = 1; i < jerseyProfile.length; i++) {
-    const [r, y] = jerseyProfile[i];
+const staffProfile = [
+  [0.61, 0.04], [0.71, 0.18], [0.79, 0.42], [0.83, 0.76],
+  [0.82, 1.02], [0.77, 1.32], [0.66, 1.61], [0.51, 1.81], [0.31, 1.93],
+];
+
+function jerseyRadius(height: number, profile: number[][]) {
+  for (let i = 1; i < profile.length; i++) {
+    const [r, y] = profile[i];
     if (height > y) continue;
-    const [prevR, prevY] = jerseyProfile[i - 1];
+    const [prevR, prevY] = profile[i - 1];
     return prevR + (r - prevR) * ((height - prevY) / (y - prevY));
   }
-  return jerseyProfile[jerseyProfile.length - 1][0];
+  return profile[profile.length - 1][0];
 }
 
 // Reuse primitives and materials across players and dispose them with this scene.
@@ -118,36 +122,38 @@ export function models() {
     }
     return badges.get(team.id)!;
   }
-  // Wrap the print around the torso so the digits stay on the shirt in profile.
-  const backs = new Map<string, T.PlaneGeometry>();
-  function lettering(
-    parent: T.Group,
-    at: V,
-    ink: string,
-    cut: 'kit' | 'bench' | 'field' = 'bench',
-    kit?: ReturnType<typeof uniformKit>,
-  ) {
-    const tex = texture(256, 256, () => {});
-    if (!backs.has(cut)) {
-      const geo = new T.PlaneGeometry(1, 1.32, 24, 14);
-      const attr = geo.getAttribute('position');
-      const field = cut === 'field';
+  const torso = new T.LatheGeometry(jerseyProfile.map(([x,y]) => new T.Vector2(x,y)), 24);
+  const staffTorso = new T.LatheGeometry(staffProfile.map(([x,y]) => new T.Vector2(x,y)), 24);
+  const prints = new Map<string,T.PlaneGeometry>();
+  const fronts = new Map<string,T.Texture>();
+  function jerseyPrint(front: boolean, staff: boolean) {
+    const key = (staff ? 'staff' : 'player') + (front ? 'front' : 'back');
+    if (!prints.has(key)) {
+      const geo = new T.PlaneGeometry(1, front ? 1.12 : 1.32, 24, 14);
+      const attr = geo.attributes.position;
       for (let i = 0; i < attr.count; i++) {
         const y = attr.getY(i);
-        const curve = Math.sqrt(1 - ((y + (field ? 0.02 : 0.05)) / (field ? 1.31 : 1.14)) ** 2);
-        const r =
-          cut === 'kit' ? jerseyRadius(at.y + y) : (field ? 0.77 : 0.76) * curve;
+        const r = jerseyRadius((front ? 1.17 : 0.976) + y, staff ? staffProfile : jerseyProfile);
         const angle = attr.getX(i) * 1.98;
-        const depth = cut === 'kit' ? r * jerseyDepth : curve * (field ? 0.58 : 0.49);
-        attr.setXYZ(i, (r + 0.012) * Math.sin(angle), y, (depth + 0.012) * Math.cos(angle));
+        attr.setXYZ(i, (r + 0.012) * Math.sin(angle), y, (r * jerseyDepth + 0.012) * Math.cos(angle));
       }
-      backs.set(cut, geo);
+      prints.set(key, geo);
     }
+    return prints.get(key)!;
+  }
+  function chest(parent: T.Group, key: string, draw: (c: CanvasRenderingContext2D) => void, staff = false) {
+    if (!fronts.has(key)) fronts.set(key, texture(256,256,draw));
+    mesh(parent, jerseyPrint(true, staff), new T.MeshBasicMaterial({
+      map: fronts.get(key)!, transparent: true, depthWrite: false,
+    }), v(0,1.17,0));
+  }
+  function lettering(parent: T.Group, ink: string, kit?: ReturnType<typeof uniformKit>, staff = false) {
+    const tex = texture(256, 256, () => {});
     const plate = mesh(
       parent,
-      backs.get(cut)!,
+      jerseyPrint(false, staff),
       new T.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }),
-      at,
+      v(0,0.976,0),
     );
     plate.rotation.y = Math.PI;
     let last: Member | undefined;
@@ -200,7 +206,7 @@ export function models() {
       link.angle = angle;
     } else roots.set(group, { member, kind, point, angle });
   }
-  return { pinstripes, mesh, oval, block, tube, span, panel, paint, badge, lettering, locate, roots };
+  return { torso, staffTorso, chest, pinstripes, mesh, oval, block, tube, span, panel, paint, badge, lettering, locate, roots };
 }
 
 export function connect(m: T.Mesh, a: V, b: V) {
@@ -619,81 +625,4 @@ export function ballpark(
   for (let i = 1; i < wall.length; i++)
     section(wall[i - 1], wall[i], false, i === 2 || i === wall.length - 2);
   section(wall[0], wall.at(-1)!, true);
-  // Approximate the first steps toward the ball from the seven fielding zones.
-  const defenders = stations.map((start) => {
-    const group = new T.Group();
-    scene.add(group);
-    const legs: T.Mesh[] = [],
-      jersey: T.Mesh[] = [];
-    for (const d of [-1, 1]) {
-      legs.push(m.span(group, '#e8e8e8', 0.22, v(d * 0.63, 0.05, 0), v(d * 0.32, 2.7, 0), 0.34));
-      jersey.push(m.span(group, '#ffffff', 0.18, v(d * 0.67, 4.4, 0), v(d * 0.9, 2.8, 0.45)));
-    }
-    const glove = fieldingGlove(m, 'outfield');
-    glove.rotation.set(-0.18, -0.48, -2.75, 'YXZ');
-    glove.position.set(0.9, 2.8, 0.45).add(v(0, 0.265, 0.258).applyQuaternion(glove.quaternion));
-    group.add(glove);
-    jersey.push(m.oval(group, '#ffffff', v(0, 3.6, 0), 0.77, 1.31, 0.58));
-    m.oval(group, '#ad745a', v(0, 5.14, 0.3), 0.41, 0.54, 0.42);
-    const cap = m.oval(group, '#ffffff', v(0, 5.51, 0.3), 0.45, 0.26, 0.48);
-    const surname = m.lettering(group, v(0, 3.62, 0), 'white', 'field');
-    return { group, start, legs, jersey, cap, surname };
-  });
-  return (
-    team: Team,
-    flight: Flight | null,
-    t: number,
-    activeZone?: number,
-    hidden = false,
-    stealing = false,
-    live?: import('./types').FieldPlay,
-    horn = false,
-    card: Member[] = [],
-  ) => {
-    const alternate = uniformKit(team);
-    const striped = team.uniform === 'nyy-home';
-    const color = m.paint(alternate?.jersey ?? getTeamColorPalette(team.id).primary);
-    const angle = ((flight?.spray ?? 0) * Math.PI) / 180;
-    const radius = flight && flight.angle < 9 ? 112 : (flight?.distance ?? 0);
-    const point = v(radius * Math.sin(angle), 0, -radius * Math.cos(angle));
-    for (const [i, { group, start, legs, jersey, cap, surname }] of defenders.entries()) {
-      group.visible =
-        !hidden &&
-        !(horn && i < 4) &&
-        !(stealing && i === 2) &&
-        (activeZone === undefined || (i !== activeZone && i !== 3)) &&
-        (!live || (live.zone !== i && !live.throws.some((leg) => leg.zone === i)));
-      if (!group.visible) continue;
-      surname(card[i], alternate);
-      cap.material = alternate ? m.paint(alternate.cap) : color;
-      for (const leg of legs) leg.material = striped ? m.pinstripes(12) : m.paint(alternate?.pants ?? '#e8e8e8');
-      m.locate(group, card[i], 'field');
-      for (const part of jersey) part.material = striped ? m.pinstripes(part.geometry instanceof T.SphereGeometry ? 24 : 10) : color;
-      const alignment = live?.starts[i];
-      const origin = alignment ? v(alignment[0], 0, alignment[1]) : start;
-      const direction = point.clone().sub(origin);
-      const gap = direction.length();
-      const speed = gap > 125 ? 5 : 19;
-      const distance = flight
-        ? Math.min(gap, speed * Math.max(t - 0.26, 0), activeZone === undefined ? Infinity : 9)
-        : 0;
-      // Back up the play while leaving the primary fielder a clear lane.
-      group.position
-        .copy(origin)
-        .addScaledVector(
-          direction.normalize(),
-          live ? Math.min(distance, Math.max(0, gap - 19), i < 4 ? 15 : 60) : distance,
-        );
-      group.rotation.y = Math.atan2(direction.x, direction.z);
-      if (!flight) {
-        group.rotation.y += 0.047 * Math.sin(clock.value * 1.67 + i * 3);
-        group.scale.y = 0.996 + 0.008 * Math.sin(clock.value * 2.36 + i * 4);
-      }
-      const stride = distance > 0 && distance < gap ? Math.sin(distance * 1.3) : 0;
-      for (const [i, leg] of legs.entries()) {
-        const d = i ? 1 : -1;
-        connect(leg, v(d * 0.62, 0.05, d * stride), v(d * 0.32, 2.7, 0));
-      }
-    }
-  };
 }

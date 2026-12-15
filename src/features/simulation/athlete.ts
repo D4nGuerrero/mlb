@@ -1,3 +1,4 @@
+import { battingShell, plateMask, umpireBadge } from './headgear.ts';
 import { uniformKit, yankeesChest } from './uniformKit.ts';
 import { texasChest } from './rangersUniform.ts';
 import * as T from 'three';
@@ -6,9 +7,9 @@ import { throwingHand, type PitchGrip } from './throwingHand.ts';
 import { battingGlove, fieldingGlove, fitGlove, gripBat } from './glove.ts';
 import { getTeamColorPalette } from '../../utils/teamColors.js';
 import type { Team } from './types';
-import { connect, jerseyDepth, jerseyProfile, texture, v, type Model, type V } from './diamond3d.ts';
+import { connect, jerseyDepth, texture, v, type Model, type V } from './diamond3d.ts';
 
-type Role = 'pitcher' | 'hitter' | 'catcher' | 'umpire' | 'infielder' | 'baseUmpire';
+type Role = 'pitcher' | 'hitter' | 'catcher' | 'umpire' | 'infielder' | 'outfield' | 'sideline' | 'baseUmpire';
 export interface Pose {
   helmetLift?: number;
   rig?: RigPose;
@@ -171,12 +172,13 @@ export function surname(name = '') {
 }
 
 export function athlete(
-  parent: T.Scene,
+  parent: T.Object3D,
   m: Model,
   team: Team,
   away: boolean,
   role: Role,
   left = false,
+  staff = false,
 ) {
   const g = new T.Group();
   parent.add(g);
@@ -199,20 +201,19 @@ export function athlete(
   // A tailored profile keeps the waist, chest and neck distinct during rotation.
   const mesh = m.mesh(
     body,
-    new T.LatheGeometry(
-      jerseyProfile.map(([x, y]) => new T.Vector2(x, y)),
-      24,
-    ),
+    staff ? m.staffTorso : m.torso,
     jersey,
     v(),
   );
   mesh.scale.z = jerseyDepth;
+  if (staff) pelvis.scale.set(1.09, 1, 1.1);
   const waist = m.oval(pelvis, pants, v(0, -0.17, 0), 0.59, 0.39, 0.44);
   if (striped) {
     mesh.material = m.pinstripes(26);
     waist.material = m.pinstripes(22);
   }
   m.oval(pelvis, yankees ? cap : dark, v(0, 0.035, 0), 0.61, 0.13, 0.446);
+  const badge = ump ? umpireBadge() : undefined;
   if (role === 'umpire') {
     for (const side of [-1, 1]) {
       m.block(pelvis, '#141821', v(side * 0.63, -0.23, 0.15), 0.28, 0.61, 0.66);
@@ -224,9 +225,9 @@ export function athlete(
   m.oval(body, cap, v(0, 1.88, 0), 0.37, 0.078, 0.32);
   if (role === 'baseUmpire') {
     m.block(body, silver, v(0, 1.68, 0.477), 0.25, 0.055, 0.04);
-    m.block(body, silver, v(0.34, 1.33, 0.446), 0.22, 0.16, 0.034);
+    m.panel(body, badge!, v(0.32, 1.33, 0.46), 0.27, 0.135, true).rotation.y = 0.32;
   } else if (!mask) {
-    const label = texture(256, 256, (c) => {
+    m.chest(body, [team.code, team.uniform, jersey, trim].join('/'), (c) => {
       c.textAlign = 'center';
       c.fillStyle = trim;
       if (alternate) {
@@ -253,56 +254,50 @@ export function athlete(
         c.quadraticCurveTo(128 - d * 8, 161, 128 + d * 30, 201);
         c.stroke();
       }
-    });
-    m.panel(body, label, v(0, 1.17, 0.54), alternate ? 1.28 : 1.03, 1.12, true);
+    }, staff);
   } else if (!ump) {
     m.oval(body, cap, v(0, 1.1, 0.41), 0.76, 1, 0.23);
     for (let i = 0; i < 7; i++) m.block(body, dark, v(0, 0.55 + i * 0.17, 0.633), 0.94, 0.06, 0.04);
     m.block(body, secondary, v(0, 1.26, 0.65), 0.065, 1.18, 0.036);
   }
-  const print = m.lettering(body, v(0, 0.976, 0), trim, 'kit', alternate);
+  const print = m.lettering(body, trim, alternate, staff);
   const helmet = new T.Group();
   head.add(helmet);
-  if (!ump)
-    m.panel(helmet, m.badge(team), v(0, 0.326, 0.448), 0.243, 0.231, true).rotation.x = -0.18;
-  m.oval(head, skin, v(), 0.35, 0.47, 0.384);
-  m.oval(head, skin, v(0, -0.18, 0.09), 0.31, 0.3, 0.33);
-  m.oval(head, '#422a23', v(0, 0.04, -0.17), 0.368, 0.409, 0.32);
-  m.oval(head, skin, v(0, -0.1, 0.388), 0.076, 0.109, 0.085);
-  m.block(head, '#643d33', v(0, -0.248, 0.41), 0.175, 0.022, 0.012);
-  for (const d of [-1, 1]) {
-    m.oval(head, skin, v(d * 0.345, -0.06, 0), 0.066, 0.107, 0.068);
-    m.oval(head, dark, v(d * 0.14, 0.008, 0.356), 0.046, 0.027, 0.027);
-    m.block(head, '#4d3229', v(d * 0.136, 0.067, 0.355), 0.13, 0.028, 0.026);
+  if (!mask && !hitter) {
+    m.panel(helmet, badge ?? m.badge(team), v(0, 0.326, 0.448),
+      0.243, ump ? 0.121 : 0.231, true).rotation.x = -0.18;
   }
-  m.oval(helmet, cap, v(0, 0.25, -0.03), 0.405, 0.327, 0.47);
-  m.oval(helmet, cap, v(0, 0.155, 0.387), 0.391, 0.047, 0.354).rotation.x = 0.09;
-  m.oval(helmet, yankees ? cap : alternate?.outline ?? cap, v(0, 0.552, -0.04), 0.071, 0.046, 0.062);
+  if (staff || ump) {
+    m.oval(head, skin, v(), 0.35, 0.48, 0.39);
+    m.block(head, '#63352d', v(0, -0.16, 0.37), 0.15, 0.02, 0.02);
+    for (const d of [-1, 1])
+      m.oval(head, dark, v(d * 0.14, 0.04, 0.36), 0.038, 0.032, 0.03);
+  } else {
+    m.oval(head, skin, v(), 0.35, 0.47, 0.384);
+    m.oval(head, skin, v(0, -0.18, 0.09), 0.31, 0.3, 0.33);
+    m.oval(head, '#422a23', v(0, 0.04, -0.17), 0.368, 0.409, 0.32);
+    m.oval(head, skin, v(0, -0.1, 0.388), 0.076, 0.109, 0.085);
+    m.block(head, '#643d33', v(0, -0.248, 0.41), 0.175, 0.022, 0.012);
+    for (const d of [-1, 1]) {
+      m.oval(head, skin, v(d * 0.345, -0.06, 0), 0.066, 0.107, 0.068);
+      m.oval(head, dark, v(d * 0.14, 0.008, 0.356), 0.046, 0.027, 0.027);
+      m.block(head, '#4d3229', v(d * 0.136, 0.067, 0.355), 0.13, 0.028, 0.026);
+    }
+  }
   if (hitter) {
-    m.oval(helmet, cap, v(0, 0.07, -0.216), 0.416, 0.4, 0.334);
-    const d = left ? -1 : 1;
-    m.oval(helmet, cap, v(d * 0.368, -0.03, 0.023), 0.078, 0.28, 0.204);
-    m.oval(helmet, dark, v(d * 0.44, -0.028, 0.035), 0.019, 0.078, 0.068);
-  }
-  if (mask) {
-    m.oval(head, dark, v(0, 0.02, -0.22), 0.408, 0.4, 0.275);
-    m.block(head, cap, v(0, 0.02, -0.484), 0.36, 0.11, 0.032);
-    for (const d of [-1, 1]) {
-      m.span(head, cap, 0.04, v(d * 0.15, 0.02, -0.45), v(d * 0.39, 0.08, -0.18));
-      m.span(head, dark, 0.043, v(d * 0.39, 0.08, -0.18), v(d * 0.38, 0.22, 0.34));
-      m.span(head, silver, 0.013, v(d * 0.385, 0.06, -0.17), v(d * 0.38, 0.16, 0.34));
+    battingShell(m, helmet, cap, left, m.badge(team));
+  } else {
+    m.oval(helmet, cap, v(0, 0.25, -0.03), 0.405, 0.327, 0.47);
+    if (!mask) {
+      m.oval(helmet, cap, v(0, 0.155, 0.387), 0.391, 0.047, 0.354).rotation.x = 0.09;
+      m.oval(helmet, yankees ? cap : alternate?.outline ?? cap, v(0, 0.552, -0.04), 0.071, 0.046, 0.062);
+    } else {
+      m.oval(helmet, cap, v(0, 0.09, -0.215), 0.402, 0.34, 0.29);
+      plateMask(m, head, ump, badge);
     }
-    for (const d of [-1, 1]) {
-      m.span(head, cap, 0.087, v(0.38 * d, 0.22, 0.34), v(0.27 * d, -0.39, 0.418));
-      m.span(head, silver, 0.021, v(0.1 * d, 0.17, 0.57), v(0.098 * d, -0.31, 0.57));
-    }
-    for (const y of [-0.31, -0.18, -0.065, 0.145]) {
-      m.span(head, silver, 0.022, v(-0.33, y, 0.558), v(0.33, y, 0.558));
-    }
-    m.block(head, cap, v(0, -0.43, 0.47), 0.58, 0.16, 0.22);
   }
 
-  const glove = !ump && !hitter ? fieldingGlove(m, role, left) : null;
+  const glove = !ump && !hitter && role !== 'sideline' ? fieldingGlove(m, role, left) : null;
   if (glove) g.add(glove);
   const bare = role === 'pitcher' ? m.oval(g, skin, v(), 0.14, 0.2, 0.12) : null;
   const throwHand = role === 'pitcher' ? throwingHand(g, m, skin, left) : null;
@@ -510,5 +505,24 @@ export function athlete(
       }
     });
   }
-  return { g, head, helmet, glove, shadow, pose, setName };
+  // Seated and standing sideline poses are baked once for instancing.
+  // Keep the arm pivots so reactions can still move the fitted sleeves and hands.
+  function station(p: Pose) {
+    pose(p);
+    g.remove(shadow);
+    const sockets = shouldersOf(p);
+    limbs.forEach((limb, i) => {
+      const pivot = new T.Group();
+      pivot.name = i ? 'left' : 'right';
+      pivot.position.copy(sockets[i]);
+      g.add(pivot);
+      for (const part of [limb.shoulder, limb.arm, limb.sleeve, limb.cuff,
+        limb.elbow, limb.forearm, limb.wrist, limb.hand]) {
+        if (!part) continue;
+        part.position.sub(pivot.position);
+        pivot.add(part);
+      }
+    });
+  }
+  return { g, head, helmet, glove, shadow, pose, setName, station };
 }

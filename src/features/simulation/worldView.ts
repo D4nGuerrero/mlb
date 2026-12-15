@@ -1,5 +1,7 @@
 import { getTeamColorPalette } from '../../utils/teamColors.js';
 import * as T from 'three';
+import { battingShell } from './headgear.ts';
+import { uniformKit } from './uniformKit.ts';
 import { athlete, headCenter } from './athlete.ts';
 import { connect, v, type Model } from './diamond3d.ts';
 import { step } from './walk.ts';
@@ -82,39 +84,45 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
     side: number,
     role: 'infielder' | 'catcher' | 'umpire' | 'baseUmpire',
     left: boolean,
+    staff: boolean,
   ) {
     const team = world.clubs[side].team;
-    const rig = athlete(scene, m, team, !side, role, left);
+    const rig = athlete(scene, m, team, !side, role, left, staff);
     const hand = m.oval(rig.g, '#a96c49', v(), 0.13, 0.18, 0.14);
     const bat = m.tube(rig.g, '#ca935c', 0.045, 0.11);
     const spare = fieldingGlove(m, 'outfield');
     rig.g.add(spare);
     const cap = rig.helmet.clone();
     rig.g.add(cap);
-    const flap = m.oval(
-      rig.helmet,
-      getTeamColorPalette(team.id).primary,
-      v(-0.37, 0, 0),
-      0.084,
-      0.29,
-      0.23,
-    );
+    const batting = new T.Group();
+    rig.head.add(batting);
+    let jaw: T.Object3D | undefined;
+    function wearHelmet(active: boolean, batsLeft: boolean) {
+      batting.visible = active;
+      if (!active) return;
+      if (!jaw) {
+        const color = uniformKit(team)?.cap ?? getTeamColorPalette(team.id).primary;
+        jaw = battingShell(m, batting, color, batsLeft, m.badge(team)).getObjectByName('jaw')!;
+      }
+      jaw.scale.x = batsLeft ? -1 : 1;
+      batting.position.copy(rig.helmet.position);
+      batting.quaternion.copy(rig.helmet.quaternion);
+    }
     const shaft = m.tube(rig.g, '#c99355', 0.052);
     const rake = m.block(rig.g, '#53636e', v(), 2.31, 0.14, 0.23);
     const brush = m.block(rig.g, '#bd8746', v(), 0.55, 0.19, 0.27);
-    return { rig, hand, bat, spare, cap, flap, shaft, rake, brush };
+    return { rig, hand, bat, spare, cap, wearHelmet, shaft, rake, brush };
   }
   const pools = new Map<string, ReturnType<typeof walker>[]>();
   const weight = m.mesh(scene, new T.TorusGeometry(0.145, 0.065, 8, 16), '#de4f22', v());
   const weightAxis = v(0, 0, 1);
-  const helmets = world.clubs.map((club, i) => {
+  const batsLeft = (a: Agent) =>
+    world.clubs[a.side].team.bats.find((p) => p.id === a.person.id)?.hand === 'L';
+  const helmets = world.clubs.map(({ team }) => {
     const h = new T.Group();
+    const color = uniformKit(team)?.cap ?? getTeamColorPalette(team.id).primary;
+    battingShell(m, h, color, false, m.badge(team));
     scene.add(h);
-    const color = getTeamColorPalette(club.team.id).primary;
-    m.oval(h, color, v(), 0.42, 0.36, 0.47);
-    m.oval(h, color, v(0, -0.09, 0.45), 0.41, 0.05, 0.33);
-    m.oval(h, color, v((i ? 1 : -1) * 0.37, -0.22, 0), 0.08, 0.28, 0.2);
-    m.panel(h, m.badge(club.team), v(0, 0.03, 0.466), 0.24, 0.24, true);
     h.visible = false;
     return h;
   });
@@ -165,13 +173,15 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
               ? 'catcher'
               : 'infielder';
       const left = !!(a === warm?.pitcher && warm.southpaw && a.gear === 'glove');
-      const key = a.side + role + left;
+      const staff = a.homeRole === 'Attendant' || a.homeRole === 'Grounds crew' ||
+        world.clubs[a.side].staff.includes(a.person);
+      const key = a.side + role + left + staff;
       const pool = pools.get(key) ?? [];
       if (!pools.has(key)) pools.set(key, pool);
       const slot = used.get(key) ?? 0;
       used.set(key, slot + 1);
-      const { rig, hand, bat, spare, cap, flap, shaft, rake, brush } =
-        pool[slot] ?? (pool[slot] = walker(a.side, role, left));
+      const { rig, hand, bat, spare, cap, wearHelmet, shaft, rake, brush } =
+        pool[slot] ?? (pool[slot] = walker(a.side, role, left, staff));
       rig.g.visible = true;
       rig.setName(a.person);
       if (!warm && a.homeRole === 'Umpiring') a.face(Math.atan2(-a.position.x, -a.position.z));
@@ -328,8 +338,10 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
       rig.pose(pose);
       heads.set(a, rig.head);
       m.roots.delete(rig.g);
-      rig.helmet.visible = a.gear !== 'bare' && (!slam || a.age < 0.21);
-      flap.visible = a.gear === 'helmet' || a.gear === 'bat';
+      const battingGear = a.gear === 'helmet' || a.gear === 'bat';
+      const wearing = a.gear !== 'bare' && (!slam || a.age < 0.21);
+      rig.helmet.visible = wearing && !battingGear;
+      wearHelmet(wearing && battingGear, battingGear && batsLeft(a));
       if (rig.glove) rig.glove.visible = a.gear === 'glove';
       hand.visible = !!rig.glove && !rig.glove.visible;
       hand.position.copy(pose.hands[1]);
@@ -366,7 +378,8 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
       if (loose) {
         const h = helmets[loose.owner.side];
         if (loose.owner === a && !loose.picked) {
-          h.visible = !rig.helmet.visible || !slam;
+          h.visible = !wearing || !slam;
+          h.getObjectByName('jaw')!.scale.x = batsLeft(a) ? -1 : 1;
           const t = world.clock - loose.launched;
           if (t < 0) h.position.copy(pose.hands[0]);
           else {

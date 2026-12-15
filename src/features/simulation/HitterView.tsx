@@ -13,7 +13,7 @@ import {
   StepForward,
 } from 'lucide-react';
 import { StadiumWorld } from './world';
-import { createBroadcast, inspectOrbit, orbitFromFrame } from './broadcast';
+import { createBroadcast, initialOrbit, inspectOrbit, orbitFromFrame } from './broadcast';
 import {
   arrival,
   flightTime,
@@ -267,6 +267,7 @@ export default function HitterView({
   const renderer = useRef<ReturnType<typeof createBroadcast>>(null);
   const [away, home] = clubs;
   const [speed, setSpeed] = useState(0.3);
+  const [maskView, setMaskView] = useState(false);
   const [liveCamera, setLiveCamera] = useState<HitterLens>(() =>
     preferred(cameraKey, hitterLenses),
   );
@@ -350,17 +351,21 @@ export default function HitterView({
     setLiveCamera(name);
     remember(cameraKey, name);
   }
+  const [replayHome, setReplayHome] = useState<ReturnType<typeof inspectOrbit> | null>(null);
   function useFreeReplay() {
     const shot = renderer.current?.pose();
-    if (shot) controls.set(orbitFromFrame(shot));
+    const next = shot ? orbitFromFrame(shot) : inspectOrbit(batsLeft);
+    setReplayHome(next);
+    controls.set(next);
     setReplayCamera('Free');
   }
   const controls = usePitchOrbit(
     hud,
     inspecting && !noGL && freeCamera,
-    inspectOrbit(batsLeft),
+    replayHome ?? inspectOrbit(batsLeft),
     false,
     () => renderer.current?.focus.toArray(),
+    () => renderer.current?.pose(),
   );
 
   useLayoutEffect(() => {
@@ -462,6 +467,7 @@ export default function HitterView({
               sampleHit(attempt + 1);
               return;
             }
+            setReplayHome(null);
             controls.set(inspectOrbit(match.batsLeft));
             setReplayCamera('Free');
             setTurn({
@@ -575,6 +581,7 @@ export default function HitterView({
   }
   function replay(inspect = false) {
     if (locked || !latest?.pitch || noGL) return;
+    setReplayHome(null);
     setReplayCamera(inspect ? 'Free' : liveCamera);
     const lastInput = inputs.at(-1);
     controls.set(inspectOrbit(matchup(clubs, game, latest).batsLeft));
@@ -643,12 +650,12 @@ export default function HitterView({
   const sideView = freeCamera && !!controls.orbit.sideView;
   function toggleSideView() {
     setReplayCamera('Free');
-    const home = inspectOrbit(batsLeft);
+    const home = replayHome ?? inspectOrbit(batsLeft);
     controls.set(
       sideView
         ? home
         : {
-            ...home,
+            ...inspectOrbit(batsLeft),
             sideView: true,
             azimuth: batsLeft ? -114 : 114,
             elevation: 12,
@@ -707,7 +714,7 @@ export default function HitterView({
       if (turn?.replay && freeCamera) {
         if (e.code === 'Home') {
           e.preventDefault();
-          controls.set(inspectOrbit(batsLeft));
+          controls.set(replayHome ?? inspectOrbit(batsLeft));
           return;
         }
         if (e.key === '+' || e.key === '=') {
@@ -881,7 +888,8 @@ export default function HitterView({
           t,
           'Broadcast',
           motion,
-          turn?.replay && freeCamera ? controls.orbit : undefined,
+          turn?.replay && freeCamera ? controls.orbit
+            : maskView && hitterLens === 'Catcher' ? { ...initialOrbit, maskView } : undefined,
           (turn?.before ?? game).bases,
           turn?.replay ? (freeCamera ? 'inspect' : 'replay') : true,
           turn?.input.pitchRate ?? 1,
@@ -964,6 +972,7 @@ export default function HitterView({
     assist,
     commit,
     controls.orbit,
+    maskView,
     hitterLens,
     usingPad,
     freeCamera,
@@ -1005,6 +1014,16 @@ export default function HitterView({
       role="group"
       aria-label="Camera"
     >
+      {camera === 'Catcher' && (
+        <Button
+          className="col-span-3 min-h-8 text-xs"
+          aria-pressed={maskView}
+          variant={maskView ? 'default' : 'outline'}
+          onClick={() => setMaskView((on) => !on)}
+        >
+          First person · Through mask
+        </Button>
+      )}
       {hitterLenses.map((name) => (
         <Button
           key={name}
@@ -1068,7 +1087,7 @@ export default function HitterView({
                 label="Reset view"
                 icon={Focus}
                 disabled={!freeCamera}
-                onClick={() => controls.set(inspectOrbit(batsLeft))}
+                onClick={() => controls.set(replayHome ?? inspectOrbit(batsLeft))}
               />
             </>
           ) : (
@@ -1215,13 +1234,13 @@ export default function HitterView({
             )}
           </div>
           {inspecting && freeCamera && (
-            <div className="sim-desktop absolute right-2 top-14 z-10 flex flex-col items-end gap-1 sm:right-3">
-              <OrbitButtons controls={controls} home={inspectOrbit(batsLeft)} />
-              {sideButton}
-              <span className="pointer-events-none rounded-md bg-slate-950/85 px-2 py-1 font-mono text-[10px]">
+            <div className="sim-desktop absolute right-2 top-14 z-10 flex max-h-[calc(100%-4rem)] flex-col items-end gap-1 overflow-y-auto overscroll-contain sm:right-3">
+              <OrbitButtons controls={controls} players={renderer.current?.players} home={replayHome ?? inspectOrbit(batsLeft)} />
+              {!controls.hidden && sideButton}
+              {!controls.hidden && <span className="pointer-events-none rounded-md bg-slate-950/85 px-2 py-1 font-mono text-[10px]">
                 {Math.round((controls.orbit.azimuth + 360) % 360)}° ·{' '}
                 {controls.orbit.zoom.toFixed(1)}×
-              </span>
+              </span>}
             </div>
           )}
           {turn?.inspection !== undefined && (
@@ -1339,12 +1358,12 @@ export default function HitterView({
               <MobileTools label="Replay options">
                 {cameraPicker}
                 <div className="sim-inline-playback mb-1 flex justify-center">
-                  {sideButton}
+                  {(!freeCamera || !controls.hidden) && sideButton}
                 </div>
                 {freeCamera && (
                   <OrbitButtons
                     controls={controls}
-                    home={inspectOrbit(batsLeft)}
+                    players={renderer.current?.players} home={replayHome ?? inspectOrbit(batsLeft)}
                   />
                 )}
                 <div className="sim-menu-details mt-2 flex items-center justify-center gap-4 px-2">
@@ -1360,7 +1379,7 @@ export default function HitterView({
                       {active.pitch?.kind} ·{' '}
                       {Math.round(active.pitch?.mph ?? 0)} mph
                     </p>
-                    {freeCamera && (
+                    {freeCamera && !controls.hidden && (
                       <>
                         <p className="font-mono">
                           {Math.round((controls.orbit.azimuth + 360) % 360)}° ·{' '}
@@ -1384,7 +1403,7 @@ export default function HitterView({
                 <X size={17} />
               </button>
             </div>
-            {freeCamera && (
+            {freeCamera && !controls.hidden && (
               <div className="sim-desktop bg-slate-950 px-3 pb-2 text-center text-[11px] text-slate-300">
                 Drag to orbit · Right-drag to pan · Scroll to zoom · WASD move ·
                 Q/E height · Shift sprint · F follow

@@ -334,6 +334,8 @@ export default function PitchScene({
   const spectator = camera === 'Spectator';
   const manager = camera === 'Manager';
   const follow = camera === 'Follow player';
+  const plateCam = camera === 'Umpire' || camera === 'Catcher';
+  const [maskView, setMaskView] = useState(false);
   const interactive = isolated || free || spectator || manager || follow;
   const [managerSide, setManagerSide] = useState(1);
   const [who, setWho] = useState('');
@@ -370,6 +372,7 @@ export default function PitchScene({
           : initialOrbit;
   const controls = usePitchOrbit(canvas, interactive, cameraHome, true, () =>
     renderer.current?.focus.toArray(),
+    () => renderer.current?.pose(),
   );
   const motion = motionFor(pitcher.id);
   const fielding = clubs[1 - side],
@@ -514,7 +517,8 @@ export default function PitchScene({
           elapsed,
           directed,
           motion,
-          follow ? { ...controls.orbit, subject: subject.key } : controls.orbit,
+          follow ? { ...controls.orbit, subject: subject.key }
+            : plateCam ? { ...controls.orbit, maskView } : controls.orbit,
           game.bases,
           false,
           1,
@@ -592,6 +596,8 @@ export default function PitchScene({
     world,
     finishChange,
     follow,
+    plateCam,
+    maskView,
     subject,
   ]);
 
@@ -619,11 +625,11 @@ export default function PitchScene({
               pressed={free}
               onClick={() => switchCamera(free ? 'Broadcast' : 'Free camera')}
             />
-            {free && (
+            {free && !controls.hidden && (
               <RailButton
                 label="Follow ball"
                 icon={Focus}
-                pressed={!!controls.orbit.followBall}
+                pressed={controls.orbit.target === 'ball'}
                 onClick={controls.follow}
               />
             )}
@@ -648,9 +654,9 @@ export default function PitchScene({
           }
         />
         {interactive && (
-          <div className="sim-desktop absolute right-2 top-12 sm:right-3">
-            <OrbitButtons controls={controls} home={cameraHome} />
-            {free && (
+          <div className="sim-desktop absolute right-2 top-12 max-h-[calc(100%-3.5rem)] overflow-y-auto overscroll-contain sm:right-3">
+            <OrbitButtons controls={controls} home={cameraHome} players={renderer.current?.players} />
+            {free && !controls.hidden && (
               <div className="mt-1 rounded-md bg-slate-950/80 p-1 text-center text-[10px] text-white">
                 WASD move · Q/E height · F follow
               </div>
@@ -780,6 +786,17 @@ export default function PitchScene({
                   ))}
                 </select>
               )}
+              {plateCam && (
+                <button
+                  type="button"
+                  aria-pressed={maskView}
+                  title="Look through the mask"
+                  className="rounded-md bg-slate-950/90 px-2 py-1.5 font-semibold aria-pressed:bg-emerald-400 aria-pressed:text-slate-950"
+                  onClick={() => setMaskView((on) => !on)}
+                >
+                  First person
+                </button>
+              )}
               {follow && (
                 <button
                   type="button"
@@ -885,11 +902,11 @@ export default function PitchScene({
         {action}
         {!fallback && interactive && (
           <MobileTools label="Camera options">
-            <OrbitButtons controls={controls} home={cameraHome} />
-            <p className="mt-1 text-center">
+            <OrbitButtons controls={controls} home={cameraHome} players={renderer.current?.players} />
+            {(!free || !controls.hidden) && <p className="mt-1 text-center">
               Drag to rotate · Pinch to zoom
               {free ? ' · Two fingers to pan' : ''}
-            </p>
+            </p>}
           </MobileTools>
         )}
         <div>

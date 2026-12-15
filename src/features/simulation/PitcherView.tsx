@@ -13,7 +13,8 @@ import {
   StepForward,
   Crosshair,
 } from 'lucide-react';
-import { createBroadcast, initialOrbit, type Orbit } from './broadcast';
+import { CameraInspector, fromView, useCameraMotion, type CameraPlayer } from './CameraInspector';
+import { cameraFloor, createBroadcast, freeProjection, initialOrbit, type Orbit } from './broadcast';
 import { clamp, release } from './motion';
 import { motionFor, motionTime } from './pitching';
 import type { Game, Team } from './types';
@@ -26,52 +27,106 @@ export function usePitchOrbit(
   home: Orbit = initialOrbit,
   keyboard = true,
   focus?: () => Orbit['center'],
+  frame?: () => ReturnType<NonNullable<ReturnType<typeof createBroadcast>>['pose']> | undefined,
 ) {
+  const readFrame = useRef(frame);
+  readFrame.current = frame;
+  const [hidden, setHidden] = useState(false);
+  const [sensitivity, setSensitivity] = useLocalStorageState('free-look-speed', 1);
+  const [smoothing, setSmoothing] = useLocalStorageState('free-ease', 0);
+  const look = useRef(sensitivity);
+  look.current = sensitivity;
   const [pose, set] = useState(home);
-  const [travel, setTravel] = useLocalStorageState('free-camera-travel', 1);
-  const [lift, setLift] = useLocalStorageState('free-camera-lift', 1);
+  const [speed, setSpeed] = useLocalStorageState('free-camera-travel', 1);
   const [marker, setMarker] = useLocalStorageState('free-camera-marker', true);
-  const orbit = useMemo(() => ({ ...pose, marker }), [pose, marker]);
-  const rates = useRef({ travel, lift });
-  rates.current = { travel, lift };
+  const smooth = useCameraMotion(pose, active && home.free ? smoothing : 0);
+  const orbit = useMemo(() => ({ ...smooth, marker }), [smooth, marker]);
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
   const homeOrbit = useRef(home);
   homeOrbit.current = home;
   const getFocus = useRef(focus);
   getFocus.current = focus;
-  function pan(dx: number, dy: number, forward: number) {
-    dx *= rates.current.travel;
-    forward *= rates.current.travel;
-    dy *= rates.current.lift;
+  function pan(dx: number, dy: number, forward: number, screen = false) {
+    dx *= speedRef.current;
+    forward *= speedRef.current;
+    dy *= speedRef.current;
     const point = getFocus.current?.();
+    const view = readFrame.current?.();
     set((p) => {
-      const [x, y, z] = p.center ?? point ?? [0, 2.5, 0];
-      const a = (p.azimuth * Math.PI) / 180;
+      const gaze = p.target && view ? fromView(view, true) : p;
+      const [x, y, z] = p.center ?? (p.followBall ? point : p.anchor) ?? point ?? [0, 2.5, 0];
+      const projection = freeProjection(p);
+      const elevation = gaze.elevation * Math.PI / 180;
+      const roll = p.roll ?? 0;
+      // Screen drags are fractions of the canvas height, projected onto the
+      // camera's right/up axes at the pivot. WASD stays parallel to the turf.
+      const right = screen
+        ? (dx * Math.cos(roll) - dy * Math.sin(roll)) * projection.height
+        : dx * Math.min(1, projection.height / 6);
+      const up = screen
+        ? (dy * Math.cos(roll) + dx * Math.sin(roll)) * projection.height
+        : dy * Math.min(1, projection.height / 6);
+      const ahead = screen ? up * Math.sin(elevation) : forward;
+      const rise = screen ? up * Math.cos(elevation) : up;
+      const a = (gaze.azimuth * Math.PI) / 180;
+      const nx = clamp(x + right * Math.cos(a) - ahead * Math.sin(a), -380, 380);
+      const nz = clamp(z - right * Math.sin(a) - ahead * Math.cos(a), -500, 85);
+      const radius = p.walk ? 0 : projection.distance * Math.cos(elevation);
+      const floor = cameraFloor(nx + radius * Math.sin(a), nz + radius * Math.cos(a));
+      const minY = p.walk ? floor : floor - projection.distance * Math.sin(elevation);
       return {
-        ...p,
-        followBall: false,
-        center: [
-          clamp(x + dx * Math.cos(a) - forward * Math.sin(a), -380, 380),
-          clamp(y + dy, -3, 350),
-          clamp(z - dx * Math.sin(a) - forward * Math.cos(a), -500, 85),
-        ],
+        ...p, followBall: false,
+        center: [nx, clamp(y + rise, minY, 350), nz],
       };
     });
   }
-  function follow() {
+  function eyeLevel() {
     const point = getFocus.current?.();
-    set((p) => ({ ...p, center: p.followBall ? point : undefined, followBall: !p.followBall }));
+    set((p) => {
+      const [x, , z] = p.center ?? (p.followBall ? point : p.anchor) ?? point ?? [0, 0, 0];
+      const a = p.azimuth * Math.PI / 180;
+      const radius = p.walk ? 0 : freeProjection(p).distance * Math.cos(p.elevation * Math.PI / 180);
+      const ex = x + radius * Math.sin(a);
+      const ez = z + radius * Math.cos(a);
+      // Whole field is above the grandstand. Land in front of the backstop.
+      const behindPlate = ez > 25 && Math.abs(ex) < 50;
+      return {
+        ...p, walk: true, target: undefined, followBall: false, elevation: 0, roll: 0,
+        distance: 6, near: 0.045, zoom: 1, fov: 60,
+        center: behindPlate ? [0, 5.5, 14] : [ex, 5.5, ez],
+      };
+    });
   }
-  const zoom = (factor: number) => set((p) => ({ ...p, zoom: clamp(p.zoom * factor, 0.1, 10) }));
-  const move = (dx: number, dy: number) =>
-    set((p) => ({
-      ...p,
-      azimuth: (p.azimuth + (p.seat || p.firstPerson ? -dx : dx)) % 360,
-      elevation: clamp(
-        p.elevation + dy,
-        p.seat || p.firstPerson ? -63 : p.distance ? -85 : -5,
-        p.seat || p.firstPerson ? 54 : 84,
-      ),
-    }));
+  function track(target: string) {
+    const view = readFrame.current?.();
+    if (view) set(fromView(view, true, target || undefined));
+  }
+  function follow() {
+    const view = readFrame.current?.();
+    if (view && homeOrbit.current.free) {
+      set(p => fromView(view, true, p.target === 'ball' ? undefined : 'ball'));
+    }
+  }
+  const zoom = (factor: number) => set((p) => {
+    const { minZoom, maxZoom } = freeProjection(p);
+    return { ...p, zoom: clamp(p.zoom * factor, minZoom, maxZoom) };
+  });
+  const move = (dx: number, dy: number) => {
+    const view = readFrame.current?.();
+    set((prev) => {
+      const p = prev.target && view ? fromView(view, true) : prev;
+      const seated = p.seat || p.firstPerson;
+      const projection = freeProjection(p);
+      const scale = p.free ? projection.sensitivity * look.current : 1;
+      return {
+        ...p,
+        azimuth: (p.azimuth + (seated ? -dx : dx) * scale) % 360,
+        elevation: clamp(p.elevation + dy * scale, seated ? -63 : p.distance ? -89 : -5,
+          seated ? 54 : p.distance ? 89 : 84),
+      };
+    });
+  };
   useEffect(() => {
     const el = canvas.current;
     if (!el || !active) return;
@@ -95,12 +150,12 @@ export function usePitchOrbit(
         zoom(span() / before);
         // Each finger accounts for half the change in the gesture center.
         if (homeOrbit.current.free) {
-          const scale = 2.5 / el!.clientHeight;
-          pan((prev.clientX - e.clientX) * scale, 0, (e.clientY - prev.clientY) * scale);
+          const scale = 0.5 / el!.clientHeight;
+          pan((prev.clientX - e.clientX) * scale, (e.clientY - prev.clientY) * scale, 0, true);
         }
       } else if (homeOrbit.current.free && (e.buttons === 2 || e.shiftKey)) {
-        const scale = 5 / el!.clientHeight;
-        pan((prev.clientX - e.clientX) * scale, 0, (e.clientY - prev.clientY) * scale);
+        const scale = 1 / el!.clientHeight;
+        pan((prev.clientX - e.clientX) * scale, (e.clientY - prev.clientY) * scale, 0, true);
       } else if (pointers.size === 1)
         move(
           ((prev.clientX - e.clientX) * 270) / el!.clientWidth,
@@ -163,10 +218,16 @@ export function usePitchOrbit(
         e.altKey ||
         e.ctrlKey ||
         e.metaKey ||
-        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        (e.target instanceof HTMLElement && e.target.isContentEditable) ||
+        (e.target instanceof HTMLSelectElement && e.code !== 'KeyH') ||
         (e.target instanceof HTMLInputElement && e.target.type !== 'range')
       )
         return;
+      if (e.code === 'KeyH' && !e.repeat) {
+        setHidden(h => !h);
+        return;
+      }
       if (e.code === 'KeyF' && !e.repeat) {
         follow();
         return;
@@ -209,19 +270,32 @@ export function usePitchOrbit(
       el.removeEventListener('keydown', keys);
     };
   }, [active, canvas, keyboard]);
-  return { orbit, set, move, zoom, follow, travel, setTravel, lift, setLift, setMarker, pan };
+  return { readFrame, track, hidden, setHidden, sensitivity, setSensitivity, smoothing, setSmoothing, orbit, set, move, zoom, follow, eyeLevel, speed, setSpeed, setMarker, pan };
 }
 
 export function OrbitButtons({
   controls,
+  players = [],
   home = initialOrbit,
 }: {
   controls: ReturnType<typeof usePitchOrbit>;
+  players?: CameraPlayer[];
   home?: Orbit;
 }) {
   const { move, zoom, set } = controls;
+  const lens = freeProjection(controls.orbit).fov;
+  function setLens(fov: number) {
+    // Keep the current eye and pivot even after dollying an inspection preset.
+    set((p) => ({ ...p, distance: freeProjection(p).distance, zoom: 1, fov }));
+  }
+  if (home.free && controls.hidden) return (
+    <button className="rounded-md bg-slate-950/75 px-2 py-1 text-xs text-white"
+      aria-keyshortcuts="H" onClick={() => controls.setHidden(false)}>Show controls · H</button>
+  );
   return (
-    <div className="space-y-1">
+    <div className={home.free ? 'w-64 max-w-full shrink-0 space-y-1' : 'space-y-1'}>
+      {home.free && <button className="block w-full rounded bg-slate-950/85 px-2 py-1 text-right text-[11px] text-white"
+        aria-keyshortcuts="H" onClick={() => controls.setHidden(true)}>Hide controls · H</button>}
       <div
         role="group"
         aria-label="Camera controls"
@@ -230,7 +304,7 @@ export function OrbitButtons({
         {home.free && (
           <button
             className="rounded-lg px-2 py-2 text-[11px] font-bold aria-pressed:bg-teal-600"
-            aria-pressed={!!controls.orbit.followBall}
+            aria-pressed={controls.orbit.target === 'ball'}
             onClick={controls.follow}
             title="Follow ball (F)"
           >
@@ -259,25 +333,19 @@ export function OrbitButtons({
       </div>
       {home.free && (
         <div className="flex flex-wrap items-center justify-center gap-1 rounded-lg bg-slate-950/90 px-1 py-1 text-[11px] text-white">
-          {(['Move', 'Height'] as const).map((label) => (
-            <label key={label} className="flex items-center gap-1">
-              {label}
-              <select
-                aria-label={label + ' speed'}
-                className="rounded bg-slate-800 py-1.5"
-                value={label === 'Move' ? controls.travel : controls.lift}
-                onChange={(e) =>
-                  (label === 'Move' ? controls.setTravel : controls.setLift)(Number(e.target.value))
-                }
-              >
-                {[0.5, 1, 2, 4, 8].map((n) => (
-                  <option key={n} value={n}>
-                    {n}×
-                  </option>
-                ))}
-              </select>
-            </label>
-          ))}
+          <label className="flex items-center gap-1">
+            Speed
+            <select
+              aria-label="Camera speed"
+              className="rounded bg-slate-800 py-1.5"
+              value={controls.speed}
+              onChange={(e) => controls.setSpeed(Number(e.target.value))}
+            >
+              {[0.5, 1, 2, 4, 8].map((n) => (
+                <option key={n} value={n}>{n}×</option>
+              ))}
+            </select>
+          </label>
           {[-1, 1].map((d) => (
             <button
               key={d}
@@ -297,6 +365,30 @@ export function OrbitButtons({
             />{' '}
             Circle
           </label>
+          <label className="flex basis-full items-center gap-2 px-1" title="Vertical field of view · Lower is tighter, higher is wider">
+            Lens
+            <input
+              type="range"
+              aria-label="Lens field of view"
+              aria-valuetext={lens.toFixed(2) + ' degrees'}
+              min={0.75}
+              max={Math.max(105, home.fov ?? 0)}
+              step={0.05}
+              value={lens}
+              onChange={(e) => setLens(e.currentTarget.valueAsNumber)}
+              className="h-6 w-0 flex-1 cursor-pointer accent-emerald-400"
+            />
+            <span className="w-12 text-right tabular-nums">{Number(lens.toFixed(2))}°</span>
+          </label>
+          <button type="button" className="flex-1 rounded bg-white/10 py-1 hover:bg-white/20"
+            title="Set a 60° lens at the current position" onClick={() => setLens(60)}>
+            Human lens
+          </button>
+          <button type="button" className="flex-1 rounded bg-white/10 py-1 hover:bg-white/20"
+            title="Stand at 5½ ft with a 60° lens and drag to look around" onClick={controls.eyeLevel}>
+            Eye level
+          </button>
+          <CameraInspector c={controls} lens={lens} setLens={setLens} players={players} />
         </div>
       )}
     </div>

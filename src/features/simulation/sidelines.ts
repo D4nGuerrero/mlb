@@ -1,4 +1,3 @@
-import { uniformKit } from './uniformKit.ts';
 import { transition } from './between.ts';
 import type { StadiumWorld } from './world.ts';
 import { railSpot, deckSpot, baseCoachSpot } from './stadiumMap.ts';
@@ -22,7 +21,7 @@ function batch(group: T.Group, animated = false) {
   const inverse = group.matrixWorld.clone().invert();
   const parts = new Map<string, T.Mesh<T.BufferGeometry, T.MeshLambertMaterial>[]>();
   group.traverse((o) => {
-    if (!(o instanceof T.Mesh) || !(o.material instanceof T.MeshLambertMaterial)) return;
+    if (!o.visible || !(o instanceof T.Mesh) || !(o.material instanceof T.MeshLambertMaterial)) return;
     const key = o.geometry.uuid + (o.material.map?.uuid ?? '');
     if (!parts.has(key)) parts.set(key, []);
     parts.get(key)!.push(o);
@@ -83,54 +82,26 @@ function uniform(
   role: 'player' | 'manager' | 'coach' | 'base',
   seated = false,
 ) {
-  const g = new T.Group();
+  const rig = athlete(parent, m, club, away, 'sideline', false, role !== 'player');
+  const g = rig.g;
   g.name = member.name + ' · #' + member.number + ' · ' + member.title;
   g.userData.person = member.id;
+  const hip = seated ? 1.88 : 2.8;
+  const pair = (x: number, y: number, z: number) => [-1, 1].map(d => v(d * x, y, z));
+  rig.setName(member);
+  rig.station({
+    hip: v(0, hip, 0),
+    shoulders: v(0, hip + 1.68, seated ? 0.13 : 0),
+    yaw: 0, look: 0, tilt: 0,
+    feet: pair(0.48, 0.21, seated ? 1.42 : 0),
+    knees: pair(0.42, 1.55, seated ? 1.4 : 0.23),
+    shoes: [-0.14, 0.14],
+    elbows: pair(0.87, hip + 0.76, seated ? 0.6 : 0.12),
+    hands: seated ? pair(0.39, hip + 0.03, 1.4)
+      : role === 'base' ? pair(0.62, hip + 0.1, 0.37)
+      : pair(0.5, hip + 0.68, 1.14),
+  });
   m.locate(g, member, role === 'base' ? 'coach' : seated ? 'bench' : 'rail');
-  parent.add(g);
-  const alternate = uniformKit(club);
-  const striped = club.uniform === 'nyy-home';
-  const primary = alternate?.cap ?? getTeamColorPalette(club.id).primary;
-  const skin = ['#af6744', '#db9770', '#80503b', '#e4aa85'][member.id % 4];
-  const pants = alternate?.pants ?? (away ? '#c4ccdc' : '#f8f6ed');
-  const shirt = alternate?.jersey ?? (role === 'manager' || role === 'coach' || away ? primary : pants);
-  const hip = seated ? 1.88 : 3;
-  m.lettering(g, v(0, hip + 1.03, 0), shirt === primary ? '#ffffff' : primary, 'bench', alternate)(member);
-  const waist = m.oval(g, pants, v(0, hip, 0), 0.61, 0.43, 0.43);
-  const torso = m.oval(g, shirt, v(0, hip + 0.98, 0), 0.76, 1.14, 0.49);
-  if (striped) waist.material = torso.material = m.pinstripes(24);
-  m.oval(g, dark, v(0, hip + 0.2, 0), 0.62, 0.11, 0.44);
-  m.oval(g, skin, v(0, hip + 2.3, 0.06), 0.35, 0.48, 0.39);
-  m.oval(g, primary, v(0, hip + 2.57, 0.04), 0.4, 0.29, 0.44);
-  m.oval(g, primary, v(0, hip + 2.48, 0.45), 0.39, 0.05, 0.32);
-  m.panel(g, m.badge(club), v(0, hip + 2.66, 0.49), 0.236, 0.23, true);
-  m.block(g, '#723a2f', v(0, hip + 2.14, 0.43), 0.15, 0.02, 0.02);
-  for (const d of [-1, 1]) {
-    m.oval(g, dark, v(0.14 * d, hip + 2.34, 0.42), 0.038, 0.032, 0.03);
-    const knee = v(0.39 * d, 1.55, seated ? 1.4 : 0.13);
-    const foot = v(0.48 * d, 0.15, seated ? 1.42 : 0.09 * d);
-    const thigh = m.span(g, pants, 0.245, knee, v(0.29 * d, hip, 0), 0.33);
-    const calf = m.span(g, pants, 0.17, foot, knee, 0.24);
-    if (striped) thigh.material = calf.material = m.pinstripes(12);
-    m.oval(g, dark, foot.clone().add(v(0, 0, 0.12)), 0.23, 0.15, 0.44);
-    const elbow = v(d * 0.83, hip + 0.75, seated ? 0.63 : 0.16);
-    const hand = seated
-      ? v(d * 0.39, hip + 0.03, 1.4)
-      : role === 'manager'
-        ? v(d * 0.34, hip + 1, 0.83)
-        : role === 'base'
-          ? v(d * 0.56, hip + 0.27, 0.17)
-          : v(d * 0.5, hip + 0.68, 1.14);
-    const arm = new T.Group();
-    arm.name = d < 0 ? 'right' : 'left';
-    arm.position.set(d * 0.57, hip + 1.6, 0);
-    g.add(arm);
-    elbow.sub(arm.position);
-    hand.sub(arm.position);
-    m.span(arm, shirt, 0.175, elbow, v(), 0.25);
-    m.span(arm, role === 'manager' ? shirt : skin, 0.14, elbow, hand, 0.105);
-    m.oval(arm, skin, hand, 0.15, 0.16, 0.16);
-  }
   if (seated && role !== 'player') {
     m.block(g, dark, v(0, 1.42, 0), 1.55, 0.22, 1.22);
     m.block(g, dark, v(0, 0.18, 0), 0.24, 2.56, 0.24);
