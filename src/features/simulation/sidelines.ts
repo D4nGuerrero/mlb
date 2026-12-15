@@ -1,3 +1,4 @@
+import { uniformKit } from './uniformKit.ts';
 import { transition } from './between.ts';
 import type { StadiumWorld } from './world.ts';
 import { railSpot, deckSpot, baseCoachSpot } from './stadiumMap.ts';
@@ -19,17 +20,19 @@ import type { Pitch, Team } from './types';
 function batch(group: T.Group, animated = false) {
   group.updateMatrixWorld(true);
   const inverse = group.matrixWorld.clone().invert();
-  const parts = new Map<T.BufferGeometry, T.Mesh<T.BufferGeometry, T.MeshLambertMaterial>[]>();
+  const parts = new Map<string, T.Mesh<T.BufferGeometry, T.MeshLambertMaterial>[]>();
   group.traverse((o) => {
     if (!(o instanceof T.Mesh) || !(o.material instanceof T.MeshLambertMaterial)) return;
-    if (!parts.has(o.geometry)) parts.set(o.geometry, []);
-    parts.get(o.geometry)!.push(o);
+    const key = o.geometry.uuid + (o.material.map?.uuid ?? '');
+    if (!parts.has(key)) parts.set(key, []);
+    parts.get(key)!.push(o);
   });
   const paint = new T.MeshLambertMaterial();
   const updates: (() => void)[] = [];
-  for (const [geometry, meshes] of parts) {
+  for (const meshes of parts.values()) {
+    const { geometry, material } = meshes[0];
     const shape = geometry instanceof T.SphereGeometry ? new T.SphereGeometry(1, 10, 7) : geometry;
-    const instances = new T.InstancedMesh(shape, paint, meshes.length);
+    const instances = new T.InstancedMesh(shape, material.map ? material : paint, meshes.length);
     meshes.forEach((mesh, i) => {
       instances.setMatrixAt(i, new T.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld));
       instances.setColorAt(i, mesh.material.color);
@@ -85,14 +88,17 @@ function uniform(
   g.userData.person = member.id;
   m.locate(g, member, role === 'base' ? 'coach' : seated ? 'bench' : 'rail');
   parent.add(g);
-  const { primary } = getTeamColorPalette(club.id);
+  const alternate = uniformKit(club);
+  const striped = club.uniform === 'nyy-home';
+  const primary = alternate?.cap ?? getTeamColorPalette(club.id).primary;
   const skin = ['#af6744', '#db9770', '#80503b', '#e4aa85'][member.id % 4];
-  const pants = away ? '#c4ccdc' : '#f8f6ed';
-  const shirt = role === 'manager' || role === 'coach' || away ? primary : pants;
+  const pants = alternate?.pants ?? (away ? '#c4ccdc' : '#f8f6ed');
+  const shirt = alternate?.jersey ?? (role === 'manager' || role === 'coach' || away ? primary : pants);
   const hip = seated ? 1.88 : 3;
-  m.lettering(g, v(0, hip + 1.03, 0), shirt === primary ? '#ffffff' : primary)(member);
-  m.oval(g, pants, v(0, hip, 0), 0.61, 0.43, 0.43);
-  m.oval(g, shirt, v(0, hip + 0.98, 0), 0.76, 1.14, 0.49);
+  m.lettering(g, v(0, hip + 1.03, 0), shirt === primary ? '#ffffff' : primary, 'bench', alternate)(member);
+  const waist = m.oval(g, pants, v(0, hip, 0), 0.61, 0.43, 0.43);
+  const torso = m.oval(g, shirt, v(0, hip + 0.98, 0), 0.76, 1.14, 0.49);
+  if (striped) waist.material = torso.material = m.pinstripes(24);
   m.oval(g, dark, v(0, hip + 0.2, 0), 0.62, 0.11, 0.44);
   m.oval(g, skin, v(0, hip + 2.3, 0.06), 0.35, 0.48, 0.39);
   m.oval(g, primary, v(0, hip + 2.57, 0.04), 0.4, 0.29, 0.44);
@@ -103,8 +109,9 @@ function uniform(
     m.oval(g, dark, v(0.14 * d, hip + 2.34, 0.42), 0.038, 0.032, 0.03);
     const knee = v(0.39 * d, 1.55, seated ? 1.4 : 0.13);
     const foot = v(0.48 * d, 0.15, seated ? 1.42 : 0.09 * d);
-    m.span(g, pants, 0.245, knee, v(0.29 * d, hip, 0), 0.33);
-    m.span(g, pants, 0.17, foot, knee, 0.24);
+    const thigh = m.span(g, pants, 0.245, knee, v(0.29 * d, hip, 0), 0.33);
+    const calf = m.span(g, pants, 0.17, foot, knee, 0.24);
+    if (striped) thigh.material = calf.material = m.pinstripes(12);
     m.oval(g, dark, foot.clone().add(v(0, 0, 0.12)), 0.23, 0.15, 0.44);
     const elbow = v(d * 0.83, hip + 0.75, seated ? 0.63 : 0.16);
     const hand = seated

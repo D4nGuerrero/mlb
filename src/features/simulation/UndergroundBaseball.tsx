@@ -152,6 +152,34 @@ function Setup({
                   ))}
                 </select>
               </label>
+              <label className={label}>
+                {i === 0 ? 'Away uniform' : 'Home uniform'}
+                <select
+                  className={cn(input, text)}
+                  disabled={!['TEX', 'NYY'].includes(teams[idx].code)}
+                  value={draft.uniforms?.[teams[idx].id] ?? 'default'}
+                  onChange={(e) => setDraft({
+                    ...draft,
+                    uniforms: { ...draft.uniforms, [teams[idx].id]: e.target.value as Team['uniform'] },
+                  })}
+                >
+                  <option value="default">Default</option>
+                  {teams[idx].code === 'NYY' && (
+                    <>
+                      <option value="nyy-home">Yankees Home · Pinstripes</option>
+                      <option value="nyy-road">Yankees Road · Gray</option>
+                    </>
+                  )}
+                  {teams[idx].code === 'TEX' && (
+                    <>
+                      <option value="tex-home-alt">Texas Home Alternate</option>
+                      <option value="tex-home-alt-2">Texas Home Alternate 2 · White</option>
+                      <option value="tex-home-alt-3">Texas Home Alternate 3 · Red</option>
+                      <option value="tex-road">Texas Road · Gray</option>
+                    </>
+                  )}
+                </select>
+              </label>
               {(['leadoff', 'starters'] as const).map((key) => (
                 <label className={label} key={key}>
                   {key === 'leadoff' ? 'Leadoff hitter' : 'Starting pitcher'}
@@ -839,9 +867,13 @@ export default function UndergroundBaseball() {
   const clubs = useMemo(
     () =>
       settings.teams.map(
-        (i) => teams[i] && { ...teams[i], uniformSeed: settings.seed },
+        (i) => teams[i] && {
+          ...teams[i],
+          uniformSeed: settings.seed,
+          uniform: settings.uniforms?.[teams[i].id] ?? 'default',
+        },
       ),
-    [teams, settings.teams, settings.seed],
+    [teams, settings.teams, settings.seed, settings.uniforms],
   );
   const stadium = useMemo(
     () => (clubs.every(Boolean) ? new StadiumWorld(clubs) : undefined),

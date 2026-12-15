@@ -1,3 +1,4 @@
+import { uniformKit } from './uniformKit.ts';
 import { perimeter, stations, penSection, plateSeat } from './stadiumMap.ts';
 import type { Member } from './roster.ts';
 import { dugoutPoint, turf } from './dugout.ts';
@@ -12,6 +13,29 @@ const up = v(0, 1, 0);
 export type V = T.Vector3;
 export type Model = ReturnType<typeof models>;
 
+// The shirt and its print must follow the same taper below the chest.
+export const jerseyProfile = [
+  [0.49, -0.06],
+  [0.59, 0.04],
+  [0.53, 0.19],
+  [0.59, 0.71],
+  [0.77, 1.46],
+  [0.75, 1.68],
+  [0.63, 1.8],
+  [0.32, 1.93],
+];
+export const jerseyDepth = 0.67;
+
+function jerseyRadius(height: number) {
+  for (let i = 1; i < jerseyProfile.length; i++) {
+    const [r, y] = jerseyProfile[i];
+    if (height > y) continue;
+    const [prevR, prevY] = jerseyProfile[i - 1];
+    return prevR + (r - prevR) * ((height - prevY) / (y - prevY));
+  }
+  return jerseyProfile[jerseyProfile.length - 1][0];
+}
+
 // Reuse primitives and materials across players and dispose them with this scene.
 export function models() {
   const geometries = new Map<string, T.BufferGeometry>();
@@ -22,6 +46,21 @@ export function models() {
   function paint(color: string) {
     if (!paints.has(color)) paints.set(color, new T.MeshLambertMaterial({ color }));
     return paints.get(color)!;
+  }
+  function pinstripes(count: number) {
+    const key = 'pinstripes-' + count;
+    if (!paints.has(key)) {
+      const map = texture(64, 8, (c) => {
+        c.fillStyle = '#ffffff';
+        c.fillRect(0, 0, 64, 8);
+        c.fillStyle = '#0c2340';
+        c.fillRect(30, 0, 4, 8);
+      });
+      map.wrapS = T.RepeatWrapping;
+      map.repeat.x = count;
+      paints.set(key, new T.MeshLambertMaterial({ map }));
+    }
+    return paints.get(key)!;
   }
   function mesh(parent: T.Object3D, geo: T.BufferGeometry, material: string | T.Material, pos: V) {
     const m = new T.Mesh(geo, typeof material === 'string' ? paint(material) : material);
@@ -86,6 +125,7 @@ export function models() {
     at: V,
     ink: string,
     cut: 'kit' | 'bench' | 'field' = 'bench',
+    kit?: ReturnType<typeof uniformKit>,
   ) {
     const tex = texture(256, 256, () => {});
     if (!backs.has(cut)) {
@@ -96,9 +136,9 @@ export function models() {
         const y = attr.getY(i);
         const curve = Math.sqrt(1 - ((y + (field ? 0.02 : 0.05)) / (field ? 1.31 : 1.14)) ** 2);
         const r =
-          cut === 'kit' ? Math.min(0.77, 0.59 + (y + 0.266) * 0.24) : (field ? 0.77 : 0.76) * curve;
+          cut === 'kit' ? jerseyRadius(at.y + y) : (field ? 0.77 : 0.76) * curve;
         const angle = attr.getX(i) * 1.98;
-        const depth = cut === 'kit' ? r * 0.67 : curve * (field ? 0.58 : 0.49);
+        const depth = cut === 'kit' ? r * jerseyDepth : curve * (field ? 0.58 : 0.49);
         attr.setXYZ(i, (r + 0.012) * Math.sin(angle), y, (depth + 0.012) * Math.cos(angle));
       }
       backs.set(cut, geo);
@@ -111,21 +151,36 @@ export function models() {
     );
     plate.rotation.y = Math.PI;
     let last: Member | undefined;
-    return (member?: Member) => {
-      if (last === member) return;
+    let lastKit: ReturnType<typeof uniformKit> | undefined;
+    return (member?: Member, outlined = kit) => {
+      if (last === member && outlined === lastKit) return;
+      lastKit = outlined;
       last = member;
       const c = (tex.image as HTMLCanvasElement).getContext('2d')!;
       c.clearRect(0, 0, 256, 256);
       if (member) {
         c.textAlign = 'center';
-        c.fillStyle = ink;
+        c.fillStyle = outlined?.ink ?? ink;
         c.font = '900 40px Arial, sans-serif';
+        if (outlined) {
+          c.strokeStyle = outlined.outline;
+          c.lineWidth = 7;
+          c.strokeText(member.back, 128, 43, 248);
+          c.strokeStyle = outlined.edge;
+          c.lineWidth = 3;
+          c.strokeText(member.back, 128, 43, 248);
+        }
         c.fillText(member.back, 128, 43, 248);
         c.font = '900 217px Arial, sans-serif';
-        c.strokeStyle = ink;
+        c.strokeStyle = outlined?.outline ?? ink;
         c.lineJoin = 'round';
-        c.lineWidth = 4;
+        c.lineWidth = outlined ? 10 : 4;
         c.strokeText(member.number, 128, 229, 211);
+        if (outlined) {
+          c.strokeStyle = outlined.edge;
+          c.lineWidth = 5;
+          c.strokeText(member.number, 128, 229, 211);
+        }
         c.fillText(member.number, 128, 229, 211);
       }
       tex.needsUpdate = true;
@@ -145,7 +200,7 @@ export function models() {
       link.angle = angle;
     } else roots.set(group, { member, kind, point, angle });
   }
-  return { mesh, oval, block, tube, span, panel, paint, badge, lettering, locate, roots };
+  return { pinstripes, mesh, oval, block, tube, span, panel, paint, badge, lettering, locate, roots };
 }
 
 export function connect(m: T.Mesh, a: V, b: V) {
@@ -580,9 +635,9 @@ export function ballpark(
     group.add(glove);
     jersey.push(m.oval(group, '#ffffff', v(0, 3.6, 0), 0.77, 1.31, 0.58));
     m.oval(group, '#ad745a', v(0, 5.14, 0.3), 0.41, 0.54, 0.42);
-    jersey.push(m.oval(group, '#ffffff', v(0, 5.51, 0.3), 0.45, 0.26, 0.48));
+    const cap = m.oval(group, '#ffffff', v(0, 5.51, 0.3), 0.45, 0.26, 0.48);
     const surname = m.lettering(group, v(0, 3.62, 0), 'white', 'field');
-    return { group, start, legs, jersey, surname };
+    return { group, start, legs, jersey, cap, surname };
   });
   return (
     team: Team,
@@ -595,11 +650,13 @@ export function ballpark(
     horn = false,
     card: Member[] = [],
   ) => {
-    const color = m.paint(getTeamColorPalette(team.id).primary);
+    const alternate = uniformKit(team);
+    const striped = team.uniform === 'nyy-home';
+    const color = m.paint(alternate?.jersey ?? getTeamColorPalette(team.id).primary);
     const angle = ((flight?.spray ?? 0) * Math.PI) / 180;
     const radius = flight && flight.angle < 9 ? 112 : (flight?.distance ?? 0);
     const point = v(radius * Math.sin(angle), 0, -radius * Math.cos(angle));
-    for (const [i, { group, start, legs, jersey, surname }] of defenders.entries()) {
+    for (const [i, { group, start, legs, jersey, cap, surname }] of defenders.entries()) {
       group.visible =
         !hidden &&
         !(horn && i < 4) &&
@@ -607,9 +664,11 @@ export function ballpark(
         (activeZone === undefined || (i !== activeZone && i !== 3)) &&
         (!live || (live.zone !== i && !live.throws.some((leg) => leg.zone === i)));
       if (!group.visible) continue;
-      surname(card[i]);
+      surname(card[i], alternate);
+      cap.material = alternate ? m.paint(alternate.cap) : color;
+      for (const leg of legs) leg.material = striped ? m.pinstripes(12) : m.paint(alternate?.pants ?? '#e8e8e8');
       m.locate(group, card[i], 'field');
-      for (const part of jersey) part.material = color;
+      for (const part of jersey) part.material = striped ? m.pinstripes(part.geometry instanceof T.SphereGeometry ? 24 : 10) : color;
       const alignment = live?.starts[i];
       const origin = alignment ? v(alignment[0], 0, alignment[1]) : start;
       const direction = point.clone().sub(origin);

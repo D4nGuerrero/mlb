@@ -12,6 +12,7 @@ export interface Person {
 }
 export interface Team {
   uniformSeed?: number;
+  uniform?: 'default' | 'tex-home-alt' | 'tex-home-alt-2' | 'tex-home-alt-3' | 'tex-road' | 'nyy-home' | 'nyy-road';
   horizon?: import('./scenery').Horizon;
   night?: boolean;
   id: number;
@@ -29,6 +30,7 @@ export interface Settings {
   teams: number[];
   park: number | null;
   genericStadium?: boolean;
+  uniforms?: Record<number, Team['uniform']>;
   leadoff: number[];
   starters: number[];
   temperature: number;

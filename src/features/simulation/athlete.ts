@@ -1,10 +1,12 @@
+import { uniformKit, yankeesChest } from './uniformKit.ts';
+import { texasChest } from './rangersUniform.ts';
 import * as T from 'three';
 import type { RigPose } from './poseRig.ts';
 import { throwingHand, type PitchGrip } from './throwingHand.ts';
 import { battingGlove, fieldingGlove, fitGlove, gripBat } from './glove.ts';
 import { getTeamColorPalette } from '../../utils/teamColors.js';
 import type { Team } from './types';
-import { connect, texture, v, type Model, type V } from './diamond3d.ts';
+import { connect, jerseyDepth, jerseyProfile, texture, v, type Model, type V } from './diamond3d.ts';
 
 type Role = 'pitcher' | 'hitter' | 'catcher' | 'umpire' | 'infielder' | 'baseUmpire';
 export interface Pose {
@@ -182,38 +184,35 @@ export function athlete(
     ump = role === 'umpire' || role === 'baseUmpire',
     hitter = role === 'hitter';
   const { primary, secondary } = getTeamColorPalette(team.id);
-  const cap = ump ? dark : primary,
-    pants = ump ? '#424955' : away ? '#cdd4de' : '#fefbf5';
-  const jersey = ump ? '#141c26' : away ? primary : '#fcfaf5';
-  const trim = ump ? silver : away ? '#ffffff' : primary;
+  const alternate = ump ? undefined : uniformKit(team);
+  const yankees = !!alternate && team.code === 'NYY';
+  const striped = yankees && team.uniform === 'nyy-home';
+  const cap = ump ? dark : alternate?.cap ?? primary,
+    pants = ump ? '#424955' : alternate?.pants ?? (away ? '#cdd4de' : '#fefbf5');
+  const jersey = ump ? '#141c26' : alternate?.jersey ?? (away ? primary : '#fcfaf5');
+  const trim = ump ? silver : alternate?.ink ?? (away ? '#ffffff' : primary);
   const body = new T.Group(),
     pelvis = new T.Group(),
     head = new T.Group();
   head.name = 'playerHead';
   g.add(body, pelvis, head);
   // A tailored profile keeps the waist, chest and neck distinct during rotation.
-  const shape = [
-    [0.49, -0.06],
-    [0.59, 0.04],
-    [0.53, 0.19],
-    [0.59, 0.71],
-    [0.77, 1.46],
-    [0.75, 1.68],
-    [0.63, 1.8],
-    [0.32, 1.93],
-  ];
   const mesh = m.mesh(
     body,
     new T.LatheGeometry(
-      shape.map(([x, y]) => new T.Vector2(x, y)),
+      jerseyProfile.map(([x, y]) => new T.Vector2(x, y)),
       24,
     ),
     jersey,
     v(),
   );
-  mesh.scale.z = 0.67;
-  m.oval(pelvis, pants, v(0, -0.17, 0), 0.59, 0.39, 0.44);
-  m.oval(pelvis, dark, v(0, 0.035, 0), 0.61, 0.13, 0.446);
+  mesh.scale.z = jerseyDepth;
+  const waist = m.oval(pelvis, pants, v(0, -0.17, 0), 0.59, 0.39, 0.44);
+  if (striped) {
+    mesh.material = m.pinstripes(26);
+    waist.material = m.pinstripes(22);
+  }
+  m.oval(pelvis, yankees ? cap : dark, v(0, 0.035, 0), 0.61, 0.13, 0.446);
   if (role === 'umpire') {
     for (const side of [-1, 1]) {
       m.block(pelvis, '#141821', v(side * 0.63, -0.23, 0.15), 0.28, 0.61, 0.66);
@@ -230,6 +229,17 @@ export function athlete(
     const label = texture(256, 256, (c) => {
       c.textAlign = 'center';
       c.fillStyle = trim;
+      if (alternate) {
+        c.fillStyle = '#002951';
+        for (const y of [17, 52, 177, 216, 250]) {
+          c.beginPath();
+          c.arc(128, y, 3, 0, 2 * Math.PI);
+          c.fill();
+        }
+        if (yankees) yankeesChest(c, striped);
+        else texasChest(c, alternate);
+        return;
+      }
       c.font = '900 65px system-ui';
       c.fillText(team.code, 128, 80, 235);
       c.beginPath();
@@ -244,13 +254,13 @@ export function athlete(
         c.stroke();
       }
     });
-    m.panel(body, label, v(0, 1.17, 0.54), 1.03, 1.12, true);
+    m.panel(body, label, v(0, 1.17, 0.54), alternate ? 1.28 : 1.03, 1.12, true);
   } else if (!ump) {
     m.oval(body, cap, v(0, 1.1, 0.41), 0.76, 1, 0.23);
     for (let i = 0; i < 7; i++) m.block(body, dark, v(0, 0.55 + i * 0.17, 0.633), 0.94, 0.06, 0.04);
     m.block(body, secondary, v(0, 1.26, 0.65), 0.065, 1.18, 0.036);
   }
-  const print = m.lettering(body, v(0, 0.976, 0), trim, 'kit');
+  const print = m.lettering(body, v(0, 0.976, 0), trim, 'kit', alternate);
   const helmet = new T.Group();
   head.add(helmet);
   if (!ump)
@@ -267,7 +277,7 @@ export function athlete(
   }
   m.oval(helmet, cap, v(0, 0.25, -0.03), 0.405, 0.327, 0.47);
   m.oval(helmet, cap, v(0, 0.155, 0.387), 0.391, 0.047, 0.354).rotation.x = 0.09;
-  m.oval(helmet, cap, v(0, 0.552, -0.04), 0.071, 0.046, 0.062);
+  m.oval(helmet, yankees ? cap : alternate?.outline ?? cap, v(0, 0.552, -0.04), 0.071, 0.046, 0.062);
   if (hitter) {
     m.oval(helmet, cap, v(0, 0.07, -0.216), 0.416, 0.4, 0.334);
     const d = left ? -1 : 1;
@@ -298,6 +308,32 @@ export function athlete(
   const throwHand = role === 'pitcher' ? throwingHand(g, m, skin, left) : null;
   const limbs = [-1, 1].map((d) => {
     const leadArm = hitter && d === (left ? -1 : 1);
+    const sleeve = m.tube(g, jersey, 0.294, 0.242);
+    if (alternate?.ink === '#003278') {
+      const band = m.tube(sleeve, '#ce1141', 0.256, 0.25);
+      band.scale.y = 0.04;
+      band.position.y = 0.32;
+    }
+    if (yankees && !striped) {
+      const band = m.tube(sleeve, '#ffffff', 0.255, 0.254);
+      band.scale.y = 0.035;
+      band.position.y = 0.37;
+    }
+    if (alternate && !yankees && d === 1) {
+      const flag = texture(96, 64, (c) => {
+        c.fillStyle = 'white';
+        c.fillRect(0, 0, 96, 64);
+        c.fillStyle = '#ce1141';
+        c.fillRect(33, 32, 61, 30);
+        c.fillStyle = '#002868';
+        c.fillRect(2, 2, 31, 60);
+        c.fillStyle = 'white';
+        c.font = '26px sans-serif';
+        c.fillText('★', 6, 41);
+      });
+      const patch = m.panel(sleeve, flag, v(0.283, -0.06, 0), 0.32, 0.31);
+      patch.rotation.set(0, Math.PI / 2, Math.PI);
+    }
     const shoe = new T.Group();
     g.add(shoe);
     m.oval(shoe, dark, v(0, -0.061, 0.141), 0.186, 0.138, 0.456);
@@ -309,11 +345,12 @@ export function athlete(
       thigh: m.tube(g, pants, 0.317, 0.244),
       knee: m.oval(g, pants, v(), 0.25, 0.26, 0.244),
       calf: m.tube(g, pants, 0.228, 0.152),
-      stripe: m.tube(g, ump ? pants : cap, 0.021),
+      stripe: m.tube(g, alternate ? '#004282' : ump ? pants : cap, 0.021),
+      piping: alternate && !yankees ? [m.tube(g, '#ce1141', 0.016), m.tube(g, '#004282', 0.021), m.tube(g, '#ce1141', 0.016)] : null,
       shin: role === 'catcher' ? m.tube(g, cap, 0.253, 0.193) : null,
       shoulder: m.oval(g, jersey, v(), 0.285, 0.285, 0.285),
       arm: m.tube(g, ump ? skin : cap, 0.19, 0.158),
-      sleeve: m.tube(g, jersey, 0.294, 0.242),
+      sleeve,
       cuff: m.tube(g, trim, 0.248, 0.246),
       elbow: m.oval(g, ump ? skin : cap, v(), 0.162, 0.166, 0.162),
       forearm: m.tube(g, role === 'pitcher' || leadArm ? cap : skin, 0.16, 0.105),
@@ -329,6 +366,15 @@ export function athlete(
             : m.oval(g, skin, v(), 0.13, 0.154, 0.156),
     };
   });
+  if (yankees) {
+    for (const limb of limbs) {
+      limb.stripe.visible = false;
+      if (striped) {
+        limb.thigh.material = limb.calf.material = limb.knee.material = m.pinstripes(12);
+        limb.shoulder.material = limb.sleeve.material = limb.cuff.material = m.pinstripes(10);
+      }
+    }
+  }
   g.traverse((part) => {
     if (part instanceof T.Mesh && !part.material.transparent) part.castShadow = true;
   });
@@ -393,6 +439,16 @@ export function athlete(
         ? v(0.274 * d, 0, 0).applyQuaternion(limb.thigh.quaternion)
         : joint(0.274, 0);
       connect(limb.stripe, hip.clone().add(stripe), knee.clone().addScaledVector(stripe, 0.91));
+      if (limb.piping) {
+        const outerHip = hip.clone().addScaledVector(stripe, 1.15);
+        const outerKnee = knee.clone().addScaledVector(stripe, 0.91);
+        const ankle = foot.clone().addScaledVector(stripe, 0.56);
+        const edge = v(0, 0, 0.033).applyQuaternion(pelvis.quaternion);
+        connect(limb.stripe, outerHip, outerKnee);
+        connect(limb.piping[1], outerKnee, ankle);
+        connect(limb.piping[0], outerHip.add(edge), outerKnee.add(edge));
+        connect(limb.piping[2], outerKnee, ankle.add(edge));
+      }
       if (limb.shin) connect(limb.shin, knee, foot);
       limb.shoe.position.copy(foot);
       limb.shoe.rotation.set(
