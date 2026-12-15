@@ -77,6 +77,7 @@ export type Orbit = typeof initialOrbit & {
   pitcherName?: string;
   seat?: [number, number, number];
   subject?: string;
+  firstPerson?: boolean;
   marker?: boolean;
   free?: boolean;
   sideView?: boolean;
@@ -982,7 +983,9 @@ export function createBroadcast(
     if (camera === 'Whole field') {
       view(v(0, 143, 83), v(0, 0, -128), 61);
     } else if (camera === 'Follow player' && followed) {
-      const { eye, aim, fov } = followView(followed, orbit.azimuth, orbit.elevation, orbit.zoom);
+      const cameraFor = orbit.firstPerson && people ? people.eyes : followView;
+      if (orbit.firstPerson) lens.near = 0.64;
+      const { eye, aim, fov } = cameraFor(followed, orbit.azimuth, orbit.elevation, orbit.zoom);
       view(eye, aim, fov);
     } else if ((camera === 'Spectator' || camera === 'Manager') && orbit.seat) {
       const eye = v(...orbit.seat);

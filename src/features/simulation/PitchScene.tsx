@@ -348,7 +348,8 @@ export default function PitchScene({
     azimuth: 0,
     elevation: 0,
   });
-  const followHome = { ...initialOrbit, azimuth: 0, elevation: 10 };
+  const [firstPerson, setFirstPerson] = useState(false);
+  const followHome = { ...initialOrbit, azimuth: 0, elevation: firstPerson ? 0 : 10, firstPerson };
   const cameraHome = manager
     ? managerHome(managerSide)
     : follow
@@ -764,6 +765,20 @@ export default function PitchScene({
                     </optgroup>
                   ))}
                 </select>
+              )}
+              {follow && (
+                <button
+                  type="button"
+                  aria-pressed={firstPerson}
+                  title="First person · Drag to look around"
+                  className="rounded-md bg-slate-950/90 px-2 py-1.5 font-semibold aria-pressed:bg-emerald-400 aria-pressed:text-slate-950"
+                  onClick={() => {
+                    setFirstPerson(!firstPerson);
+                    controls.set({ ...followHome, firstPerson: !firstPerson, elevation: firstPerson ? 10 : 0 });
+                  }}
+                >
+                  First person
+                </button>
               )}
               {follow && !sample && subject.homeRole !== 'Umpiring' && (
                 <PlayerBehavior key={subject.key} agent={subject} />

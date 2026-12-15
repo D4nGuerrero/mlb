@@ -189,6 +189,7 @@ export function athlete(
   const body = new T.Group(),
     pelvis = new T.Group(),
     head = new T.Group();
+  head.name = 'playerHead';
   g.add(body, pelvis, head);
   // A tailored profile keeps the waist, chest and neck distinct during rotation.
   const shape = [

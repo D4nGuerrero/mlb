@@ -1,4 +1,4 @@
-import { perimeter, stations, penSection } from './stadiumMap.ts';
+import { perimeter, stations, penSection, plateSeat } from './stadiumMap.ts';
 import type { Member } from './roster.ts';
 import { dugoutPoint, turf } from './dugout.ts';
 import * as T from 'three';
@@ -480,6 +480,37 @@ export function ballpark(
     return rows.get(repeats)!;
   };
   const sign = backstop(venue.venue);
+  // Bend each strip around the same curve so the wall, trim and first
+  // row meet without overlapping rectangular crowd panels at the corners.
+  const boxes = new T.Group();
+  boxes.name = 'Home plate boxes';
+  generic.add(boxes);
+  function strip(map: T.Texture | null, color: string, point: (t: number, height: number) => V) {
+    const geo = new T.PlaneGeometry(1, 1, 64, 1);
+    const { position, uv } = geo.attributes;
+    for (let i = 0; i < position.count; i++) {
+      const p = point(1 - 2 * uv.getX(i), uv.getY(i));
+      position.setXYZ(i, p.x, p.y, p.z);
+    }
+    geo.computeVertexNormals();
+    const material = new T.MeshBasicMaterial({ map, color, side: T.DoubleSide });
+    m.mesh(boxes, geo, material, v());
+    return material;
+  }
+  strip(null, '#143e3d', (t, h) => plateSeat(t, 0).setY(h * 3.8));
+  strip(sign, '#ffffff', (t, h) =>
+    plateSeat(t * 0.36, 0).add(v(0, 0, -0.06)).setY(0.1 + h * 3.55),
+  );
+  strip(null, '#32605a', (t, h) => plateSeat(t, 0).setY(3.65 + h * 0.18).add(v(0, 0, -0.09)));
+  const lowerSeats = strip(audience(134), '#ffffff', plateSeat);
+  animateFans(lowerSeats, clock, cheer, 0.37, Math.PI, earlyFans);
+  // Close off the wedge along each dugout roof.
+  for (const side of [-1, 1]) {
+    strip(null, '#143e3d', (t, h) => {
+      const p = plateSeat(side, (t + 1) / 2);
+      return p.setY(p.y * h);
+    });
+  }
   let sectionIndex = 0;
   function section(a: V, b: V, isHome = false, dugout = false) {
     const center = a.clone().lerp(b, 0.5);
@@ -492,9 +523,7 @@ export function ballpark(
     // A lintel over the dugout leaves the two clubhouse tunnels open.
     const bottom = dugout ? 3.9 : 0;
     m.block(group, '#143e3d', v(0, (h + bottom) / 2, 0), length + 0.3, h - bottom, 0.65);
-    if (isHome) {
-      m.panel(group, sign, v(0, h / 2, -0.37), length, h).rotation.y = Math.PI;
-    } else {
+    if (!isHome) {
       m.block(group, '#ffd05a', v(0, h, 0), length, 0.32, 0.76);
       // Center-field batter's eye keeps the release clear of the crowd.
       if (Math.abs(center.x) < 40 && center.z < -300)
@@ -520,7 +549,6 @@ export function ballpark(
         cheer,
         ++sectionIndex * 0.618034,
         Math.atan2(center.x, -center.z),
-        isHome && level === 0 ? earlyFans : undefined,
       );
       m.block(
         group,

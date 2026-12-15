@@ -124,15 +124,20 @@ function uniform(
     m.span(arm, role === 'manager' ? shirt : skin, 0.14, elbow, hand, 0.105);
     m.oval(arm, skin, hand, 0.15, 0.16, 0.16);
   }
+  if (seated && role !== 'player') {
+    m.block(g, dark, v(0, 1.42, 0), 1.55, 0.22, 1.22);
+    m.block(g, dark, v(0, 0.18, 0), 0.24, 2.56, 0.24);
+  }
   if (role === 'manager') {
-    m.block(g, '#9a643f', v(0, 4, 0.89), 0.76, 0.06, 1).rotation.x = 0.56;
-    m.block(g, white, v(0, 4.04, 0.92), 0.68, 0.025, 0.88).rotation.x = 0.56;
+    m.block(g, '#9a643f', v(0, seated ? 2.38 : 4, 0.89), 0.76, 0.06, 1).rotation.x = 0.56;
+    m.block(g, white, v(0, seated ? 2.42 : 4.04, 0.92), 0.68, 0.025, 0.88).rotation.x = 0.56;
   }
   return g;
 }
 
 // A dugout wall phone and its matching bullpen extension. Local +Z points
 // down the aisle. The handset, cord and hand share the same moving target.
+const calling = (seconds: number) => seconds >= 0 && seconds <= 6.17;
 function phone(parent: T.Group, m: Model, roster: ClubRoster, side: number, pen: boolean) {
   const club = roster.team;
   const station = new T.Group();
@@ -180,6 +185,7 @@ function phone(parent: T.Group, m: Model, roster: ClubRoster, side: number, pen:
   let last = -1;
   return (seconds: number) => {
     const age = seconds - (pen ? 2.54 : 0);
+    staff.visible = upper.visible = lower.visible = pen || calling(seconds);
     const lift = ease(0.38, 1.16, age) * (1 - ease(pen ? 2.73 : 4.98, pen ? 3.46 : 5.85, age));
     const reach = ease(0, 0.38, age) * (1 - ease(pen ? 3.46 : 5.85, pen ? 3.66 : 6.17, age));
     if (last !== age && (last >= 0 || age >= 0 || last === -1)) {
@@ -385,7 +391,8 @@ function dugout(scene: T.Scene, m: Model, roster: ClubRoster, side: number, worl
     ...roster.relief,
   ];
   const cast = people.map((member, slot) => {
-    const { i, position } = railSpot(slot);
+    const { i, position } = railSpot(slot, d);
+    const seated = member === roster.manager || member.position === 'COAB' || member === roster.call;
     const person = uniform(
       m,
       rail,
@@ -393,15 +400,21 @@ function dugout(scene: T.Scene, m: Model, roster: ClubRoster, side: number, worl
       !side,
       member,
       slot === 0 ? 'manager' : roster.staff.includes(member) ? 'coach' : 'player',
+      seated,
     );
     person.position.copy(position);
-    return { member, person, arms: ['right', 'left'].map((n) => person.getObjectByName(n)!), i };
+    if (seated) {
+      person.position.y += 1.12;
+      person.position.z -= 0.7;
+      m.locate(person, member, 'bench');
+    }
+    return { member, person, seated, arms: ['right', 'left'].map((n) => person.getObjectByName(n)!), i };
   });
   const refresh = batch(rail, true);
   let previous = NaN;
   let last = '';
   const react = (age: number, joy: boolean, clock: number, assignment: Deployment) => {
-    const key = [...assignment.field, ...assignment.pen.map((p) => p.id)].join();
+    const key = [...assignment.field, ...assignment.pen.map((p) => p.id), assignment.rail.includes(roster.call!)].join();
     const tick = age > 0 && age < 5.95 ? Math.ceil(age * 30) : -Math.floor(clock * 8);
     if (tick === previous && key === last) return;
     last = key;
@@ -425,10 +438,11 @@ function dugout(scene: T.Scene, m: Model, roster: ClubRoster, side: number, worl
         arm.rotation.z = (j ? 1 : -1) * (reach ? 0.31 * wave : 0);
       });
     }
-    for (const { person, arms, i, member } of cast) {
+    for (const { person, arms, i, member, seated } of cast) {
       person.visible = assignment.rail.includes(member);
       person.scale.setScalar(person.visible ? 1 : 0);
       if (!person.visible) continue;
+      if (seated) continue;
       const t = age - 0.13 * (i % 4);
       const amount = ease(0, 0.46, t) * (1 - ease(3.14, 4.5, t));
       const phase = clock * 0.92 + Math.floor(i / 2) * 3.79;
@@ -442,7 +456,6 @@ function dugout(scene: T.Scene, m: Model, roster: ClubRoster, side: number, worl
       person.rotation.x =
         0.04 * chat * Math.sin(clock * 6 + i) + amount * (joy ? -0.065 : 0.18 + 0.05 * Math.cos(i));
       person.rotation.z = amount * (joy ? 0.105 * Math.sin(i + 5 * t) : 0.05 * Math.cos(i));
-      if (i === 7) continue;
       arms.forEach((arm, j) => {
         arm.rotation.x =
           (i % 2 === j ? chat * (-0.45 + 0.26 * Math.cos(clock * 5 + i)) : 0) +
@@ -718,11 +731,15 @@ export function sidelines(
     instant: boolean,
   ) => {
     const angles = teams.map((team, i) => {
+      const elapsed = i === 1 - side ? change : -2;
+      const assignment = assignments[i];
       const deck = team.draw(
         hidden,
         instant,
         side === i,
-        assignments[i],
+        calling(elapsed)
+          ? { ...assignment, rail: assignment.rail.filter((p) => p !== clubs[i].call) }
+          : assignment,
         walking,
         southpaw,
         age,
@@ -730,7 +747,6 @@ export function sidelines(
         approach,
         clock,
       );
-      const elapsed = i === 1 - side ? change : -2;
       const pen = team.pen(elapsed, clock, assignments[i]);
       return { ...deck, phone: team.call(elapsed), bullpen: pen.station, penView: pen.view };
     });

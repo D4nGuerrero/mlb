@@ -362,7 +362,7 @@ export class StadiumWorld {
       };
       for (const p of c.members.values()) {
         const i = c.bats.indexOf(p),
-          rail = railSpot(Math.max(0, staff.indexOf(p))).position;
+          rail = railSpot(Math.max(0, staff.indexOf(p)), d).position;
         const home =
           i >= 0
             ? dugoutPoint(d, seatX(i, d), -depth, -3.2)

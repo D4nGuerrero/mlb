@@ -31,6 +31,7 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
     field: 'Fielding',
     infielder: 'Fielding',
   };
+  const heads = new Map<Agent, T.Object3D>();
   function capture(batter: number, running = false) {
     for (const [root, link] of m.roots) {
       if (
@@ -43,6 +44,9 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
       const { member, point: hip, kind, angle } = link;
       const a = world.agents.get(member);
       if (!a || world.traveling.has(a)) continue;
+      const head = hip && root.children.find((child) => child.name === 'playerHead');
+      if (head) heads.set(a, head);
+      else heads.delete(a);
       const activity = location[kind] ?? (member.id === batter && !running ? 'At bat' : 'Running');
       root.getWorldPosition(origin);
       point.copy(origin);
@@ -322,6 +326,7 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
       brush.visible = a.routine === 'Brushing home plate';
       if (brush.visible) brush.position.copy(pose.hands[0]).add(v(0, -0.13, 0));
       rig.pose(pose);
+      heads.set(a, rig.head);
       m.roots.delete(rig.g);
       rig.helmet.visible = a.gear !== 'bare' && (!slam || a.age < 0.21);
       flap.visible = a.gear === 'helmet' || a.gear === 'bat';
@@ -380,7 +385,22 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
       }
     }
   }
-  return { capture, render, held };
+  function eyes(a: Agent, azimuth: number, elevation: number, zoom: number) {
+    const head = heads.get(a);
+    const height = a.activity === 'Bench' ? 4.22 : a.activity === 'Catching' ? 3.4 : 5.34;
+    const eye = head?.parent?.visible
+      ? head.getWorldPosition(v())
+      : a.position.clone().add(v(0, height, 0));
+    // Keep the horizon level through a swing or delivery.
+    const heading = a.activity === 'At bat' || a.activity === 'Catching'
+      ? Math.PI
+      : a.activity === 'Pitching' ? 0 : Math.atan2(a.facing.x, a.facing.z);
+    const angle = heading + azimuth * Math.PI / 180;
+    eye.addScaledVector(v(Math.sin(angle), 0, Math.cos(angle)), 0.32);
+    const aim = eye.clone().add(v(Math.sin(angle), Math.tan(elevation * Math.PI / 180), Math.cos(angle)));
+    return { eye, aim, fov: clamp(74 / zoom, 10, 100) };
+  }
+  return { capture, render, held, eyes };
 }
 
 export function followView(a: Agent, azimuth: number, elevation: number, zoom: number) {

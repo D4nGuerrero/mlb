@@ -66,7 +66,11 @@ export function buildClub(team: Team, seed = 0) {
     staff.find((c) => c !== call && c.position === 'COAP') ??
     byJob('COAC', 'ASSC');
   const receivers = staff.filter((c) => c.position === 'BCAT');
-  const rail = staff.filter((c) => c !== call && c !== answer && !receivers.includes(c));
+  const priority = [manager, byJob('COAB'), call].filter((p): p is Member => !!p);
+  const rail = [
+    ...priority,
+    ...staff.filter((c) => !priority.includes(c) && c !== answer && !receivers.includes(c)),
+  ];
   const starters = arms.slice(0, 5).filter((p) => !bats.includes(p));
   const relief = arms.slice(5).filter((p) => !bats.includes(p));
   const defaultOrder = bats.slice(0, 9).map((_, i) => i);

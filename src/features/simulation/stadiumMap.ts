@@ -7,9 +7,9 @@ export const direction = (side: number) => (side ? 1 : -1);
 export const deckSpot = (side: number) => new V(42 * direction(side), 0.05, 8);
 export const baseCoachSpot = (i: number) =>
   new V((i ? 100 : -100) / Math.SQRT2, 0.045, -64 / Math.SQRT2);
-export function railSpot(slot: number) {
-  const i =
-    slot === 0 ? 7 : slot <= 14 ? (slot % 2 ? 7 + Math.ceil(slot / 2) : 7 - slot / 2) : slot;
+export function railSpot(slot: number, d: number) {
+  // Both dugouts start at the end nearest home, in mirrored local coordinates.
+  const i = slot < 15 && d > 0 ? 14 - slot : slot;
   return {
     i,
     position: new V(
@@ -20,8 +20,8 @@ export function railSpot(slot: number) {
   };
 }
 export function managerEye(side: number): Vec3 {
-  const p = railSpot(0).position;
-  return dugoutPoint(direction(side), p.x, p.y + 5.1 - depth, p.z + 0.68).toArray();
+  const p = railSpot(0, direction(side)).position;
+  return dugoutPoint(direction(side), p.x, p.y + 5.34 - depth, p.z + 0.82).toArray();
 }
 export const stations = [
   [-36, 103],
@@ -63,6 +63,18 @@ export function perimeter(park: number[]) {
   );
   return wall;
 }
+// The ends of the curved lower bowl follow the home-plate side walls
+// of the two dugouts. The rear edge runs into the existing grandstand.
+export function plateSeat(t: number, row: number) {
+  const edge = dugoutPoint(1, 31, 3.8, 3.6);
+  const rear = dugoutPoint(1, 31, 10, -6.8);
+  const front = new V(edge.x * t, edge.y, 31 + (edge.z - 31) * t * t);
+  return front.lerp(
+    new V(rear.x * t, 19 - 9 * t * t, 64 + (rear.z - 64) * t * t),
+    row,
+  );
+}
+
 export const penSection = (center: V) =>
   center.z < -275 && Math.abs(center.x) > 65 && Math.abs(center.x) < 195;
 
@@ -86,6 +98,12 @@ export function spectatorSeat(venue: Team, random = Math.random) {
   const inward = new V(a.z - b.z, 0, b.x - a.x).normalize().multiplyScalar(section ? 1 : -1);
   if (inward.dot(new V(0, 0, -60).sub(center)) < 0) inward.negate();
   const row = Math.floor(random() * 3);
+  if (row === 0 && (section === 0 || section === 1 || section === 32)) {
+    const side = section === 1 ? -1 : section === 32 ? 1 : 0;
+    const t = side ? side * (0.42 + random() * 0.44) : random() * 0.72 - 0.36;
+    const seat = plateSeat(t, 0.08 + random() * 0.56);
+    return seat.add(new V(0, 3.4, -1.5)).toArray();
+  }
   const height = section === 0 ? 4.6 : section === 2 || section === 31 ? 5.1 : 10;
   const point = a.clone().lerp(b, 0.22 + random() * 0.56);
   const setback = penSection(center) ? 39 : 0;
