@@ -23,6 +23,7 @@ function plateView(fov: number, height: number, distance: number, aimHeight: num
   const camera = new PerspectiveCamera(fov, 16 / 9, 0.3, 1100);
   camera.position.set(offset, height, distance);
   camera.lookAt(offset * 0.42, aimHeight, 0);
+  camera.userData.aim = [offset * 0.42, aimHeight, 0];
   camera.updateMatrixWorld();
   return camera;
 }

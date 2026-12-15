@@ -84,6 +84,16 @@ export type Orbit = typeof initialOrbit & {
   preview?: Pitch;
   followBall?: boolean;
   center?: [number, number, number];
+  // Aim used when Free camera is opened from another mode. Unlike center, it
+  // does not drop the ground marker.
+  anchor?: [number, number, number];
+  // Radius and lens at zoom 1. Set together so Free camera can match the mode
+  // it was opened from. Absent values keep the inspect-orbit defaults.
+  distance?: number;
+  fov?: number;
+  // Clip plane of that mode. The catcher and eye lenses sit inside a mesh,
+  // and a closer plane draws the inside of the helmet instead of the field.
+  near?: number;
 };
 // Side view of contact: 3.5 ft toward the open side, 5.6 up, 2.8 toward the pitcher.
 const inspectDistance = Math.hypot(3.5, 5.6, 2.8);
@@ -94,6 +104,67 @@ export function inspectOrbit(batsLeft: boolean): Orbit {
     elevation: (Math.asin(5.6 / inspectDistance) * 180) / Math.PI,
     zoom: 1,
     followHand: false,
+  };
+}
+
+// Spectator and the eye lenses look at a point one step along the gaze.
+// That matches the picture, but an orbit that close spins in place. Slide
+// the pivot farther along the same ray. The eye, the look direction, and
+// the lens stay put.
+function framedAim(
+  eye: [number, number, number],
+  aim: [number, number, number],
+): [number, number, number] {
+  const dx = aim[0] - eye[0];
+  const dy = aim[1] - eye[1];
+  const dz = aim[2] - eye[2];
+  const near = Math.hypot(dx, dy, dz);
+  if (near > 2.5 || near < 1e-6) return aim;
+  const ix = dx / near;
+  const iy = dy / near;
+  const iz = dz / near;
+  const along = (t: number): [number, number, number] => [
+    eye[0] + ix * t,
+    eye[1] + iy * t,
+    eye[2] + iz * t,
+  ];
+  if (Math.abs(iz) > 1e-4) {
+    const t = -eye[2] / iz;
+    const hit = along(t);
+    if (t > 4 && t < 420 && hit[1] > -1 && hit[1] < 48 && Math.abs(hit[0]) < 160) return hit;
+  }
+  if (iy < -1e-3) {
+    const t = -eye[1] / iy;
+    const hit = along(t);
+    if (t > 4 && t < 280 && Math.abs(hit[0]) < 220 && hit[2] < 90 && hit[2] > -420) return hit;
+  }
+  return along(24);
+}
+
+// Inverse of the Free-camera placement: offset from the aim is
+// (sin a cos e, sin e, cos a cos e) * distance. atan2(dx, dz) recovers a
+// because that offset's x and z are sin a and cos a times the same positive scale.
+export function orbitFromFrame(frame: {
+  eye: [number, number, number];
+  fov: number;
+  aim: [number, number, number];
+  near?: number;
+}): Orbit {
+  const aim = framedAim(frame.eye, frame.aim);
+  const dx = frame.eye[0] - aim[0];
+  const dy = frame.eye[1] - aim[1];
+  const dz = frame.eye[2] - aim[2];
+  const distance = Math.hypot(dx, dy, dz) || inspectDistance;
+  return {
+    free: true,
+    azimuth: (Math.atan2(dx, dz) * 180) / Math.PI,
+    elevation: (Math.asin(Math.min(1, Math.max(-1, dy / distance))) * 180) / Math.PI,
+    zoom: 1,
+    followHand: false,
+    anchor: [aim[0], aim[1], aim[2]],
+    distance,
+    fov: frame.fov,
+    near: frame.near,
   };
 }
 const warmup: Pitch = {
@@ -225,6 +296,7 @@ export function createBroadcast(
   const { ball } = model;
   const shadow = ballShadow(scene);
   const cameraFocus = v(0, 2.5, 0);
+  const framed = { eye: v(0, 8, 20), aim: v(0, 2.5, 0), fov: 35, near: 0.3 };
   const marker = new T.Group();
   for (const [inside, outside, opacity] of [
     [0.95, 1, 0.96],
@@ -894,9 +966,15 @@ export function createBroadcast(
     umpire.pose(umpPose);
     function view(pos: V, aim: V, fov: number) {
       lens.position.copy(pos);
+      lens.up.set(0, 1, 0);
       lens.lookAt(aim);
       lens.fov = fov;
       lens.updateProjectionMatrix();
+      delete lens.userData.aim;
+      framed.eye.copy(pos);
+      framed.aim.copy(aim);
+      framed.fov = fov;
+      framed.near = lens.near;
     }
     // The on-deck player owns a separate bat. The ball and relay fielders
     // stay in the scene throughout the walk, including during cutaways.
@@ -1351,7 +1429,9 @@ export function createBroadcast(
             ? ball.position.clone()
             : orbit.center
               ? v(...orbit.center)
-              : base;
+              : orbit.anchor
+                ? v(...orbit.anchor)
+                : base;
       cameraFocus.copy(aim);
       marker.visible = orbit.marker !== false && !!(orbit.followBall || orbit.center);
       const moundGap = Math.hypot(aim.x, aim.z - rubber.z);
@@ -1363,21 +1443,31 @@ export function createBroadcast(
       const eye = v(Math.sin(a) * Math.cos(e), Math.sin(e), Math.cos(a) * Math.cos(e));
       const position = aim
         .clone()
-        .addScaledVector(eye, (orbit.sideView ? 30 : inspectDistance) / orbit.zoom);
+        .addScaledVector(
+          eye,
+          (orbit.distance ?? (orbit.sideView ? 30 : inspectDistance)) / orbit.zoom,
+        );
       const underStand = (Math.abs(position.x) + position.z - 66) / Math.SQRT2;
       const along = (Math.abs(position.x) - position.z - 90) / Math.SQRT2;
       const inDugout = Math.abs(along) < 31 && underStand > -6.5 && underStand < 26;
       position.y = Math.max(position.y, inDugout ? -3.2 : 0.28);
-      lens.near = 0.045;
-      view(position, aim, orbit.sideView ? 16 : 35);
-      // A lens preset can start inside a helmet. Show the head once the camera clears it.
-      if (hitting === 'inspect') {
-        hitter.head.visible = position.distanceTo(hitter.head.position) > 1.05;
-        catcher.head.visible = position.distanceTo(catcher.head.position) > 1.05;
-      }
+      lens.near = orbit.near ?? 0.045;
+      view(position, aim, orbit.fov ?? (orbit.sideView ? 16 : 35));
+      // Catcher and the eye lens sit inside a helmet. Those modes hide the
+      // head; Free camera has to keep doing that until the lens backs out.
+      hitter.head.visible = position.distanceTo(hitter.head.position) > 1.05;
+      catcher.head.visible = position.distanceTo(catcher.head.position) > 1.05;
+      if (position.distanceTo(umpire.head.position) < 1.05) umpire.g.visible = false;
       trail.forEach((s) => (s.visible = false));
     } else if (box && !eyes && !catcherLens) {
-      lens.copy(plateCamera(hitterLens, batsLeft));
+      // plateCamera is copied onto the lens, so view() never records it.
+      const plate = plateCamera(hitterLens, batsLeft);
+      lens.copy(plate);
+      const plateAim = plate.userData.aim as [number, number, number] | undefined;
+      if (plateAim) framed.aim.set(plateAim[0], plateAim[1], plateAim[2]);
+      framed.eye.copy(lens.position);
+      framed.fov = lens.fov;
+      framed.near = lens.near;
       useAimCamera(lens);
     }
     if (box) {
@@ -1397,6 +1487,12 @@ export function createBroadcast(
   return {
     draw,
     focus: cameraFocus,
+    pose: () => ({
+      eye: framed.eye.toArray() as [number, number, number],
+      aim: framed.aim.toArray() as [number, number, number],
+      fov: framed.fov,
+      near: framed.near,
+    }),
     roster: () => status,
     dispose: () => {
       window.clearInterval(idleTimer);

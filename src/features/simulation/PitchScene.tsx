@@ -3,7 +3,15 @@ import { managerEye, spectatorSeat } from './stadiumMap';
 import { StadiumWorld, type Agent } from './world';
 import { useMemo, useLayoutEffect, useRef, useState } from 'react';
 import { Dices, RotateCcw, Video, SkipForward, Focus } from 'lucide-react';
-import { cameras, createBroadcast, initialOrbit, inspectOrbit, type Camera } from './broadcast';
+import {
+  cameras,
+  createBroadcast,
+  initialOrbit,
+  inspectOrbit,
+  orbitFromFrame,
+  type Camera,
+  type Orbit,
+} from './broadcast';
 import type { Game, Pitch, Play, Team } from './types';
 import {
   arrival,
@@ -342,6 +350,7 @@ export default function PitchScene({
     return { ...initialOrbit, seat: spectatorSeat(venue), azimuth: 0, elevation: 0 };
   }
   const [seat, setSeat] = useState(randomSeat);
+  const [freeHome, setFreeHome] = useState<Orbit | null>(null);
   const managerHome = (side: number) => ({
     ...initialOrbit,
     seat: managerEye(side),
@@ -357,7 +366,7 @@ export default function PitchScene({
       : spectator
         ? seat
         : free
-          ? inspectOrbit(batsLeft)
+          ? (freeHome ?? inspectOrbit(batsLeft))
           : initialOrbit;
   const controls = usePitchOrbit(canvas, interactive, cameraHome, true, () =>
     renderer.current?.focus.toArray(),
@@ -381,7 +390,12 @@ export default function PitchScene({
     else if (angle === 'Follow player') {
       setWho(subject.key);
       controls.set(followHome);
-    } else controls.set(angle === 'Free camera' ? inspectOrbit(batsLeft) : initialOrbit);
+    } else if (angle === 'Free camera') {
+      const shot = renderer.current?.pose();
+      const next = shot ? orbitFromFrame(shot) : inspectOrbit(batsLeft);
+      setFreeHome(next);
+      controls.set(next);
+    } else controls.set(initialOrbit);
     canvas.current?.focus({ preventScroll: true });
   }
   const speedControl = (

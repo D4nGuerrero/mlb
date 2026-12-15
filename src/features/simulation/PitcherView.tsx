@@ -66,7 +66,11 @@ export function usePitchOrbit(
     set((p) => ({
       ...p,
       azimuth: (p.azimuth + (p.seat || p.firstPerson ? -dx : dx)) % 360,
-      elevation: clamp(p.elevation + dy, p.seat || p.firstPerson ? -63 : -5, p.seat || p.firstPerson ? 54 : 84),
+      elevation: clamp(
+        p.elevation + dy,
+        p.seat || p.firstPerson ? -63 : p.distance ? -85 : -5,
+        p.seat || p.firstPerson ? 54 : 84,
+      ),
     }));
   useEffect(() => {
     const el = canvas.current;

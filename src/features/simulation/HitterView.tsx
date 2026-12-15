@@ -13,7 +13,7 @@ import {
   StepForward,
 } from 'lucide-react';
 import { StadiumWorld } from './world';
-import { createBroadcast, inspectOrbit } from './broadcast';
+import { createBroadcast, inspectOrbit, orbitFromFrame } from './broadcast';
 import {
   arrival,
   flightTime,
@@ -349,6 +349,11 @@ export default function HitterView({
     }
     setLiveCamera(name);
     remember(cameraKey, name);
+  }
+  function useFreeReplay() {
+    const shot = renderer.current?.pose();
+    if (shot) controls.set(orbitFromFrame(shot));
+    setReplayCamera('Free');
   }
   const controls = usePitchOrbit(
     hud,
@@ -1016,7 +1021,9 @@ export default function HitterView({
           className="col-span-3 min-h-8 text-xs"
           aria-pressed={freeCamera}
           variant={freeCamera ? 'default' : 'outline'}
-          onClick={() => setReplayCamera('Free')}
+          onClick={() => {
+            if (!freeCamera) useFreeReplay();
+          }}
         >
           Free camera
         </Button>
