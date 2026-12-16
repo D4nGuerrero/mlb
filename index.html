@@ -102,17 +102,47 @@
       var art = splash.querySelector('.mlb-launch-face img');
       var mouthArt = mouth.querySelector('img');
       var DURATION = 400, PULL = 85, REBOUND = 55, SMALL = .8;
+      var standalone = matchMedia('(display-mode: standalone)').matches ||
+        navigator.standalone === true;
       var started = false, removed = false, observer, deadline, cleanup, raf;
+      var paintObserver, firstPaint = null, visibleSince = null, stableSince = null;
+      var lastViewport = null, firstFrame = null;
       var animations = [];
 
-      if (matchMedia('(display-mode: standalone)').matches && /Android/.test(navigator.userAgent)) {
+      // FCP is a useful signal for the native-to-web handoff, not proof
+      // that Android has finished dismissing its system splash.
+      if (standalone) {
+        function readPaint(entries) {
+          entries.forEach(function (entry) {
+            if (entry.name === 'first-contentful-paint') firstPaint = entry.startTime;
+          });
+        }
+        try {
+          readPaint(performance.getEntriesByType('paint'));
+          if (typeof PerformanceObserver !== 'undefined') {
+            paintObserver = new PerformanceObserver(function (list) {
+              readPaint(list.getEntries());
+            });
+            paintObserver.observe({ type: 'paint', buffered: true });
+          }
+        } catch (error) {
+          // Some browsers do not expose paint timing. The frame gate below
+          // also works without it.
+        }
+      }
+
+      function alignAndroidIcon() {
+        if (!standalone || !/Android/.test(navigator.userAgent)) return;
         var inset = Math.max(0, Math.min(48, screen.height - innerHeight));
         splash.style.setProperty('--status-offset', inset / 2 + 'px');
       }
+      alignAndroidIcon();
 
       function stopWaiting() {
         if (observer) observer.disconnect();
+        if (paintObserver) paintObserver.disconnect();
         clearTimeout(deadline);
+        document.removeEventListener('visibilitychange', onVisibility);
         art.removeEventListener('load', check);
         mouthArt.removeEventListener('load', check);
         art.removeEventListener('error', remove);
@@ -125,7 +155,6 @@
         stopWaiting();
         clearTimeout(cleanup);
         cancelAnimationFrame(raf);
-        window.removeEventListener('resize', remove);
         splash.remove();
         animations.forEach(function (a) { a.cancel(); });
       }
@@ -190,8 +219,84 @@
         }
       }
 
+      function viewport() {
+        var v = window.visualViewport;
+        return [splash.clientWidth, splash.clientHeight,
+          v ? v.width : innerWidth, v ? v.height : innerHeight,
+          v ? v.offsetLeft : 0, v ? v.offsetTop : 0,
+          v ? v.scale : 1];
+      }
+
+      function sameViewport(a, b) {
+        return a && b && a.every(function (value, i) {
+          return Math.abs(value - b[i]) < (i === 6 ? .001 : 1);
+        });
+      }
+
+      function resetGate() {
+        visibleSince = null;
+        stableSince = null;
+        firstFrame = null;
+        lastViewport = null;
+      }
+
+      function armDeadline() {
+        clearTimeout(deadline);
+        // Never strand the app behind the splash, but don't spend this
+        // timeout while an installed app is still hidden.
+        if (!document.hidden) deadline = setTimeout(remove, 4000);
+      }
+
+      function onVisibility() {
+        if (started || removed) return;
+        cancelAnimationFrame(raf);
+        raf = null;
+        resetGate();
+        armDeadline();
+        if (!document.hidden) check();
+      }
+
+      function begin() {
+        started = true;
+        stopWaiting();
+        alignAndroidIcon();
+        // No resize-to-cancel handler: native viewport adjustments must
+        // not prematurely remove an in-flight animation.
+        exit();
+      }
+
+      function gate(now) {
+        raf = null;
+        if (removed || started || document.hidden) return;
+        if (visibleSince === null) visibleSince = now;
+        var v = viewport();
+        if (!sameViewport(v, lastViewport)) {
+          lastViewport = v;
+          stableSince = now;
+          alignAndroidIcon();
+        }
+        if (firstFrame === null) firstFrame = now;
+
+        // Ordinary browser tabs retain the immediate launch. Installed
+        // PWAs hold the static mascot briefly after a visible paint,
+        // then run the exact same 400ms exit animation.
+        if (!standalone) { begin(); return; }
+
+        var stable = now - stableSince >= 100;
+        var painted = firstPaint !== null
+          ? now >= Math.max(firstPaint, firstFrame) + 150
+          : now - firstFrame >= 220;
+        var visible = now - visibleSince >= 150;
+        var boundedFallback = now - visibleSince >= 650;
+        if ((stable && painted && visible) || boundedFallback) {
+          begin();
+        } else {
+          raf = requestAnimationFrame(gate);
+        }
+      }
+
       function check() {
-        if (started || removed || !root.firstElementChild) return;
+        if (started || removed || document.hidden || !root.firstElementChild) return;
         if (matchMedia('(prefers-reduced-motion: reduce)').matches ||
             !ball.animate || !portal.animate || !mouth.animate ||
             !(CSS.supports('mask-image', 'radial-gradient(black, transparent)') ||
@@ -201,16 +306,7 @@
         }
         if (!art.complete || !mouthArt.complete) return;
         if (!art.naturalWidth || !mouthArt.naturalWidth) { remove(); return; }
-        started = true;
-        stopWaiting();
-        window.addEventListener('resize', remove, { once: true });
-        // No minimum splash time; start on the first frame after the React
-        // shell mounts. Scores, lazy routes and API data need not be loaded.
-        cleanup = setTimeout(remove, 800);
-        raf = requestAnimationFrame(function () {
-          clearTimeout(cleanup);
-          exit();
-        });
+        if (raf == null) raf = requestAnimationFrame(gate);
       }
 
       observer = new MutationObserver(check);
@@ -219,7 +315,8 @@
       mouthArt.addEventListener('load', check);
       art.addEventListener('error', remove);
       mouthArt.addEventListener('error', remove);
-      deadline = setTimeout(remove, 1800);
+      document.addEventListener('visibilitychange', onVisibility);
+      armDeadline();
       check();
     })();
   </script>
