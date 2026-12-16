@@ -178,7 +178,6 @@ function compactPlayerNameFromFullName(fullName, fallback) {
 const BASE_URL = 'https://www.mlbstatic.com/team-logos';
 
 const TEAM_LOGO_OVERRIDES = {
-  9901: new URL('../features/simulation/vikings.svg', import.meta.url).href,
   484: 'https://midfield.mlbstatic.com/v1/team/484/spots/256',
   536: 'https://lmb.com.mx/_next/image?url=https%3A%2F%2Fd11rb39sj794dg.cloudfront.net%2Fpublic%2F2024-04%2FTecolotes.png&w=96&q=75',
 };

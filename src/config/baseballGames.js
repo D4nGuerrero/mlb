@@ -1,12 +1,15 @@
+/** Where the standalone Baseball Sim is hosted. Change this if the address moves. */
+export const BASEBALL_SIM_URL = 'https://dannyg.dev/baseball-sim/';
+
 /**
  * Daily / official baseball games we surface from More → Games.
  * External entries open in a new tab. Internal routes stay in-app.
  */
 export const BASEBALL_GAMES = [
   {
-    id: 'underground-baseball',
-    to: '/underground-baseball',
-    label: 'Underground Baseball',
+    id: 'baseball-sim',
+    href: BASEBALL_SIM_URL,
+    label: 'Baseball Sim',
     description: 'Step into the box, watch the defense or fast-forward a game.',
     icon: 'gamepad',
   },

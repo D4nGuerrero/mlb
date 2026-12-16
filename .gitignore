@@ -27,8 +27,6 @@ mcps
 agent-tools
 dev-dist
 mlb-atbat-data
-/engine/target/
-/engine/research/cache/
 __pycache__/
 
 .codex-attachments

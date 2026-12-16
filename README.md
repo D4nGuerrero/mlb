@@ -34,7 +34,7 @@ Private repo. Public ambition.
 | **Leaders**     | `/leaders`             | Top performers across every meaningful category   |
 | **Standings**   | `/standings`           | Division + Wild Card races with magic numbers     |
 | **Postseason**  | `/postseason/:year`    | Historical October brackets, series, and Gameday  |
-| **Underground Baseball** | `/underground-baseball` | Play at the plate, watch the defense or fast-forward with [the Rust engine](engine/README.md) |
+| **Baseball Sim** | [dannyg.dev/baseball-sim](https://dannyg.dev/baseball-sim/) | Play at the plate, watch the defense or fast-forward a game. Moved to its own repo; the old game addresses now redirect there |
 | **API Docs**    | `/docs`                | Exhaustive MLB Stats API reference + examples     |
 | **Player**      | `/player/:playerId`    | Bio, career splits, xStats, recent form, charts   |
 | **Team**        | `/team/:teamId`        | Roster, standings context, key contributors       |

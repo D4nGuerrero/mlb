@@ -13,7 +13,7 @@ import {
   Trophy,
   Gamepad2,
 } from 'lucide-react';
-import { assetUrl } from './utils/baseUrl.js';
+import { assetUrl, BASE_URL } from './utils/baseUrl.js';
 import { LoadingSpinner } from './components/ui';
 import PwaUpdateToast from './components/PwaUpdateToast.jsx';
 import { useTheme } from './context/ThemeContext.jsx';
@@ -26,7 +26,6 @@ const APIDocs = lazy(() => import('./pages/APIDocs.jsx'));
 const PlayerPage = lazy(() => import('./pages/PlayerPage.jsx'));
 const StatLeaders = lazy(() => import('./pages/StatLeaders.jsx'));
 const Standings = lazy(() => import('./pages/Standings.jsx'));
-const UndergroundBaseball = lazy(() => import('./features/simulation/UndergroundBaseball'));
 const TeamPage = lazy(() => import('./pages/TeamPage.jsx'));
 const Debug = lazy(() => import('./pages/Debug.jsx'));
 const ProspectWatch = lazy(() => import('./pages/ProspectWatch.jsx'));
@@ -56,7 +55,7 @@ const PRIMARY_NAV = [
 ];
 
 const MORE_NAV = [
-  { to: '/games', icon: Gamepad2, label: 'Games', description: 'Underground Baseball, puzzles and trivia' },
+  { to: '/games', icon: Gamepad2, label: 'Games', description: 'Baseball Sim, puzzles and trivia' },
   { to: '/postseason', icon: Trophy, label: 'Postseason', description: 'MLB, minors, and LMB playoffs' },
   { to: '/draft', icon: ClipboardList, label: 'Draft Tracker', description: 'Browse draft classes' },
   { to: '/docs', icon: FileText, label: 'API Docs', description: 'Stats API reference' },
@@ -71,7 +70,6 @@ const ROUTE_TITLES = [
   { test: (path) => path.startsWith('/standings'), title: 'Standings' },
   { test: (path) => path.startsWith('/prospects'), title: 'Prospects' },
   { test: (path) => path.startsWith('/games'), title: 'Games' },
-  { test: (path) => ['/underground-baseball', '/simulator'].includes(path), title: 'Underground Baseball' },
   { test: (path) => path.startsWith('/draft'), title: 'Draft Tracker' },
   { test: (path) => path.startsWith('/docs'), title: 'API Docs' },
   { test: (path) => path.startsWith('/settings'), title: 'Settings' },
@@ -81,7 +79,16 @@ const ROUTE_TITLES = [
   { test: (path) => path.startsWith('/team/'), title: 'Team' },
 ];
 
-const MORE_PATHS = new Set([...MORE_NAV.map((item) => item.to), '/underground-baseball', '/simulator']);
+const MORE_PATHS = new Set([...MORE_NAV.map((item) => item.to)]);
+
+// Old game routes now live in the standalone Baseball Sim. Static pages in
+// public/underground-baseball/ and public/simulator/ forward visitors there.
+function MovedGameRedirect() {
+  useEffect(() => {
+    window.location.replace(`${BASE_URL}underground-baseball/`);
+  }, []);
+  return null;
+}
 
 function useIsMobileLayout() {
   const [isMobile, setIsMobile] = useState(() =>
@@ -332,8 +339,8 @@ function App() {
           <Route path="/stats" element={<StatsApp />} />
           <Route path="/leaders" element={<StatLeaders />} />
           <Route path="/standings" element={<Standings />} />
-          <Route path="/underground-baseball" element={<UndergroundBaseball />} />
-          <Route path="/simulator" element={<UndergroundBaseball />} />
+          <Route path="/underground-baseball" element={<MovedGameRedirect />} />
+          <Route path="/simulator" element={<MovedGameRedirect />} />
           <Route path="/games" element={<Games />} />
           <Route path="/prospects" element={<ProspectWatch />} />
           <Route path="/draft" element={<DraftTracker />} />
