@@ -12,6 +12,62 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="MLB Live" />
   <link rel="apple-touch-icon" href="/icons/icon-180.png" />
+  <link rel="preload" as="image" href="/icons/icon-512.png" />
+  <style>
+    html, body { background-color: #0f172a; }
+    #mlb-launch {
+      position: fixed;
+      inset: 0;
+      z-index: 2147483647;
+      overflow: hidden;
+      overflow: clip;
+      contain: paint;
+      isolation: isolate;
+      background: #0f172a;
+      touch-action: none;
+    }
+    #mlb-launch.is-leaving { background: transparent; }
+    .mlb-launch-ball {
+      --size: min(188px, 62vmin);
+      position: absolute;
+      width: var(--size);
+      height: var(--size);
+      left: 50%;
+      top: calc(50% - var(--status-offset, 0px));
+      margin: calc(var(--size) / -2);
+      transform-origin: center;
+      will-change: transform;
+    }
+    /* The actual 512px mascot's mouth is centered near (302, 322).
+       Keep the zoom pivot fixed inside that cavity, not at the logo center. */
+    .mlb-launch-portal {
+      position: absolute;
+      inset: 0;
+      transform-origin: 59% 63%;
+      will-change: transform;
+    }
+    .mlb-launch-cover, .mlb-launch-face, .mlb-launch-mouth {
+      position: absolute;
+      background: #0f172a;
+    }
+    .mlb-launch-cover--north { left: -100vw; right: -100vw; bottom: calc(100% - 1px); height: 100vh; }
+    .mlb-launch-cover--south { left: -100vw; right: -100vw; top: calc(100% - 1px); height: 100vh; }
+    .mlb-launch-cover--west { right: calc(100% - 1px); top: 0; bottom: 0; width: 100vw; }
+    .mlb-launch-cover--east { left: calc(100% - 1px); top: 0; bottom: 0; width: 100vw; }
+    .mlb-launch-face, .mlb-launch-mouth { inset: 0; }
+    .mlb-launch-ball img { display: block; width: 100%; height: 100%; }
+    .mlb-launch-mouth {
+      clip-path: ellipse(14.6% 9.6% at 59% 63%);
+      will-change: opacity;
+    }
+    /* A fixed, softly edged mouth hole; the duplicate patch fades out
+       independently, avoiding per-frame mask regeneration. */
+    .is-leaving .mlb-launch-face {
+      --mouth-mask: radial-gradient(ellipse 14% 9% at 59% 63%, transparent 0 96%, #000 100%);
+      -webkit-mask-image: var(--mouth-mask);
+      mask-image: var(--mouth-mask);
+    }
+  </style>
   <title>MLB • Live</title>
 
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
@@ -19,6 +75,154 @@
 
 <body>
   <div id="root"></div>
+  <div id="mlb-launch" aria-hidden="true">
+    <div class="mlb-launch-ball">
+      <div class="mlb-launch-portal">
+        <div class="mlb-launch-cover mlb-launch-cover--north"></div>
+        <div class="mlb-launch-cover mlb-launch-cover--south"></div>
+        <div class="mlb-launch-cover mlb-launch-cover--west"></div>
+        <div class="mlb-launch-cover mlb-launch-cover--east"></div>
+        <div class="mlb-launch-face">
+          <img src="/icons/icon-512.png" alt="" width="512" height="512" decoding="sync" />
+        </div>
+        <div class="mlb-launch-mouth">
+          <img src="/icons/icon-512.png" alt="" width="512" height="512" decoding="sync" />
+        </div>
+      </div>
+    </div>
+  </div>
+  <script>
+    // Initial document launch only. React and all data fetching run normally.
+    (function () {
+      var splash = document.getElementById('mlb-launch');
+      var root = document.getElementById('root');
+      var ball = splash.querySelector('.mlb-launch-ball');
+      var portal = splash.querySelector('.mlb-launch-portal');
+      var mouth = splash.querySelector('.mlb-launch-mouth');
+      var art = splash.querySelector('.mlb-launch-face img');
+      var mouthArt = mouth.querySelector('img');
+      var DURATION = 400, PULL = 85, REBOUND = 55, SMALL = .8;
+      var started = false, removed = false, observer, deadline, cleanup, raf;
+      var animations = [];
+
+      if (matchMedia('(display-mode: standalone)').matches && /Android/.test(navigator.userAgent)) {
+        var inset = Math.max(0, Math.min(48, screen.height - innerHeight));
+        splash.style.setProperty('--status-offset', inset / 2 + 'px');
+      }
+
+      function stopWaiting() {
+        if (observer) observer.disconnect();
+        clearTimeout(deadline);
+        art.removeEventListener('load', check);
+        mouthArt.removeEventListener('load', check);
+        art.removeEventListener('error', remove);
+        mouthArt.removeEventListener('error', remove);
+      }
+
+      function remove() {
+        if (removed) return;
+        removed = true;
+        stopWaiting();
+        clearTimeout(cleanup);
+        cancelAnimationFrame(raf);
+        window.removeEventListener('resize', remove);
+        splash.remove();
+        animations.forEach(function (a) { a.cancel(); });
+      }
+
+      function exit() {
+        if (removed) return;
+        var rect = ball.getBoundingClientRect();
+        if (!rect.width || !rect.height) { remove(); return; }
+        var w = splash.clientWidth, h = splash.clientHeight;
+        // The outer layer stays at .8 after the pullback. The inner layer's
+        // mouth pivot never changes position as the mascot rushes forward.
+        var x = rect.left + rect.width * (.5 + .09 * SMALL);
+        var y = rect.top + rect.height * (.5 + .13 * SMALL);
+        var farX = Math.max(x, w - x);
+        var farY = Math.max(y, h - y);
+        // Elliptical mask coverage: farthest corner must fit inside the
+        // transparent interior (96% of the gradient's ellipse).
+        var end = Math.max(1.2, Math.hypot(
+          farX / (rect.width * .14 * .96),
+          farY / (rect.height * .09 * .96)
+        ) * 1.10);
+        var reboundEnd = PULL + REBOUND;
+        var zoomTime = DURATION - reboundEnd;
+        var logEnd = Math.log(end / 1.05);
+        var slope = (.5 / REBOUND) / 1.05 * zoomTime / logEnd;
+        var frames = [{ offset: 0, transform: 'scale(1)' }];
+        for (var ms = PULL; ms <= DURATION; ms += 5) {
+          var s, t;
+          if (ms <= reboundEnd) {
+            t = (ms - PULL) / REBOUND;
+            s = SMALL + .25 * t * t;
+          } else {
+            t = (ms - reboundEnd) / zoomTime;
+            s = 1.05 * Math.exp(logEnd * (slope * t + (1 - slope) * t * t));
+          }
+          frames.push({ offset: ms / DURATION, transform: 'scale(' + s / SMALL + ')' });
+        }
+        var timing = { duration: DURATION, fill: 'both' };
+        try {
+          splash.classList.add('is-leaving');
+          animations.push(ball.animate([
+            { transform: 'scale(1)', offset: 0, easing: 'ease-in-out' },
+            { transform: 'scale(.8)', offset: PULL / DURATION },
+            { transform: 'scale(.8)', offset: 1 }
+          ], timing));
+          var zoom = portal.animate(frames, timing);
+          animations.push(zoom);
+          animations.push(mouth.animate([
+            { opacity: 1, offset: 0 },
+            { opacity: 1, offset: (PULL + 10) / DURATION, easing: 'ease-in-out' },
+            { opacity: 0, offset: (reboundEnd + 40) / DURATION },
+            { opacity: 0, offset: 1 }
+          ], timing));
+          if (document.timeline && document.timeline.currentTime != null) {
+            var tick = document.timeline.currentTime;
+            animations.forEach(function (a) { a.startTime = tick; });
+          }
+          zoom.onfinish = zoom.oncancel = remove;
+          cleanup = setTimeout(remove, DURATION + 200);
+        } catch (error) {
+          remove();
+        }
+      }
+
+      function check() {
+        if (started || removed || !root.firstElementChild) return;
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches ||
+            !ball.animate || !portal.animate || !mouth.animate ||
+            !(CSS.supports('mask-image', 'radial-gradient(black, transparent)') ||
+              CSS.supports('-webkit-mask-image', 'radial-gradient(black, transparent)'))) {
+          remove();
+          return;
+        }
+        if (!art.complete || !mouthArt.complete) return;
+        if (!art.naturalWidth || !mouthArt.naturalWidth) { remove(); return; }
+        started = true;
+        stopWaiting();
+        window.addEventListener('resize', remove, { once: true });
+        // No minimum splash time; start on the first frame after the React
+        // shell mounts. Scores, lazy routes and API data need not be loaded.
+        cleanup = setTimeout(remove, 800);
+        raf = requestAnimationFrame(function () {
+          clearTimeout(cleanup);
+          exit();
+        });
+      }
+
+      observer = new MutationObserver(check);
+      observer.observe(root, { childList: true });
+      art.addEventListener('load', check);
+      mouthArt.addEventListener('load', check);
+      art.addEventListener('error', remove);
+      mouthArt.addEventListener('error', remove);
+      deadline = setTimeout(remove, 1800);
+      check();
+    })();
+  </script>
   <script type="module" src="/src/main.jsx"></script>
 </body>
 
