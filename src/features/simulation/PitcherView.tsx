@@ -54,6 +54,16 @@ export function usePitchOrbit(
     const point = getFocus.current?.();
     const view = readFrame.current?.();
     set((p) => {
+      if (p.target === 'ball' && p.free) {
+        const distance = p.distance ?? 6;
+        const scale = screen ? 125 : 57.3 / distance;
+        return {
+          ...p, walk: false,
+          azimuth: (p.azimuth + dx * scale) % 360,
+          elevation: clamp(p.elevation + dy * scale, -89, 89),
+          distance: clamp(distance - forward, 1, 1000),
+        };
+      }
       const gaze = p.target && view ? fromView(view, true) : p;
       const [x, y, z] = p.center ?? (p.followBall ? point : p.anchor) ?? point ?? [0, 2.5, 0];
       const projection = freeProjection(p);
@@ -100,12 +110,12 @@ export function usePitchOrbit(
   }
   function track(target: string) {
     const view = readFrame.current?.();
-    if (view) set(fromView(view, true, target || undefined));
+    if (view) set(p => fromView(view, !!target || p.target !== 'ball', target || undefined));
   }
   function follow() {
     const view = readFrame.current?.();
     if (view && homeOrbit.current.free) {
-      set(p => fromView(view, true, p.target === 'ball' ? undefined : 'ball'));
+      set(p => fromView(view, false, p.target === 'ball' ? undefined : 'ball'));
     }
   }
   const zoom = (factor: number) => set((p) => {
@@ -115,7 +125,8 @@ export function usePitchOrbit(
   const move = (dx: number, dy: number) => {
     const view = readFrame.current?.();
     set((prev) => {
-      const p = prev.target && view ? fromView(view, true) : prev;
+      const p = prev.target === 'ball' ? { ...prev, walk: false }
+        : prev.target && view ? fromView(view, true) : prev;
       const seated = p.seat || p.firstPerson;
       const projection = freeProjection(p);
       const scale = p.free ? projection.sensitivity * look.current : 1;

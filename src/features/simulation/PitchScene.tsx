@@ -2,7 +2,7 @@ import PlayerBehavior from './PlayerBehavior';
 import { managerEye, spectatorSeat } from './stadiumMap';
 import { StadiumWorld, type Agent } from './world';
 import { useMemo, useLayoutEffect, useRef, useState } from 'react';
-import { Dices, RotateCcw, Video, SkipForward, Focus } from 'lucide-react';
+import { Dices, RotateCcw, Video, SkipForward, Focus, Pause, Play as PlayIcon } from 'lucide-react';
 import {
   cameras,
   createBroadcast,
@@ -45,6 +45,8 @@ import { motionFor, releasePoint, type PitchingMotion } from './pitching';
 import { broadcastLabel, type Program } from './presentation';
 
 export interface Clip {
+  pausedAt?: number;
+  testFrom?: number;
   change?: boolean;
   pending?: 'delivery' | 'swing';
   intro?: boolean;
@@ -268,6 +270,8 @@ export default function PitchScene({
   clubs,
   venue,
   clip,
+  seekTest,
+  showFence,
   replay,
   skip,
   disabled,
@@ -284,6 +288,8 @@ export default function PitchScene({
   clubs: Team[];
   venue: Team;
   clip?: Clip;
+  seekTest: (seconds?: number) => void;
+  showFence: boolean;
   replay: () => void;
   skip: () => void;
   disabled: boolean;
@@ -299,7 +305,7 @@ export default function PitchScene({
   const bugSize = scoreSize === 'small' || scoreSize === 'large' ? scoreSize : 'medium';
   // Bring the field into view once on Auto start. Repeated scrolling as
   // the worker commits each pitch makes the pause button a moving target.
-  const manualClip = !auto && !clip?.pending && !clip?.change ? clip : undefined;
+  const manualClip = !auto && !clip?.pending && !clip?.change ? clip?.event : undefined;
   useLayoutEffect(() => {
     if (auto || manualClip)
       canvas.current?.parentElement?.scrollIntoView({
@@ -336,18 +342,22 @@ export default function PitchScene({
   const follow = camera === 'Follow player';
   const plateCam = camera === 'Umpire' || camera === 'Catcher';
   const [maskView, setMaskView] = useState(false);
-  const interactive = isolated || free || spectator || manager || follow;
+  const [firstPerson, setFirstPerson] = useState(false);
+  const interactive = isolated || free || spectator || manager || (follow && !firstPerson);
   const [managerSide, setManagerSide] = useState(1);
   const [who, setWho] = useState('');
   const subject =
     (clip?.change || world.byKey.get(who)?.homeRole !== 'Umpiring'
       ? world.byKey.get(who)
       : undefined) ?? world.agents.get(world.clubs[side].bats.find((p) => p.id === batter.id)!)!;
+  const paused = clip?.pausedAt !== undefined;
+  const duration = clip ? (clip.show?.end ?? clipTiming(clip.event).end) : 0;
+  const beginning = clip?.testFrom ?? 0;
   useLayoutEffect(() => {
     world.park = venue.park;
     world.advance(performance.now() / 1000);
-    world.pace = pace * (clip?.replay ? 0.5 : 1);
-  }, [world, venue.park, pace, clip?.replay]);
+    world.pace = paused ? 0 : pace * (clip?.replay ? 0.5 : 1);
+  }, [world, venue.park, pace, clip?.replay, paused]);
   function randomSeat() {
     return { ...initialOrbit, seat: spectatorSeat(venue), azimuth: 0, elevation: 0 };
   }
@@ -359,7 +369,6 @@ export default function PitchScene({
     azimuth: 0,
     elevation: 0,
   });
-  const [firstPerson, setFirstPerson] = useState(false);
   const followHome = { ...initialOrbit, azimuth: 0, elevation: firstPerson ? 0 : 10, firstPerson };
   const cameraHome = manager
     ? managerHome(managerSide)
@@ -449,7 +458,6 @@ export default function PitchScene({
     if (!clip) world.release();
     const plan = groundPlay(clip?.event);
     const focus = basePlan(clip?.event)?.focus;
-    const duration = clip ? (clip.show?.end ?? clipTiming(clip.event).end) : 0;
     const next = batting.bats[onDeck];
     const call = celebration.current?.getContext('2d');
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -458,7 +466,7 @@ export default function PitchScene({
     c?.setTransform(1.5, 0, 0, 1.5, 0, 0);
     let frame = 0;
     const draw = () => {
-      const clock = clip ? ((now() - clip.start) * clipRate(clip)) / 1000 : 0;
+      const clock = clip ? (clip.pausedAt ?? ((now() - clip.start) * clipRate(clip)) / 1000) : 0;
       const elapsed = clip?.change
         ? duration
         : clip?.pending
@@ -497,7 +505,7 @@ export default function PitchScene({
         clip?.event,
         clip?.pending ? undefined : clip?.event,
         elapsed,
-        false,
+        paused,
         clip?.show,
         announced?.id,
         leadoff && {
@@ -531,6 +539,7 @@ export default function PitchScene({
           pitcher.name,
           game.sides,
           committed,
+          showFence,
         );
       else if (c && bg)
         scene(c, bg, fielding, batting, side, southpaw, batsLeft, clip?.event, elapsed, motion);
@@ -546,7 +555,13 @@ export default function PitchScene({
               ? 'Pitching change'
               : clip.show?.homer && elapsed < clip.show.fence
                 ? ''
-                : (shot && broadcastLabel(shot.shot, next?.name)) ||
+                : clip.event.pickoff
+                  ? seconds < clip.event.pickoff.turn ? ''
+                    : seconds < clip.event.pickoff.tag + 0.14
+                      ? 'Throw to ' + ['', 'first', 'second', 'third'][clip.event.pickoff.base]
+                      : clip.event.result === 'Pickoff' ? 'OUT · Pickoff'
+                      : clip.event.result === 'Pickoff safe' ? 'SAFE · Back in time' : clip.event.result
+                  : (shot && broadcastLabel(shot.shot, next?.name)) ||
                   (shot && shot.shot !== 'live'
                     ? ''
                     : clip.event.fielding
@@ -573,7 +588,7 @@ export default function PitchScene({
         finishChange(clip);
         return;
       }
-      if (clip && (elapsed < duration || clip.change)) frame = requestAnimationFrame(draw);
+      if (clip && !paused && (elapsed < duration || clip.change)) frame = requestAnimationFrame(draw);
     };
     draw();
     return () => cancelAnimationFrame(frame);
@@ -592,6 +607,7 @@ export default function PitchScene({
     camera,
     motion,
     controls.orbit,
+    showFence,
     game.bases,
     world,
     finishChange,
@@ -839,6 +855,35 @@ export default function PitchScene({
             )
           )}
         </div>
+        {clip?.preview && !clip.change && (
+          <div className="absolute bottom-14 left-2 z-10 flex max-w-[94%] items-center gap-2 rounded-lg bg-slate-950/90 px-2 py-1 text-xs font-semibold text-white sm:left-3">
+            <button type="button" className="flex items-center gap-1 px-1 py-1.5 hover:text-emerald-300"
+              onClick={() => seekTest(paused ? undefined : Math.min(duration, (now() - clip.start) * clipRate(clip) / 1000))}>
+              {paused ? <PlayIcon size={14} /> : <Pause size={14} />}
+              {paused ? 'Resume' : 'Pause'}
+            </button>
+            {clip.pausedAt !== undefined && (
+              <>
+                <input type="range" aria-label="Test play timeline" min={beginning} max={duration}
+                  step={0.01} value={clip.pausedAt} onChange={e => seekTest(e.target.valueAsNumber)}
+                  className="min-w-0 w-[min(42vw,32rem)] accent-emerald-400" />
+                <span className="whitespace-nowrap tabular-nums">
+                  {(clip.pausedAt - beginning).toFixed(2)} / {(duration - beginning).toFixed(2)} s
+                </span>
+                {[-1, 1].map(direction => {
+                  const at = clip.pausedAt!;
+                  const label = (direction < 0 ? 'Back' : 'Forward') + ' 0.05 seconds';
+                  return <button key={direction} type="button" title={label} aria-label={label}
+                    className="shrink-0 rounded bg-white/15 px-2 py-1 hover:bg-white/30 disabled:opacity-40"
+                    disabled={direction < 0 ? at <= beginning : at >= duration}
+                    onClick={() => seekTest(Math.max(beginning, Math.min(duration, at + direction * 0.05)))}>
+                    {direction < 0 ? '<' : '>'}
+                  </button>;
+                })}
+              </>
+            )}
+          </div>
+        )}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 p-2 text-xs text-white sm:p-3">
           <div
             role="status"

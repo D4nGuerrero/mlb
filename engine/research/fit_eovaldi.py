@@ -1,8 +1,8 @@
 """Rebuild the motion asset from manually marked Eovaldi clip frames.
 
 Run with Python, NumPy and CPU PyTorch. No video or network access required.
-Coordinates in feet, +z toward home, right-handed. Depth and rotations have
-coaching priors because the broadcast supplies only a single projection.
+Coordinates in feet, +z toward home, right-handed. The rear reference is
+another delivery, so its lateral landmarks are soft constraints only.
 """
 from pathlib import Path
 import json
@@ -23,6 +23,38 @@ projection = th.tensor([[np.sin(az), 0, np.cos(az)],
 
 def guide(*knots):
     return th.tensor(np.interp(frames, *zip(*knots)))
+
+
+# Tampa Bay, 2023-10-04. Approximate horizontal centers at 266 px width.
+# Pair events rather than frame rates: lift 2.2s, separation 2.5s, plant
+# 2.9s, release ~3.1s, leg crossing ~3.35s and extension ~3.55s.
+# Anchor to the pivot cleat before plant, then the planted stride cleat.
+rear_marks = {
+    0: [(0,123),(112,121),(212,117),(280,115),(332,121),(375,126),(400,130),(425,126),(472,112)],
+    1: [(0,126),(112,126),(212,126),(280,129),(332,136),(375,130),(400,122),(425,111),(472,95)],
+    2: [(212,111),(270,117),(310,122),(332,125),(356,153),(375,164),(400,119)],
+    3: [(200,138),(255,126),(278,126),(310,145),(332,152),(356,140),(375,181),(400,92),(425,106)],
+    4: [(220,145),(270,150),(305,157),(332,146),(375,105),(405,107),(450,87),(472,78)],
+    5: [(0,141),(112,141),(185,140),(216,155),(266,174),(300,176),(332,151),(375,115),(408,101),(472,76)],
+    6: [(112,123),(212,132),(280,144),(320,142),(375,135),(400,145),(425,162),(455,166),(472,162)],
+    7: [(332,124),(375,114),(400,108),(422,126),(440,154),(455,189),(472,204)],
+    8: [(0,133),(112,165),(186,154),(245,155),(295,151),(332,139),(375,126),(400,119),(472,123)],
+    9: [(112,144),(180,144),(230,152),(265,150),(305,141),(332,135)],
+}
+rear_x = th.stack([guide(*marks) for marks in rear_marks.values()],1)
+rear_weight = th.tensor([.9,1.,.45,.5,.45,1.,.8,1.3,.75,1.])[None,:]
+rear_visible = th.tensor(np.stack([(frames>=m[0][0]) & (frames<=m[-1][0])
+                                    for m in rear_marks.values()],axis=1))
+rear_anchor = guide((0,122),(270,122),(332,128),(472,128))
+
+
+def rear_loss(joints, indices):
+    # The center-field view reverses X. Allow a few pixels of variation in
+    # stance and camera pan, and limit the influence of different arm slots.
+    projected = rear_anchor[:,None] - 29*joints[:,:,0]
+    error = projected - rear_x[:,indices]
+    robust = 2*12**2*((1+(error/12).square()).sqrt()-1)
+    return (robust*rear_weight[:,indices]*rear_visible[:,indices]).sum()
 
 
 # Angles in radians. Pelvis leads the shoulders into foot plant.
@@ -102,6 +134,7 @@ def solve(report=False):
     if report:
         return p.detach(),err.detach(),bones.detach()
     loss = (err.square()*importance).sum()
+    loss += .16*rear_loss(p, list(range(10)))
     for socket,height in [(s+side,lead_height),(s-side,rear_height)]:
         offset=(socket@projection[1])*scale+origin[:,1]-height
         loss += (0.65*offset[frames<=350].square()).sum()
@@ -182,6 +215,7 @@ def refine_throw(pose, yaw):
         err = pixels[use]-target
         flexion = (a*b).sum(1).clamp(-.99999,.99999).acos()
         cost = (err.square()*th.tensor([1.85,3.6,1.1])[None,:,None]).sum()
+        cost += .09*rear_loss(joints[:,:2], [2,3])
         cost += 480*(flexion[active]-th.deg2rad(bend[active])).square().sum()
         cost += 2100*((e[fixed]-old_e[fixed]).square()+(h[fixed]-old_h[fixed]).square()).sum()
         cost += 48*(c-b).square().sum()

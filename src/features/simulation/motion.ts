@@ -90,7 +90,8 @@ export function seatsTime(p: Pitch) {
   const f = p.flight;
   if (!f?.homer) return Infinity;
   const contact = arrival(p) + (p.impact?.time ?? 0);
-  const clearance = ([range, y]: Point) => y - clamp(10 + (range - f.fence - 1) * 1.9, 10, 66);
+  const wall = f.wall_height ?? 10;
+  const clearance = ([range, y]: Point) => y - clamp(wall + (range - f.fence - 1) * 1.9, wall, wall + 56);
   for (let i = 1; i < f.path.length; i++) {
     const end = f.path[i];
     if (end[0] < f.fence || clearance(end) > 0) continue;

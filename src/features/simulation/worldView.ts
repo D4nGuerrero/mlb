@@ -102,7 +102,7 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
       if (!active) return;
       if (!jaw) {
         const color = uniformKit(team)?.cap ?? getTeamColorPalette(team.id).primary;
-        jaw = battingShell(m, batting, color, batsLeft, m.badge(team)).getObjectByName('jaw')!;
+        jaw = battingShell(m, batting, color, batsLeft, m.badge(team), team.code === 'VIK').getObjectByName('jaw')!;
       }
       jaw.scale.x = batsLeft ? -1 : 1;
       batting.position.copy(rig.helmet.position);
@@ -121,7 +121,7 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
   const helmets = world.clubs.map(({ team }) => {
     const h = new T.Group();
     const color = uniformKit(team)?.cap ?? getTeamColorPalette(team.id).primary;
-    battingShell(m, h, color, false, m.badge(team));
+    battingShell(m, h, color, false, m.badge(team), team.code === 'VIK');
     scene.add(h);
     h.visible = false;
     return h;
@@ -140,7 +140,9 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
   const balls: T.Mesh[] = [];
   const up = v(0, 1, 0);
   const held = v();
-  function render(hidden = false, firstCall = false) {
+  let receivingHead: T.Object3D | undefined;
+  function render(hidden = false, firstCall = false, callBase = 1) {
+    receivingHead = undefined;
     weight.visible = false;
     for (const pool of pools.values()) for (const { rig } of pool) rig.g.visible = false;
     for (const h of helmets) h.visible = false;
@@ -162,7 +164,7 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
     const warm = world.break;
     if (warm) for (const ball of warm.balls) if (ball.active) spareBall(ball.position);
     const loose = world.helmet;
-    const bases = world.officials.slice(firstCall && !warm ? 2 : 1);
+    const bases = world.officials.filter((_, i) => i > 0 && (!firstCall || warm || i !== callBase));
     for (const a of new Set([...world.attendants, ...bases, ...world.traveling])) {
       const role =
         a === world.officials[0]
@@ -336,6 +338,8 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
       brush.visible = a.routine === 'Brushing home plate';
       if (brush.visible) brush.position.copy(pose.hands[0]).add(v(0, -0.13, 0));
       rig.pose(pose);
+      rig.head.visible = true;
+      if (warm && a === (warm.pitchingTo ?? warm.receiver)) receivingHead = rig.head;
       heads.set(a, rig.head);
       m.roots.delete(rig.g);
       const battingGear = a.gear === 'helmet' || a.gear === 'bat';
@@ -398,22 +402,17 @@ export function worldView(scene: T.Scene, m: Model, world: StadiumWorld) {
       }
     }
   }
-  function eyes(a: Agent, azimuth: number, elevation: number, zoom: number) {
+  function eyes(a: Agent) {
     const head = heads.get(a);
+    if (head?.parent?.visible) {
+      const eye = head.localToWorld(v(0, 0.008, 0.36));
+      return { eye, aim: head.localToWorld(v(0, 0.008, 1.36)), fov: 74 };
+    }
     const height = a.activity === 'Bench' ? 4.22 : a.activity === 'Catching' ? 3.4 : 5.34;
-    const eye = head?.parent?.visible
-      ? head.getWorldPosition(v())
-      : a.position.clone().add(v(0, height, 0));
-    // Keep the horizon level through a swing or delivery.
-    const heading = a.activity === 'At bat' || a.activity === 'Catching'
-      ? Math.PI
-      : a.activity === 'Pitching' ? 0 : Math.atan2(a.facing.x, a.facing.z);
-    const angle = heading + azimuth * Math.PI / 180;
-    eye.addScaledVector(v(Math.sin(angle), 0, Math.cos(angle)), 0.32);
-    const aim = eye.clone().add(v(Math.sin(angle), Math.tan(elevation * Math.PI / 180), Math.cos(angle)));
-    return { eye, aim, fov: clamp(74 / zoom, 10, 100) };
+    const eye = a.position.clone().add(v(0, height, 0)).addScaledVector(a.facing, 0.32);
+    return { eye, aim: eye.clone().add(a.facing), fov: 74 };
   }
-  return { capture, render, held, eyes };
+  return { capture, render, held, eyes, receiverHead: () => receivingHead };
 }
 
 export function followView(a: Agent, azimuth: number, elevation: number, zoom: number) {

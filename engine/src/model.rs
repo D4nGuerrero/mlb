@@ -71,6 +71,8 @@ pub struct Settings {
     pub teams: [usize; 2],
     /// A fixed venue for the entire request. None follows each home team.
     pub park: Option<usize>,
+    #[serde(rename = "genericStadium")]
+    pub generic_stadium: bool,
     pub leadoff: [usize; 2],
     pub starters: [usize; 2],
     pub temperature: f64,
@@ -122,6 +124,7 @@ impl Default for Settings {
             seed: 42,
             teams: [0, 1],
             park: None,
+            generic_stadium: false,
             leadoff: [0; 2],
             starters: [0; 2],
             temperature: 72.,

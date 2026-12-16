@@ -504,6 +504,15 @@ export default function HitterView({
       pad: usingPad,
     };
     simulate(input, (next) => {
+      const check = next.events.at(-1);
+      if (check?.pickoff && !noGL && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        setTurn({ before: game, next, input, broadcast, time: 0, pending: false, scored: true,
+          replay: false, show: broadcast ? program(check, next.done) : undefined });
+        setInPlay(true);
+        commit(next, input);
+        phaseSet('finish');
+        return;
+      }
       if (!next.events.at(-1)?.pitch) {
         commit(next, input);
         phaseSet('ready');
@@ -774,6 +783,12 @@ export default function HitterView({
       let p = event?.pitch ?? null;
       const axes = pad.device.current?.axes;
       if (usingPad && axes) target.current = sticks(axes);
+      if (turn && event?.pickoff) {
+        turn.time += dt;
+        const timing = turn.show ?? clipTiming(event);
+        if (turn.time >= timing.reveal) setInPlay(false);
+        if (turn.time >= timing.end) return stop();
+      }
       if (turn && p) {
         const plate = arrival(p),
           impact = plate + (p.impact?.time ?? 0);
@@ -891,7 +906,7 @@ export default function HitterView({
           turn?.replay && freeCamera ? controls.orbit
             : maskView && hitterLens === 'Catcher' ? { ...initialOrbit, maskView } : undefined,
           (turn?.before ?? game).bases,
-          turn?.replay ? (freeCamera ? 'inspect' : 'replay') : true,
+          event?.pickoff ? false : turn?.replay ? (freeCamera ? 'inspect' : 'replay') : true,
           turn?.input.pitchRate ?? 1,
           hitterLens,
           usingPad,
@@ -903,7 +918,7 @@ export default function HitterView({
           (turn?.before ?? game).sides,
           turn?.scored && !turn.replay ? turn.next : undefined,
         );
-      if (turn?.replay || (shot && shot.shot !== 'live'))
+      if (event?.pickoff || turn?.replay || (shot && shot.shot !== 'live'))
         c!.clearRect(0, 0, 1440, 810);
       else
         guide(

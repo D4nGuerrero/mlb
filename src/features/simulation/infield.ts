@@ -98,6 +98,11 @@ export function clipTiming(event: Play) {
   const at = p ? arrival(p) : 0;
   const plan = groundPlay(event);
   const bases = basePlan(event);
+  if (event.pickoff) {
+    const { tag, back, error, caught } = event.pickoff;
+    const reveal = (error ? caught : tag) + 0.14;
+    return { reveal, end: Math.max(tag + (event.outs >= 3 ? 1.15 : 3.55), back + 1, bases?.end ?? 0) };
+  }
   if (event.fielding) {
     const f = event.fielding;
     const reveal = f.call + 0.14;
@@ -117,7 +122,7 @@ export function clipTiming(event: Play) {
   const focus = bases?.focus;
   const decision = focus && (focus.steal || focus.out || focus.tag) ? focus.touch : 0;
   const hold = focus?.tag && focus.to === 4 ? at + decision + 1.18 : 0;
-  return { reveal: at + decision, end: Math.max(p ? endTime(p) : 0, at + (bases?.end ?? 0), hold) };
+  return { reveal: at + decision, end: Math.max(p && bases?.routes.some(r => !r.moving) ? at + 1.55 : 0, p ? endTime(p) : 0, at + (bases?.end ?? 0), hold) };
 }
 
 export function fieldCaption(plan: GroundPlay, t: number) {

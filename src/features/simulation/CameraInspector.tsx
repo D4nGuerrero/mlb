@@ -9,6 +9,11 @@ type Preset = { name: string; pose: Orbit };
 export type CameraPlayer = { key: string; label: string };
 
 export function fromView(frame: Frame, walk: boolean, target?: string): Orbit {
+  if (target === 'ball') {
+    const aim = frame.ball ?? frame.aim;
+    const pose = orbitFromFrame(frame, aim);
+    return { ...pose, target, distance: Math.max(1, pose.distance!) };
+  }
   const pose = orbitFromFrame(frame);
   return walk ? { ...pose, center: frame.eye, walk, target, distance: 6 } : pose;
 }
@@ -90,7 +95,10 @@ export function CameraInspector({ c, lens, setLens, players }: {
   const p = c.orbit;
   const angles = orbitFromFrame(frame);
   const eye = frame.eye;
-  const mode = (walk: boolean) => c.set(fromView(read.current?.() ?? frame, walk));
+  const mode = (walk: boolean) => {
+    if (!walk && p.target === 'ball') return;
+    c.set(fromView(read.current?.() ?? frame, walk));
+  };
   function coordinate(index: number, value: number) {
     const view = read.current?.() ?? frame!;
     const delta = Math.max(-999, Math.min(999, value)) - view.eye[index];
@@ -126,7 +134,7 @@ export function CameraInspector({ c, lens, setLens, players }: {
           <Field key={key} label={['Yaw °', 'Tilt °', 'Roll °'][i]}
             value={i === 2 ? (frame.roll ?? 0) * 180 / Math.PI : i ? -angles.elevation : angles.azimuth}
             apply={v => {
-              const pose = fromView(read.current?.() ?? frame, !!p.walk, i === 2 ? p.target : undefined);
+              const pose = fromView(read.current?.() ?? frame, !!p.walk, i === 2 || p.target === 'ball' ? p.target : undefined);
               pose[key] = i === 2 ? (v % 360) * Math.PI / 180 : i ? Math.max(-89, Math.min(89, -v)) : v % 360;
               c.set(pose);
             }} />)}

@@ -118,7 +118,8 @@ export function models() {
         c.drawImage(img, 0, 0, 256, 256);
         tex.needsUpdate = true;
       };
-      img.src = 'https://www.mlbstatic.com/team-logos/team-cap-on-dark/' + team.id + '.svg';
+      img.src = team.code === 'VIK' ? new URL('./vikings.svg', import.meta.url).href
+        : 'https://www.mlbstatic.com/team-logos/team-cap-on-dark/' + team.id + '.svg';
     }
     return badges.get(team.id)!;
   }
@@ -206,7 +207,7 @@ export function models() {
       link.angle = angle;
     } else roots.set(group, { member, kind, point, angle });
   }
-  return { torso, staffTorso, chest, pinstripes, mesh, oval, block, tube, span, panel, paint, badge, lettering, locate, roots };
+  return { viking: {} as { model?: T.Group }, torso, staffTorso, chest, pinstripes, mesh, oval, block, tube, span, panel, paint, badge, lettering, locate, roots };
 }
 
 export function connect(m: T.Mesh, a: V, b: V) {

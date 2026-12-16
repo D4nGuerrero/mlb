@@ -15,6 +15,22 @@ type Sheet = {
   staff: [number, string, string, string, string][];
 };
 const sheets = records as unknown as Record<number, Sheet>;
+sheets[9901] = {
+  players: Object.fromEntries(
+    'CF SS RF 1B DH 3B LF C 2B C SS LF 1B SP SP SP SP SP RP RP RP RP RP RP RP CP'
+      .split(' ').map((position, i) => [990100 + i, ['', position]]),
+  ),
+  staff: [
+    [990201, 'Magnus Dale', '', 'MNGR', 'Manager'],
+    [990202, 'Will Strand', '', 'COAB', 'Bench coach'],
+    [990203, 'Luis Soto', '', 'COAP', 'Pitching coach'],
+    [990204, 'Roy Hansen', '', 'COAU', 'Bullpen coach'],
+    [990205, 'Chris Lund', '', 'COA1', 'First base coach'],
+    [990206, 'Alex Shaw', '', 'COA3', 'Third base coach'],
+    [990207, 'Ian Miles', '', 'BCAT', 'Bullpen catcher'],
+    [990208, 'Ben Dahl', '', 'BCAT', 'Bullpen catcher'],
+  ],
+};
 export const zones = ['3B', 'SS', '2B', '1B', 'LF', 'CF', 'RF', 'C'];
 
 export function buildClub(team: Team, seed = 0) {

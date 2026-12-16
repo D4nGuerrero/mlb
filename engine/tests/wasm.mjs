@@ -23,9 +23,13 @@ function native(request) {
 }
 
 const rosters = simulate({ mode: 'rosters' });
-assert.equal(rosters.length, 30);
+assert.equal(rosters.length, 31);
+assert.equal(rosters[30].code, 'VIK');
+for (const teams of [[30, 3], [18, 30]]) {
+  assert.ok(simulate({ mode: 'game', settings: { teams } }).events.length);
+}
 assert.deepEqual(rosters, native({ mode: 'rosters' }));
-assert.equal(new Set(rosters.map(team => team.venue)).size, 30);
+assert.equal(new Set(rosters.map(team => team.venue)).size, 31);
 for (const [park, team] of rosters.entries()) {
   const game = simulate({ mode: 'game', settings: { seed: 42, teams: [18, 3], park } });
   const { spray, fence } = game.events.find(e => e.pitch?.flight).pitch.flight;

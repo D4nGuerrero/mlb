@@ -34,6 +34,7 @@ pub fn offering(arm: &Pitcher, family: usize) -> (&Pitch, bool) {
                 for p in crate::league()
                     .teams
                     .iter()
+                    .filter(|team| team.code != "VIK")
                     .flat_map(|t| &t.arms)
                     .filter(|a| a.left as usize == left)
                     .flat_map(|a| &a.arsenal)
@@ -149,6 +150,17 @@ impl Matchup<'_> {
             ..Default::default()
         };
         if let Some(cmd) = input {
+            if let Some(hit) = &cmd.lab {
+                d.x = 0.;
+                d.z = 2.5;
+                d.mph = 95.;
+                d.spin = p.spin;
+                d.dx = p.dx;
+                d.dz = p.dz;
+                d.call = "In play";
+                d.flight = Some(crate::physics::preview(hit, self.park, cfg));
+                return d;
+            }
             crate::contact::control(&mut d, cmd, self.park, cfg);
             return d;
         }

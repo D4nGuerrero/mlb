@@ -9,6 +9,10 @@ pub struct Flight {
     pub distance: f64,
     pub hang: f64,
     pub fence: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wall_height: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub crossing_height: Option<f64>,
     pub homer: bool,
     pub path: Vec<[f64; 2]>,
 }
@@ -19,14 +23,30 @@ fn interpolate(values: &[f64; 5], spray: f64) -> f64 {
     values[i] + (values[i + 1] - values[i]) * (t - i as f64)
 }
 
+// Intersect the spray ray with the straight panel between adjacent perimeter
+// vertices in stadiumMap.ts. Each 22.5-degree sector has six panels.
+fn generic_fence(park: &[f64; 5], spray: f64) -> f64 {
+    const STEP: f64 = 90. / 24.;
+    let start = -45. + ((spray + 45.) / STEP).floor().clamp(0., 23.) * STEP;
+    let a = interpolate(park, start);
+    let b = interpolate(park, start + STEP);
+    let angle = (spray - start).to_radians();
+    let span = STEP.to_radians();
+    a * b * span.sin() / (a * angle.sin() + b * (span - angle).sin())
+}
+
 // SI units internally. Integrate a vertical plane through the spray direction.
 // Wind is positive toward center. Cd and effective backspin lift are approximations.
 pub fn flight(ev: f64, angle: f64, spray: f64, park: &Team, cfg: &Settings, trace: bool) -> Flight {
-    integrate(ev, angle, spray, park, cfg, trace, None)
+    integrate(ev, angle, spray, park, cfg, trace, None, None)
+}
+
+pub fn preview(hit: &crate::contact::ContactPreview, park: &Team, cfg: &Settings) -> Flight {
+    integrate(hit.ev, hit.angle, hit.spray, park, cfg, true, None, Some(hit))
 }
 
 pub fn from_contact(hit: &crate::contact::Impact, park: &Team, cfg: &Settings) -> Flight {
-    integrate(hit.ev, hit.angle, hit.spray, park, cfg, true, Some(hit))
+    integrate(hit.ev, hit.angle, hit.spray, park, cfg, true, Some(hit), None)
 }
 
 fn integrate(
@@ -37,32 +57,38 @@ fn integrate(
     cfg: &Settings,
     trace: bool,
     contact: Option<&crate::contact::Impact>,
+    lab: Option<&crate::contact::ContactPreview>,
 ) -> Flight {
     let point = contact.map(|hit| hit.point);
     let direction = spray.to_radians();
     let offset = point.map_or(0., |p| p[0] * direction.sin() - p[2] * direction.cos());
-    let fence = interpolate(&park.park, spray) - offset;
-    let height = interpolate(&park.wall, spray);
+    let (radius, height) = if cfg.generic_stadium {
+        (generic_fence(&park.park, spray), 10.)
+    } else {
+        (interpolate(&park.park, spray), interpolate(&park.wall, spray))
+    };
+    let fence = radius - offset;
     let mut f = Flight {
         ev,
         angle,
         spray,
         fence,
+        wall_height: trace.then_some(height),
         ..Default::default()
     };
     let theta = angle.to_radians();
     let wind = cfg.wind * 0.44704 * spray.to_radians().cos();
     let density = 1.204
         * (293.15 / (273.15 + (cfg.temperature - 32.) / 1.8))
-        * (-park.elevation / 28000.).exp();
+        * (-lab.and_then(|h| h.altitude).unwrap_or(park.elevation) / 28000.).exp();
     let k = 0.5 * density * 0.0042 / 0.145;
     // Signed backspin projected perpendicular to this flight plane.
-    let surface_speed = contact.map(|hit| {
-        (hit.rpm[0] * direction.cos() + hit.rpm[2] * direction.sin()) * std::f64::consts::PI / 30.
-            * 0.03688
-    });
+    let rpm = contact.map(|hit| hit.rpm[0] * direction.cos() + hit.rpm[2] * direction.sin())
+        .or_else(|| lab.and_then(|hit| hit.rpm));
+    let surface_speed = rpm.map(|v| v * std::f64::consts::PI / 30. * 0.03688);
     let empirical_lift = (0.12 + angle * 0.0017).clamp(0., 0.22);
-    let (mut x, mut y) = (0., point.map_or(0.9, |p| p[1].max(0.121) * 0.3048));
+    let start = lab.and_then(|hit| hit.height).map_or(0.9, |ft| ft * 0.3048);
+    let (mut x, mut y) = (0., point.map_or(start, |p| p[1].max(0.121) * 0.3048));
     let mut vx = ev * 0.44704 * theta.cos();
     let mut vy = ev * 0.44704 * theta.sin();
     if trace {
@@ -81,7 +107,11 @@ fn integrate(
         let dx = (vx + ax * dt / 2.) * dt;
         let dy = (vy + ay * dt / 2.) * dt;
         if x < fence * 0.3048 && x + dx >= fence * 0.3048 {
-            f.homer = y + dy * (fence * 0.3048 - x) / dx > height * 0.3048;
+            let crossing = y + dy * (fence * 0.3048 - x) / dx;
+            if trace && crossing >= 0. {
+                f.crossing_height = Some(crossing / 0.3048);
+            }
+            f.homer = crossing > height * 0.3048;
         }
         let fraction = if y + dy < 0. { y / (-dy) } else { 1. };
         x += dx * fraction;

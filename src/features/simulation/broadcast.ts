@@ -1,3 +1,7 @@
+import { perimeter } from './stadiumMap.ts';
+import { leadPose, pickoffFrame } from './pickoff';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { assetUrl } from '../../utils/baseUrl.js';
 import type { StadiumWorld } from './world';
 import { followView, worldView } from './worldView';
 import { buildClub, deployment } from './roster';
@@ -152,13 +156,14 @@ function framedAim(
 // (sin a cos e, sin e, cos a cos e) * distance. atan2(dx, dz) recovers a
 // because that offset's x and z are sin a and cos a times the same positive scale.
 export function orbitFromFrame(frame: {
+  ball?: [number, number, number];
   eye: [number, number, number];
   fov: number;
   aim: [number, number, number];
   near?: number;
   roll?: number;
-}): Orbit {
-  const aim = framedAim(frame.eye, frame.aim);
+}, pivot?: [number, number, number]): Orbit {
+  const aim = pivot ?? framedAim(frame.eye, frame.aim);
   const dx = frame.eye[0] - aim[0];
   const dy = frame.eye[1] - aim[1];
   const dz = frame.eye[2] - aim[2];
@@ -217,7 +222,7 @@ function dispose(root: T.Object3D) {
   const materials = new Set<T.Material>(),
     geometries = new Set<T.BufferGeometry>();
   root.traverse((o) => {
-    if (o instanceof T.Mesh) {
+    if (o instanceof T.Mesh || o instanceof T.Line) {
       if (o instanceof T.InstancedMesh) o.dispose();
       geometries.add(o.geometry);
       for (const mat of [o.material].flat()) materials.add(mat);
@@ -228,6 +233,35 @@ function dispose(root: T.Object3D) {
     if ('map' in material && material.map instanceof T.Texture) material.map.dispose();
     material.dispose();
   }
+}
+
+function collisionFence(venue: Team) {
+  const group = new T.Group();
+  // The generic park has 24 straight wall panels between the foul poles.
+  const edge = perimeter(venue.park).slice(4, 29).map(point => point.setY(10));
+  if (venue.venue === 'Globe Life Field' && venue.wall) {
+    edge.length = 0;
+    for (let i = 0; i <= 360; i++) {
+      const sector = i / 90;
+      const j = Math.min(3, Math.floor(sector));
+      const sample = (a: number[]) => a[j] + (a[j + 1] - a[j]) * (sector - j);
+      const angle = (sector - 2) * Math.PI / 8;
+      const r = sample(venue.park);
+      edge.push(v(r * Math.sin(angle), sample(venue.wall), -r * Math.cos(angle)));
+    }
+  }
+  const geometry = new T.PlaneGeometry(1, 1, edge.length - 1, 1);
+  edge.forEach(({ x, y, z }, i) => {
+    geometry.attributes.position.setXYZ(i, x, y, z);
+    geometry.attributes.position.setXYZ(i + edge.length, x, 0, z);
+  });
+  const overlay = { color: 0xff2020, transparent: true, depthWrite: false, depthTest: false };
+  const face = new T.Mesh(geometry, new T.MeshBasicMaterial({ ...overlay, opacity: 0.42, side: T.DoubleSide }));
+  const top = new T.Line(new T.BufferGeometry().setFromPoints(edge), new T.LineBasicMaterial(overlay));
+  face.renderOrder = 100;
+  top.renderOrder = 101;
+  group.add(face, top);
+  return group;
 }
 
 export function createBroadcast(
@@ -283,6 +317,23 @@ export function createBroadcast(
   rim.position.set(22, 33, -39);
   scene.add(rim);
   const m = models();
+  let closed = false;
+  if (clubs.some(team => team.code === 'VIK')) {
+    new GLTFLoader().load(assetUrl('viking-helmet.glb'), ({ scene: shell }) => {
+      if (closed) return dispose(shell);
+      // The GLB's main shell is 0.22 units wide, with the brow facing +Z.
+      shell.scale.set(3.85, 3.35, 4.05);
+      shell.position.set(0, -0.135, -0.015);
+      m.viking.model = shell;
+      const mounts: T.Object3D[] = [];
+      scene.traverse(node => { if (node.name === 'vikingMount') mounts.push(node); });
+      for (const mount of mounts) {
+        mount.children[0].visible = false;
+        mount.add(shell.clone());
+      }
+      renderer.render(scene, lens);
+    });
+  }
   const generic = new T.Group();
   scene.add(generic);
   const fanClock = { value: 0 };
@@ -329,7 +380,7 @@ export function createBroadcast(
   const model = baseball(scene, () => renderer.render(scene, lens));
   const { ball } = model;
   const shadow = ballShadow(scene);
-  const cameraFocusTarget = v(0, 2.5, 0);
+  const ballFocus = v(0, 2.5, 0);
   const cameraFocus = v(0, 2.5, 0);
   const framed = { eye: v(0, 8, 20), aim: v(0, 2.5, 0), fov: 35, near: 0.3, roll: 0 };
   const marker = new T.Group();
@@ -354,6 +405,7 @@ export function createBroadcast(
     marker.add(ring);
   }
   scene.add(marker);
+  let debugFence: T.Group | undefined;
   const trail = Array.from({ length: 9 }, (_, i) => {
     const segment = m.tube(scene, '#fff5cd', 0.074 * (1 - i / 10));
     segment.material = new T.MeshBasicMaterial({
@@ -401,7 +453,13 @@ export function createBroadcast(
     pitcherName?: string,
     sides?: Game['sides'],
     committed?: Game,
+    showFence = false,
   ) {
+    if (showFence && !debugFence) {
+      debugFence = collisionFence(venue);
+      scene.add(debugFence);
+    }
+    if (debugFence) debugFence.visible = showFence;
     lastDraw = performance.now();
     if (!event || hitting === true) world?.advance(lastDraw / 1000);
     if (hitting === true && !event) world?.release();
@@ -539,6 +597,8 @@ export function createBroadcast(
     const field = live && liveFrame(live, t);
     const throwing = live?.throws.find((leg) => t >= leg.release && t < leg.caught);
     const paths = basePlan(event);
+    const check = event?.pickoff;
+    const pick = check && !solo ? pickoffFrame(check, t, left, event?.result === 'Pickoff') : undefined;
     for (const body of runners.values()) body.g.visible = false;
     const action = play ? defenseFrame(play, Math.max(0, t)) : undefined;
     const pocket = p && !solo ? pocketTarget(p, left, motion) : undefined;
@@ -572,8 +632,25 @@ export function createBroadcast(
           (play?.zone === zone ? action?.fielder : undefined) ??
           (zone === 3 ? action?.first : undefined);
         if (!assigned && field?.players.some(player => player.zone === zone)) continue;
-        positionDefender(zone, assigned ?? defenderPose(zone, p?.flight ?? null, t, live));
+        const defender = assigned ?? defenderPose(zone, p?.flight ?? null, t, live);
+        if (pick && check && zone === check.zone) {
+          const travel = ease(0, check.caught - 0.12, t) * (1 - ease(pick.ret, pick.ret + 1.6, t));
+          const start = defender.hip.clone().setY(0);
+          const end = pick.fielder.hip.clone().setY(0);
+          if (travel > 0 && travel < 1) {
+            const path = (s: number) => start.clone().lerp(end,
+              ease(0, check.caught - 0.12, s) * (1 - ease(pick.ret, pick.ret + 1.6, s)));
+            transition(defender, step(path, t, 0.54, true), ease(0, 0.15, travel));
+          }
+          transition(defender, pick.fielder, ease(0.82, 1, travel));
+          defender.gloveClose = pick.fielder.gloveClose;
+        }
+        positionDefender(zone, defender);
       }
+    }
+    if (pick) {
+      official.g.visible = true;
+      official.pose(pick.umpire);
     }
     if (action) {
       official.g.visible = true;
@@ -618,6 +695,13 @@ export function createBroadcast(
       ready.hands[left ? 0 : 1].lerp(pass.end.clone().sub(rubber), reach);
       transition(pose, ready, ease(-0.58, 0.02, world.clock - pass.release));
     }
+    if (pick && check) {
+      const peek = ease(0.48, 1.15, t) * (1 - ease(check.release, check.caught + 0.6, t));
+      pose.look += (pick.pitcher.look - pose.look) * peek;
+      transition(pose, pick.pitcher, pick.pivot * (1 - ease(check.release + 0.26, check.caught + 0.66, t)));
+      if (!check.error) pose.hands[left ? 0 : 1].lerp(pick.receive.clone().sub(rubber),
+        ease(pick.ret - 0.46, pick.ret, t) * (1 - ease(pick.ret, pick.ret + 0.48, t)));
+    }
     pitcher.pose(pose);
     for (const item of [hitter.g, catcher.g, umpire.g, bat.group]) item.visible = !solo;
     ball.visible = false;
@@ -640,6 +724,7 @@ export function createBroadcast(
       if (time < release) ball.position.copy(pose.hands[left ? 1 : 0]).add(rubber);
       else ball.position.copy(pitchPoint(pitch, left, (at - release) / flightTime(pitch), motion));
       ball.quaternion.copy(ballRotation(pitch, at, left, motion));
+      ballFocus.copy(ball.position);
       if (ball.visible && time >= release) shadow(ball.position);
       if (orbit.followBall) {
         aim.copy(ball.position);
@@ -653,7 +738,7 @@ export function createBroadcast(
       renderer.render(scene, lens);
     }
     if (solo) return isolatedView();
-    // Rejoin the same lead used by waiting() before the clip hands off.
+    // Finish on the bag before the next set.
     // Run-throughs have to turn and come back past first before leading off.
     function takeLead(
       pose: import('./athlete').Pose,
@@ -669,15 +754,13 @@ export function createBroadcast(
       settle(end, side, fanClock.value, route.id, false);
       const home = progress(route, route.finish).center;
       const bag = progress(route, route.touch).center;
-      const goal = progress(next, 0).center;
+      leadPose(end, next, 0, -3);
       const back = route.through ? 1.93 : 0;
-      const path = (at: number) => {
-        if (at < back) return home.clone().lerp(bag, ease(0, back, at));
-        return bag.clone().lerp(goal, ease(back, back + 1.48, at));
-      };
-      const walk = step(path, Math.min(age, back + 1.4), 0.78);
-      transition(pose, walk, ease(0, 0.35, age));
-      transition(pose, end, ease(back + 1.07, back + 1.52, age));
+      if (back && age < back) {
+        const path = (at: number) => home.clone().lerp(bag, ease(0, back, at));
+        transition(pose, step(path, age, 0.78), ease(0, 0.35, age));
+      }
+      transition(pose, end, ease(Math.max(0, back - 0.34), back || 0.42, age));
     }
     const routes = paths?.routes ?? (!event || (p && t < 0) ? waiting(occupied) : []);
     let returning: V | undefined;
@@ -713,6 +796,10 @@ export function createBroadcast(
             settle(runner, side, age, route.id, route.slide, pause);
           }
           takeLead(runner, route, clock);
+          const watch = pick && check && t >= check.release ? pick.ball
+            : p && clock >= 0 && p.flight ? field?.ball ?? battedPoint(p, Math.min(clock, flightDuration(p)))
+            : p && time >= release ? exchange?.ball ?? pitchPoint(p, left, clamp(1 + clock / flightTime(p)), motion) : undefined;
+          leadPose(runner, route, event ? time : 0, clock, check, watch);
           body.pose(runner);
         }
       }
@@ -917,6 +1004,12 @@ export function createBroadcast(
         });
       }
     }
+    if (pick && check) {
+      ball.visible = t >= check.release && t < pick.ret;
+      ball.position.copy(pick.ball);
+      ball.scale.setScalar(baseballRadius);
+      if (ball.visible) shadow(ball.position);
+    }
     if (exchange && (!show?.toss?.fresh || t >= 0.85)) {
       ball.visible = !show?.toss?.fresh || t >= 0.97;
       trail.forEach((s) => (s.visible = false));
@@ -939,7 +1032,7 @@ export function createBroadcast(
       umpPose,
       batsLeft,
       t,
-      p?.flight || steal ? ball.position : undefined,
+      p?.flight || steal || pick ? ball.position : undefined,
       routes,
       live?.throws,
       live?.call,
@@ -1002,7 +1095,14 @@ export function createBroadcast(
     lens.near = 0.3;
     const insert = shot === 'swing' || shot === 'defense';
     if (world && people) {
-      if (!insert && !replay) {
+      if (world.changing) {
+        // The clip still points at the last pitch. The world now owns both
+        // teams, including the outgoing battery on its way to the dugout.
+        pitcher.g.visible = catcher.g.visible = hitter.g.visible = false;
+        umpire.g.visible = official.g.visible = false;
+        for (const runner of runners.values()) runner.g.visible = false;
+        for (const defender of defenders.values()) defender.g.visible = false;
+      } else if (!insert && !replay) {
         people.capture(hitterId, batter.running > 0);
         if (event && p?.flight && batter.running >= 0.99) {
           world.service(event, batter);
@@ -1034,11 +1134,7 @@ export function createBroadcast(
         shadow();
         trail.forEach((s) => (s.visible = false));
       }
-      if (world.break) {
-        umpire.g.visible = false;
-        official.g.visible = false;
-      }
-      people.render((insert || replay) && !world.changing, !!(field?.umpire || action));
+      people.render((insert || replay) && !world.changing, !!(field?.umpire || action || pick), check?.base);
       const toss = world.returnThrow;
       if (toss && !insert && !replay) {
         const length = toss.catchAt - toss.release;
@@ -1056,6 +1152,9 @@ export function createBroadcast(
         }
       }
     }
+    // Keep the pivot current even when another camera is selected.
+    if (world?.break?.battery.active) ballFocus.copy(world.break.battery.position);
+    else if (ball.visible || (p && time < release)) ballFocus.copy(ball.position);
     if (camera === 'Pitcher only' && !world?.changing) {
       for (const [root, link] of m.roots)
         if (root !== pitcher.g && !['rail', 'bench', 'coach', 'pen', 'warm'].includes(link.kind))
@@ -1066,13 +1165,16 @@ export function createBroadcast(
       people?.render(true);
       return isolatedView();
     }
+    const warmHead = camera === 'Catcher' ? people?.receiverHead() : undefined;
+    if (warmHead) warmHead.visible = !!orbit.maskView;
     const followed = world?.byKey.get(orbit.subject ?? '');
     if (camera === 'Whole field') {
       view(v(0, 143, 83), v(0, 0, -128), 61);
     } else if (camera === 'Follow player' && followed) {
-      const cameraFor = orbit.firstPerson && people ? people.eyes : followView;
       if (orbit.firstPerson) lens.near = 0.64;
-      const { eye, aim, fov } = cameraFor(followed, orbit.azimuth, orbit.elevation, orbit.zoom);
+      const { eye, aim, fov } = orbit.firstPerson && people
+        ? people.eyes(followed)
+        : followView(followed, orbit.azimuth, orbit.elevation, orbit.zoom);
       view(eye, aim, fov);
     } else if ((camera === 'Spectator' || camera === 'Manager') && orbit.seat) {
       const eye = v(...orbit.seat);
@@ -1179,6 +1281,11 @@ export function createBroadcast(
       const center = pass.start.clone().lerp(pass.end, 0.5);
       const span = pass.start.distanceTo(pass.end);
       view(center.clone().add(v(8, 14 + span * 0.28, 29 + span * 0.92)), center, 38);
+    } else if (pick && check && (camera === 'Broadcast' || camera === 'Pitcher side') && t >= check.turn - 0.18) {
+      const close = ease(check.release - 0.04, check.caught, t) * (1 - ease(check.tag + 0.72, pick.ret, t));
+      const aim = rubber.clone().lerp(pick.bag, 0.5 + 0.5 * close).setY(2.15);
+      if (check.chase) aim.lerp(pick.fielder.hip, close * 0.83);
+      view(aim.clone().add(v(check.base === 3 ? -17 : 17, 14, 36).multiplyScalar(2.25 - close)), aim, 34);
     } else if (shot === 'walkup') {
       const aim = views.enteringAim;
       const inside = views.enteringView;
@@ -1385,7 +1492,7 @@ export function createBroadcast(
           break;
         }
         case 'Catcher': {
-          const eye = catcher.head.position.clone().add(v(0, 0.13, -0.05));
+          const eye = (warmHead ?? catcher.head).getWorldPosition(v()).add(v(0, 0.13, -0.05));
           view(
             eye,
             v(eye.x * 0.5, 0.9 + (p?.flight ? 2.4 * ease(0.08, 0.5, t) : 0), -7).lerp(
@@ -1401,8 +1508,8 @@ export function createBroadcast(
       }
     const throughMask = orbit.maskView && (box ? catcherLens :
       camera === 'Umpire' || camera === 'Catcher');
-    if (throughMask && !world?.changing) {
-      const head = camera === 'Umpire' ? umpire.head : catcher.head;
+    if (throughMask && (warmHead || !world?.changing)) {
+      const head = camera === 'Umpire' ? umpire.head : (warmHead ?? catcher.head);
       // Clip the face just ahead of the nose, keeping the actual cage in frame.
       const eye = head.localToWorld(v(0, 0.008, 0.36));
       const gaze = head.localToWorld(v(0, -0.155, 1.36));
@@ -1442,18 +1549,12 @@ export function createBroadcast(
           : p
             ? target3d(p)
             : v(0, 2.5, 0);
-      const aim =
-        orbit.followBall && world?.break?.battery.active
-          ? world.break.battery.position.clone()
-          : orbit.followBall && p
-            ? ball.position.clone()
-            : orbit.center
-              ? v(...orbit.center)
-              : orbit.anchor
-                ? v(...orbit.anchor)
-                : base;
+      const trackingBall = orbit.target === 'ball' || orbit.followBall;
+      const aim = trackingBall ? ballFocus.clone()
+        : orbit.center ? v(...orbit.center)
+        : orbit.anchor ? v(...orbit.anchor) : base;
       cameraFocus.copy(aim);
-      marker.visible = orbit.marker !== false && !!(orbit.followBall || orbit.center);
+      marker.visible = orbit.marker !== false && !!(trackingBall || orbit.center);
       const moundGap = Math.hypot(aim.x, aim.z - rubber.z);
       marker.position.set(aim.x, 0.09 + 0.87 * (1 - ease(1.2, 9, moundGap)), aim.z);
       marker.scale.setScalar(clamp(1.1 / orbit.zoom, 0.42, 3.1));
@@ -1469,11 +1570,8 @@ export function createBroadcast(
         const target = orbit.target;
         const agent = target && world?.byKey.get(target);
         const bag = 90 / Math.SQRT2;
-        if (target === 'ball') {
-          if (world?.break?.battery.active) aim.copy(world.break.battery.position);
-          else if (ball.visible) aim.copy(ball.position);
-          else aim.copy(cameraFocusTarget);
-        } else if (target === 'home') aim.set(0, 0, 0);
+        if (target === 'ball') aim.copy(ballFocus);
+        else if (target === 'home') aim.set(0, 0, 0);
         else if (target === 'first') aim.set(bag, 0, -bag);
         else if (target === 'second') aim.set(0, 0, -2 * bag);
         else if (target === 'third') aim.set(-bag, 0, -bag);
@@ -1482,7 +1580,6 @@ export function createBroadcast(
         else if (target === 'catcher') catcher.head.getWorldPosition(aim);
         else if (agent) aim.copy(agent.position).add(v(0, agent.activity === 'Bench' ? 2.7 : 3.4, 0));
         if (target) {
-          cameraFocusTarget.copy(aim);
           marker.position.set(aim.x, 0.09, aim.z);
         }
       }
@@ -1528,6 +1625,7 @@ export function createBroadcast(
       key: i + ':' + p.id, label: club.team.code + ' · ' + p.name,
     }))),
     pose: () => ({
+      ball: ballFocus.toArray() as [number, number, number],
       eye: framed.eye.toArray() as [number, number, number],
       aim: framed.aim.toArray() as [number, number, number],
       fov: framed.fov,
@@ -1536,6 +1634,7 @@ export function createBroadcast(
     }),
     roster: () => status,
     dispose: () => {
+      closed = true;
       window.clearInterval(idleTimer);
       observer.disconnect();
       stadium?.dispose();

@@ -14,7 +14,13 @@ use std::sync::OnceLock;
 pub fn league() -> &'static League {
     static DATA: OnceLock<League> = OnceLock::new();
     DATA.get_or_init(|| {
-        serde_json::from_str(include_str!("../league.json")).expect("Invalid league model")
+        let mut model: League =
+            serde_json::from_str(include_str!("../league.json")).expect("Invalid league model");
+        // Append exhibition clubs to preserve schedule indices and saved matchups.
+        model.teams.push(
+            serde_json::from_str(include_str!("../vikings.json")).expect("Invalid Vikings roster"),
+        );
+        model
     })
 }
 
@@ -58,13 +64,13 @@ fn roster(team: &Team) -> serde_json::Value {
         .collect();
     serde_json::json!({
         "code":team.code,"name":team.name,"id":team.id,"park":team.park,
-        "venue":team.venue,"bats":bats,"arms":arms
+        "venue":team.venue,"bats":bats,"arms":arms,"wall":team.wall,"elevation":team.elevation
     })
 }
 
 pub fn run(input: &[u8]) -> Result<Vec<u8>, String> {
     let request: Request = serde_json::from_slice(input).map_err(|e| e.to_string())?;
-    let cfg = request.settings;
+    let mut cfg = request.settings;
     let league = league();
     if cfg.park.is_some_and(|index| index >= league.teams.len()) {
         return Err("Invalid ballpark".into());
@@ -96,12 +102,15 @@ pub fn run(input: &[u8]) -> Result<Vec<u8>, String> {
         return Err("Invalid teams, players or simulation parameters".into());
     }
     if request.inputs.iter().any(|c| {
-        c.probe && (request.mode != "game" || Some(c.step) != request.steps || c.swing.is_some())
+        (c.probe || c.lab.is_some()) && (request.mode != "game" || Some(c.step) != request.steps || c.swing.is_some())
     }) || !request.inputs.iter().all(contact::Command::valid)
         || request.inputs.windows(2).any(|w| w[0].step >= w[1].step)
     {
         return Err("Invalid batting input or step order".into());
     }
+    let venue = &league.teams[cfg.park.unwrap_or(cfg.teams[1])].venue;
+    cfg.generic_stadium = request.mode == "game"
+        && (cfg.generic_stadium || venue != "Globe Life Field");
     let result = match request.mode.as_str() {
         "rosters" => serde_json::to_vec(&league.teams.iter().map(roster).collect::<Vec<_>>()),
         "game" => serde_json::to_vec(&game::play(

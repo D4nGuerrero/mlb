@@ -97,6 +97,22 @@ pub struct BasePath {
 }
 
 #[derive(Serialize)]
+pub struct Pickoff {
+    base: usize,
+    zone: usize,
+    attempt: u32,
+    lead: f64,
+    turn: f64,
+    release: f64,
+    caught: f64,
+    reaction: f64,
+    back: f64,
+    tag: f64,
+    error: bool,
+    chase: f64,
+}
+
+#[derive(Serialize)]
 pub struct Event {
     pub inning: u32,
     pub side: usize,
@@ -107,6 +123,8 @@ pub struct Event {
     pub outs: u32,
     pub runs: u32,
     pub pitch: Option<Delivery>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pickoff: Option<Pickoff>,
     pub result: &'static str,
     pub running: &'static str,
     pub changed: bool,
@@ -129,6 +147,7 @@ pub struct Game {
     pub hist: Hist,
     pub steps: u32,
     pub pa: u32,
+    pub disengagements: u32,
     virtual_outs: u32,
     start_half: bool,
     start: [usize; 2],
@@ -471,7 +490,8 @@ impl Game {
                 .position(|b| b.is_some_and(|b| b.id == r.id));
             let out = (result == "Triple play" && from <= 2)
                 || (result == "Out at home" && from == 3)
-                || (from == 1 && matches!(result, "Double play" | "Pickoff"))
+                || (from == 1 && result == "Double play")
+                || (result == "Pickoff" && base.is_none())
                 || (from == 1 && running == "Caught stealing")
                 || (result == "Fielder’s choice" && if live { from == 1 } else { base.is_none() });
             let to = if out {
@@ -503,6 +523,51 @@ impl Game {
             add(batter, 0, to, false);
         }
         paths
+    }
+
+    fn check_runner(
+        &self, offense: &Team, defense: &Team, arm: &crate::Pitcher, rng: &mut Rng,
+    ) -> Option<Pickoff> {
+        // One decision per pre-pitch set. A third throw risks a balk.
+        if self.disengagements >= 3 || self.bases.iter().all(Option::is_none) { return None; }
+        let mut target = None;
+        let mut risk = rng.unit();
+        for (i, runner) in self.bases.iter().enumerate() {
+            let Some(r) = runner else { continue };
+            let bat = &offense.bats[r.id];
+            let threat = (bat.speed / 27. + 4. * bat.steal).clamp(0.7, 1.8);
+            risk -= [0.029, 0.012, 0.003][i] * threat * [1., 0.54, 0.045][self.disengagements.min(2) as usize];
+            if risk < 0. {
+                target = Some((i, bat));
+                break;
+            }
+        }
+        let (i, bat) = target?;
+        let lead = [9., 11., 6.][i] + 2.4 * rng.unit() + 0.15 * (bat.speed - 27.);
+        let turn = 1.55 + 1.35 * rng.unit();
+        let facing = (i == 0 && arm.left) || (i == 2 && !arm.left);
+        let release = turn + if facing { 0.39 } else { 0.48 } + 0.17 * rng.unit();
+        let mph = (arm.arsenal.iter().map(|p| p.speed).fold(0., f64::max) - 18. + 10. * rng.unit()).clamp(65., 94.);
+        let distance = if i == 1 { 90. * 2_f64.sqrt() - 60.5 } else { (90. / 2_f64.sqrt()).hypot(90. / 2_f64.sqrt() - 60.5) };
+        let caught = release + (distance - 3.) / (mph * 22. / 15.);
+        let error = rng.chance(0.014 * defense.errors);
+        // A runner breaking early can get trapped between the bag and the covering infielder.
+        let trapped = i < 2 && self.bases[i + 1].is_none() && !error && rng.chance(0.022);
+        let reaction = turn + 0.17 + 0.23 * rng.unit() + if facing { 0.07 } else { 0. };
+        let speed = bat.speed.clamp(21., 31.);
+        let back = reaction + (lead - 2.4) / (speed * 0.62) + 0.27 + if trapped { 1.8 } else { 0. };
+        let mut tag = caught + 0.11 + 0.15 * rng.unit();
+        let mut chase = 0.;
+        if trapped {
+            // Solve the meeting point after the runner checks up and reverses direction.
+            let turn_at = caught + 0.62;
+            let defender = 16. + 4. * rng.unit();
+            let gap = lead + 12. - defender * (turn_at - tag);
+            tag = turn_at + gap / (defender + speed * 0.66);
+            chase = lead + 12. - speed * 0.66 * (tag - turn_at);
+        }
+        Some(Pickoff { base: i + 1, zone: [3, 1, 0][i], attempt: self.disengagements + 1,
+            lead, turn, release, caught, reaction, back, tag, error, chase })
     }
 
     fn step(
@@ -552,6 +617,7 @@ impl Game {
             );
         let mut pitch = None;
         let mut fielding = None;
+        let mut pickoff = None;
         let result;
         let mut running = "";
         let single_pa;
@@ -571,10 +637,26 @@ impl Game {
             if single_pa {
                 running = call;
             }
-        } else if !open && rng.chance(0.00145) {
-            self.bases[0] = None;
-            self.out();
-            result = "Pickoff";
+        } else if let Some(check) = self.check_runner(team, clubs[j], arm, rng) {
+            self.disengagements += 1;
+            if check.error {
+                self.sides[j].errors += 1;
+                for r in self.bases.iter_mut().flatten() {
+                    r.earned = false;
+                }
+                self.move_one();
+                result = "Pickoff error";
+            } else if check.tag < check.back {
+                self.bases[check.base - 1] = None;
+                self.out();
+                result = "Pickoff";
+            } else if self.disengagements > 2 {
+                self.move_one();
+                result = "Balk";
+            } else {
+                result = "Pickoff safe";
+            }
+            pickoff = Some(check);
             single_pa = false;
         } else if (!open || risp) && rng.chance(0.00066) {
             result = "Balk";
@@ -615,6 +697,7 @@ impl Game {
                     outs: self.outs,
                     runs: 0,
                     pitch: Some(d),
+                    pickoff: None,
                     result: "In flight",
                     running: "",
                     paths: Vec::new(),
@@ -801,6 +884,11 @@ impl Game {
             }
             self.sides[i].current = (self.sides[i].current + 1) % 9;
         }
+        if single_pa || self.outs == 3 || self.sides[i].score > before ||
+            bases_before.iter().enumerate().any(|(i, r)| r.is_some_and(|old|
+                self.bases.iter().skip(i + 1).flatten().any(|new| old.id == new.id))) {
+            self.disengagements = 0;
+        }
         self.steps += 1;
         if trace {
             let mut paths =
@@ -826,6 +914,7 @@ impl Game {
                 outs: self.outs,
                 runs: self.sides[i].score - before,
                 pitch,
+                pickoff,
                 result,
                 running,
                 changed,
@@ -873,6 +962,10 @@ pub fn play(
     let mut rng = Rng(seed);
     let clubs = cfg.teams.map(|idx| &league.teams[idx]);
     let mut game = Game::new(cfg, clubs, &mut rng, season);
+    if inputs.first().and_then(|cmd| cmd.lab.as_ref()).is_some_and(|hit| hit.side == 1) {
+        game.side = 1;
+        game.sides[1].innings.push(0);
+    }
     while !game.done && game.steps < steps && game.pa < pa {
         let input = inputs
             .binary_search_by_key(&(game.steps + 1), |cmd| cmd.step)

@@ -154,7 +154,6 @@ function phone(parent: T.Group, m: Model, roster: ClubRoster, side: number, pen:
   station.add(receiver);
   m.block(receiver, '#151e29', v(), 0.14, 0.93, 0.16);
   for (const d of [-1, 1]) m.oval(receiver, dark, v(0.066, 0.43 * d, 0), 0.18, 0.156, 0.175);
-  m.oval(receiver, '#80503b', v(-0.072, 0, 0), 0.16, 0.17, 0.18);
   const upper = m.tube(station, primary, 0.24, 0.17),
     lower = m.tube(station, '#80503b', 0.16, 0.105);
   const cord = Array.from({ length: 10 }, () => m.tube(station, dark, 0.022));

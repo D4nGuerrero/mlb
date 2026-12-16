@@ -20,6 +20,8 @@ export interface Team {
   code: string;
   venue: string;
   park: number[];
+  wall?: number[];
+  elevation?: number;
   bats: Person[];
   arms: (Person & {
     pitches: (Pick<Pitch, 'kind' | 'mph' | 'spin' | 'dx' | 'dz'> & { native: boolean })[];
@@ -48,6 +50,8 @@ export interface Flight {
   hang: number;
   path: [number, number][];
   fence: number;
+  wall_height?: number;
+  crossing_height?: number;
   homer: boolean;
 }
 export type Vec3 = [number, number, number];
@@ -63,6 +67,11 @@ export interface Aim {
   rate?: number;
 }
 export interface BatInput {
+  lab?: {
+    side: number; ev: number; angle: number; spray: number;
+    rpm?: number; altitude: number; height: number;
+    wind: number; temperature: number; drag: number;
+  };
   probe?: boolean;
   directional?: boolean;
   difficulty?: Difficulty;
@@ -132,7 +141,22 @@ export interface FieldPlay {
   first: number;
   bobble: boolean;
 }
+export interface Pickoff {
+  base: number;
+  zone: number;
+  attempt: number;
+  lead: number;
+  turn: number;
+  release: number;
+  caught: number;
+  reaction: number;
+  back: number;
+  tag: number;
+  error: boolean;
+  chase: number;
+}
 export interface Play {
+  pickoff?: Pickoff;
   fielding?: FieldPlay;
   paths: BasePath[];
   scenario?: import('./preview').TestPlay | import('./preview').Situation;
@@ -183,6 +207,7 @@ export interface Side extends Lines {
   errors: number;
 }
 export interface Game {
+  disengagements?: number;
   events: Play[];
   sides: Side[];
   bases: ({ id: number } | null)[];

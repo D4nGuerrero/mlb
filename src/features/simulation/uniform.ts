@@ -10,9 +10,9 @@ export function colors(team: Team, away: boolean) {
     code: team.code,
     cap: primary,
     trim: secondary,
-    jersey: away ? primary : '#f7f7ee',
-    ink: away ? '#f7f7ee' : primary,
-    pants: away ? '#c9d1db' : '#f7f7ee',
+    jersey: team.code === 'VIK' || away ? primary : '#f7f7ee',
+    ink: team.code === 'VIK' ? secondary : away ? '#f7f7ee' : primary,
+    pants: team.code === 'VIK' ? '#fff6da' : away ? '#c9d1db' : '#f7f7ee',
     stripes: !away && [112, 121, 145, 147].includes(team.id),
   };
 }

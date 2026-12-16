@@ -314,7 +314,12 @@ export class StadiumWorld {
       }
     }
     const f = event.fielding;
-    if (returnZone !== undefined) this.giveBall(this.defenders[returnZone]);
+    const check = event.pickoff;
+    if (check) {
+      const owner = seconds < check.release || seconds >= check.tag + 1.95 ? 8 :
+        !check.error && seconds >= check.caught && seconds < check.tag + 1.05 ? check.zone : -1;
+      this.giveBall(this.defenders[owner]);
+    } else if (returnZone !== undefined) this.giveBall(this.defenders[returnZone]);
     else if (seconds < 0) this.giveBall(undefined);
     else if (f) {
       let receiver = seconds >= f.pickup ? f.zone : -1;

@@ -92,6 +92,7 @@ export const situations = {
 export type Situation = (typeof situations)[keyof typeof situations][number];
 export const fielders = ['3B', 'SS', '2B', '1B', 'LF', 'CF', 'RF', 'C', 'P'];
 export interface PlaySearch {
+  lab?: import('./types').BatInput['lab'];
   situation: Situation;
   direction?: 'Left' | 'Center' | 'Right';
   trajectory?: 'Ground' | 'Line drive' | 'Fly ball';

@@ -60,7 +60,7 @@ export function plateMask(m: Model, head: T.Group, ump: boolean, badge?: T.Textu
 // Share geometry across the live hitter, runners and loose equipment in one scene.
 const shells = new WeakMap<Model, Map<string, T.Group>>();
 
-export function battingShell(m: Model, helmet: T.Group, color: string, left: boolean, logo: T.Texture) {
+export function battingShell(m: Model, helmet: T.Group, color: string, left: boolean, logo: T.Texture, viking = false) {
   let library = shells.get(m);
   if (!library) {
     library = new Map();
@@ -74,7 +74,17 @@ export function battingShell(m: Model, helmet: T.Group, color: string, left: boo
   }
   const copy = model.clone();
   copy.getObjectByName('jaw')!.scale.x = left ? -1 : 1;
-  helmet.add(copy);
+  if (viking) {
+    // The fallback retains the jaw socket used by switch hitters and runners.
+    const mount = new T.Group();
+    mount.name = 'vikingMount';
+    mount.add(copy);
+    helmet.add(mount);
+    if (m.viking.model) {
+      copy.visible = false;
+      mount.add(m.viking.model.clone());
+    }
+  } else helmet.add(copy);
   return copy;
 }
 

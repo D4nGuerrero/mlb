@@ -187,6 +187,7 @@ export function athlete(
     hitter = role === 'hitter';
   const { primary, secondary } = getTeamColorPalette(team.id);
   const alternate = ump ? undefined : uniformKit(team);
+  const vikings = !ump && team.code === 'VIK';
   const yankees = !!alternate && team.code === 'NYY';
   const striped = yankees && team.uniform === 'nyy-home';
   const cap = ump ? dark : alternate?.cap ?? primary,
@@ -230,6 +231,17 @@ export function athlete(
     m.chest(body, [team.code, team.uniform, jersey, trim].join('/'), (c) => {
       c.textAlign = 'center';
       c.fillStyle = trim;
+      if (vikings) {
+        c.font = '900 70px Georgia, serif';
+        c.strokeStyle = '#19102e';
+        c.lineWidth = 7;
+        c.strokeText('VIKINGS', 128, 125, 244);
+        c.fillStyle = secondary;
+        c.fillText('VIKINGS', 128, 125, 244);
+        c.fillStyle = trim;
+        c.fill(new Path2D('M30 145 L128 155 L226 145 L128 170Z'));
+        return;
+      }
       if (alternate) {
         c.fillStyle = '#002951';
         for (const y of [17, 52, 177, 216, 250]) {
@@ -285,7 +297,7 @@ export function athlete(
     }
   }
   if (hitter) {
-    battingShell(m, helmet, cap, left, m.badge(team));
+    battingShell(m, helmet, cap, left, m.badge(team), vikings);
   } else {
     m.oval(helmet, cap, v(0, 0.25, -0.03), 0.405, 0.327, 0.47);
     if (!mask) {
@@ -309,12 +321,17 @@ export function athlete(
       band.scale.y = 0.04;
       band.position.y = 0.32;
     }
+    if (vikings) {
+      const band = m.tube(sleeve, secondary, 0.258, 0.255);
+      band.scale.y = 0.075;
+      band.position.y = 0.33;
+    }
     if (yankees && !striped) {
       const band = m.tube(sleeve, '#ffffff', 0.255, 0.254);
       band.scale.y = 0.035;
       band.position.y = 0.37;
     }
-    if (alternate && !yankees && d === 1) {
+    if (alternate && !yankees && !vikings && d === 1) {
       const flag = texture(96, 64, (c) => {
         c.fillStyle = 'white';
         c.fillRect(0, 0, 96, 64);
@@ -340,8 +357,8 @@ export function athlete(
       thigh: m.tube(g, pants, 0.317, 0.244),
       knee: m.oval(g, pants, v(), 0.25, 0.26, 0.244),
       calf: m.tube(g, pants, 0.228, 0.152),
-      stripe: m.tube(g, alternate ? '#004282' : ump ? pants : cap, 0.021),
-      piping: alternate && !yankees ? [m.tube(g, '#ce1141', 0.016), m.tube(g, '#004282', 0.021), m.tube(g, '#ce1141', 0.016)] : null,
+      stripe: m.tube(g, vikings ? cap : alternate ? '#004282' : ump ? pants : cap, 0.021),
+      piping: alternate && !yankees && !vikings ? [m.tube(g, '#ce1141', 0.016), m.tube(g, '#004282', 0.021), m.tube(g, '#ce1141', 0.016)] : null,
       shin: role === 'catcher' ? m.tube(g, cap, 0.253, 0.193) : null,
       shoulder: m.oval(g, jersey, v(), 0.285, 0.285, 0.285),
       arm: m.tube(g, ump ? skin : cap, 0.19, 0.158),

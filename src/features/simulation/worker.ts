@@ -51,6 +51,18 @@ let ready: Promise<Engine> | undefined;
 self.onmessage = async ({ data }: MessageEvent<Request>) => {
   try {
     const engine = await (ready ??= load());
+    if (data.mode === 'preview' && data.query.lab) {
+      const { temperature, wind, drag } = data.query.lab;
+      const settings = { ...data.settings, temperature, wind, tuning: { drag } };
+      const game: Game = run(engine, {
+        mode: 'game', settings, steps: 1,
+        inputs: [{ step: 1, family: 0, lab: data.query.lab }],
+      });
+      const event = game.events[0];
+      if (!event?.pitch?.flight) throw new Error('Could not generate contact preview.');
+      self.postMessage({ mode: 'preview', result: { ...event, scenario: data.query.situation } });
+      return;
+    }
     const result =
       data.mode === 'preview'
         ? findPreview(

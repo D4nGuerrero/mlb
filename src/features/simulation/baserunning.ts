@@ -4,15 +4,15 @@ import { clamp, ease, flightDuration, mix } from './motion.ts';
 import { firstBase } from './runner.ts';
 import type { BasePath, Play, Game } from './types';
 
-const bases = [v(), firstBase, v(0, 0, -2 * firstBase.x), v(-firstBase.x, 0, -firstBase.x), v()];
+export const bases = [v(), firstBase, v(0, 0, -2 * firstBase.x), v(-firstBase.x, 0, -firstBase.x), v()];
 const legs = bases.slice(1).map((bag, i) => bag.clone().sub(bases[i]).normalize());
 const names = ['plate', 'first', 'second', 'third', 'home'];
 
-function route(path: BasePath, event: Pick<Play, 'pitch' | 'result' | 'running' | 'fielding'>) {
+function route(path: BasePath, event: Pick<Play, 'pitch' | 'result' | 'running' | 'fielding' | 'pickoff'>) {
   const { from, to, out } = path;
   const homer = event.result === 'Home run';
   const jog =
-    homer ||
+    homer || event.result === 'Pickoff error' ||
     ['Walk', 'Intentional walk', 'Hit by pitch', 'Catcher interference', 'Balk'].includes(
       event.result,
     );
@@ -21,12 +21,13 @@ function route(path: BasePath, event: Pick<Play, 'pitch' | 'result' | 'running' 
     from > 0 &&
     to > from &&
     ['Sacrifice fly', 'Flyout', 'Lineout', 'Out at home'].includes(event.result);
-  const pickoff = out && from === to;
+  const check = event.pickoff;
+  const pickoff = from === to && (out || check?.base === from);
   const moving = to !== from || pickoff;
   const through = from === 0 && to === 1 && !jog;
   const slide = moving && !jog && !pickoff && (to === 2 || to === 3 || tag);
-  const lead = from === 0 ? 0 : from === 3 ? 6 : steal ? 12 : 8;
-  const start =
+  const lead = from === 0 ? 0 : check?.base === from ? check.lead : from === 3 ? 6 : steal ? 12 : from === 2 ? 12 : 10;
+  const start = check && to > from ? check.tag + 0.42 :
     tag && event.pitch
       ? (event.fielding?.pickup ?? flightDuration(event.pitch))
       : steal
@@ -36,7 +37,7 @@ function route(path: BasePath, event: Pick<Play, 'pitch' | 'result' | 'running' 
             ? 0.5
             : 0.275
           : 0.14;
-  const origin = 90 * from + (tag ? 0 : lead);
+  const origin = 90 * from + (tag || (check && to > from) ? 0 : lead);
   const target = 90 * to;
   const speed = clamp(path.speed, 21, 31) * (jog ? 0.61 : 1);
   const ramp = from === 0 ? 1.36 : steal ? 0.74 : 0.94;
@@ -48,7 +49,7 @@ function route(path: BasePath, event: Pick<Play, 'pitch' | 'result' | 'running' 
   const finish = !moving
     ? 0
     : pickoff
-      ? 1.05
+      ? check ? Math.max(check.tag, out ? check.tag : check.back) : 1.05
       : start + (stop - origin) / speed + (ramp + coast) / 2;
   const touch = finish - Math.sqrt((2 * overrun * coast) / speed);
   return {
@@ -284,7 +285,7 @@ export function baseCaption(r: Route, t: number) {
   if (s >= r.touch) return r.out ? 'OUT · ' + bag : r.to === 4 ? 'Run scores' : 'SAFE · ' + bag;
   if (r.steal) return t < r.start ? '' : 'Stealing second';
   if (r.tag && t < r.start) return 'Tagging up at ' + names[r.from];
-  if (r.pickoff) return 'Back to first';
+  if (r.pickoff) return 'Back to ' + names[r.from];
   if (slide > 0) return 'Sliding into ' + bag;
   const corner = Math.round(d / 90);
   if (corner > r.from && corner < r.to && Math.abs(d - corner * 90) < 21)

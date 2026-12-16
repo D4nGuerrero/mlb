@@ -106,12 +106,13 @@ fn prefix_and_replay() {
 #[test]
 fn valid_rosters_and_calendar() {
     let model = league();
-    assert_eq!(model.teams.len(), 30);
+    assert_eq!(model.teams.len(), 31);
+    assert_eq!(model.teams[30].code, "VIK");
     assert_eq!(model.schedule.len(), 2430);
     for (idx, t) in model.teams.iter().enumerate() {
         assert_eq!(
             model.schedule.iter().filter(|g| g.contains(&idx)).count(),
-            162
+            if t.code == "VIK" { 0 } else { 162 }
         );
         assert_eq!(t.bats.len(), 13);
         assert_eq!(t.arms.len(), 13);
@@ -209,7 +210,7 @@ fn venue_changes_carry_and_fence_without_changing_the_matchup() {
 fn invalid_inputs() {
     for input in [
         json!({"mode":"game","settings":{"teams":[0,0]}}),
-        json!({"mode":"game","settings":{"park":30}}),
+        json!({"mode":"game","settings":{"park":31}}),
         json!({"mode":"game","settings":{"starters":[13,2]}}),
         json!({"mode":"benchmark","games":0}),
         json!({"mode":"game","settings":{"wind":80}}),

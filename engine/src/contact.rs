@@ -33,6 +33,7 @@ impl Difficulty {
 
 #[derive(Deserialize)]
 pub struct Command {
+    pub lab: Option<ContactPreview>,
     pub step: u32,
     #[serde(default)]
     pub probe: bool,
@@ -42,6 +43,17 @@ pub struct Command {
     #[serde(default)]
     pub pad: bool,
     pub swing: Option<Sweep>,
+}
+
+#[derive(Deserialize)]
+pub struct ContactPreview {
+    pub rpm: Option<f64>,
+    pub altitude: Option<f64>,
+    pub height: Option<f64>,
+    pub side: usize,
+    pub ev: f64,
+    pub angle: f64,
+    pub spray: f64,
 }
 
 #[cfg(test)]
@@ -166,6 +178,15 @@ pub struct Sweep {
 impl Command {
     pub fn valid(&self) -> bool {
         self.step > 0
+            && self.lab.as_ref().is_none_or(|hit| {
+                self.step == 1 && hit.side <= 1 && self.family == Some(0)
+                    && (15.0..=122.0).contains(&hit.ev)
+                    && (-88.0..=88.0).contains(&hit.angle)
+                    && (-45.0..=45.0).contains(&hit.spray)
+                    && hit.rpm.is_none_or(|v| v.abs() <= 6000.)
+                    && hit.altitude.is_none_or(|v| (-500.0..=10000.).contains(&v))
+                    && hit.height.is_none_or(|v| (0.5..=6.).contains(&v))
+            })
             && self.family.is_none_or(|n| n < crate::pitch::NAMES.len())
             && self.swing.as_ref().is_none_or(|s| {
                 (0.2..=1.).contains(&s.aim.rate)

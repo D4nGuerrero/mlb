@@ -27,7 +27,7 @@ import PitcherView from './PitcherView';
 import { animated } from './baserunning';
 import { clipTiming } from './infield';
 import { decideSwing } from './autoBat';
-import { arrival, release } from './motion';
+import { arrival, release, matchup } from './motion';
 import { motionTime } from './pitching';
 import { program, openingProgram, walkTime, callTime } from './presentation';
 import { pitchKey, previewMatchup } from './preview';
@@ -561,12 +561,12 @@ export default function UndergroundBaseball() {
   } | null>(null);
   // Tests normally join the delivery late. Full windup starts on the first pose.
   function testStart(replay: boolean, ceremony: boolean, windup: boolean) {
-    if (ceremony) return playback.now() + (replay ? 12400 : 6200);
-    const at = windup ? motionTime(0) : 1.05;
-    return playback.now() - (at * 1000) / (replay ? 0.5 : 1);
+    const testFrom = ceremony ? -6.2 : windup ? motionTime(0) : 1.05;
+    return { testFrom, start: playback.now() - (testFrom * 1000) / (replay ? 0.5 : 1) };
   }
   const [testSide, setTestSide] = useState(1);
   const [testing, setTesting] = useState(false);
+  const [showFence, setShowFence] = useState(false);
   const [lastTest, setLastTest] = useState<Clip>();
   const [search, setSearch] = useState<'idle' | 'pending' | 'miss'>('idle');
   const [reports, setReports] = useState<
@@ -625,7 +625,7 @@ export default function UndergroundBaseball() {
               mode.current || event.scenario?.startsWith('Third out')
                 ? program(event)
                 : undefined,
-            start: testStart(
+            ...testStart(
               replay,
               !!(mode.current && event.changed && !windup),
               windup,
@@ -725,7 +725,7 @@ export default function UndergroundBaseball() {
     );
   }
   useEffect(() => {
-    if (!clip || clip.change) return;
+    if (!clip || clip.change || clip.pausedAt !== undefined) return;
     const delay = (at: number) =>
       Math.max(0, clip.start + (at * 1000) / clipRate(clip) - playback.now()) /
       pace;
@@ -1230,6 +1230,11 @@ export default function UndergroundBaseball() {
               {testing && (
                 <>
                   <TestPlays
+                    key={park.id}
+                    showFence={showFence}
+                    setShowFence={setShowFence}
+                    weather={{ wind: settings.wind, temperature: settings.temperature, altitude: park.elevation ?? 0 }}
+                    batsLeft={matchup(clubs, { ...game, side: testSide }).batsLeft}
                     side={testSide}
                     changeSide={setTestSide}
                     disabled={busy || live || (!!clip && !clip.preview)}
@@ -1254,7 +1259,11 @@ export default function UndergroundBaseball() {
                         mode: 'preview',
                         settings: {
                           ...settings,
-                          seed: freshSeed(settings.seed),
+                          seed: query.lab ? settings.seed : freshSeed(settings.seed),
+                          ...(query.lab && {
+                            leadoff: game.sides.map(s => s.order[s.current]),
+                            starters: game.sides.map(s => s.pitcher),
+                          }),
                         },
                         query,
                         previous: lastTest && pitchKey(lastTest.event),
@@ -1277,7 +1286,7 @@ export default function UndergroundBaseball() {
                             : undefined,
                         replay,
                         windupCamera: windup && pitcherSide,
-                        start: testStart(
+                        ...testStart(
                           replay,
                           !!(mode.current && event.changed && !windup),
                           windup,
@@ -1298,6 +1307,7 @@ export default function UndergroundBaseball() {
               )}
               <div className="sim-game-scene grid items-start gap-3 lg:grid-cols-[2.05fr_1fr]">
                 <PitchScene
+                  showFence={testing && showFence && (!clip || !!clip.preview)}
                   auto={live}
                   now={playback.now}
                   pace={pace}
@@ -1313,6 +1323,14 @@ export default function UndergroundBaseball() {
                   clubs={clubs}
                   venue={venue}
                   clip={clip}
+                  seekTest={(seconds) => {
+                    if (!clip?.preview || clip.change) return;
+                    if (seconds !== undefined) setClip({ ...clip, pausedAt: seconds });
+                    else if (clip.pausedAt !== undefined) {
+                      const start = playback.now() - clip.pausedAt * 1000 / clipRate(clip);
+                      setClip({ ...clip, start, pausedAt: undefined });
+                    }
+                  }}
                   disabled={busy || live}
                   skip={skipClip}
                   replay={() => {

@@ -10,6 +10,9 @@ const yankees = {
 };
 
 export function uniformKit(team: Team): RangersKit | undefined {
+  if (team.code === 'VIK') return {
+    cap: '#24123f', jersey: '#361c61', pants: '#fff6da', ink: '#fff6da', edge: '#24123f', outline: '#ffc65a',
+  };
   const id = team.uniform;
   if (team.code === 'NYY' && (id === 'nyy-home' || id === 'nyy-road')) return yankees[id];
   return rangersKit(team);

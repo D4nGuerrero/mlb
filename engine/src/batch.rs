@@ -146,5 +146,8 @@ pub fn batch(league: &League, cfg: &Settings, games: u32, season: bool, offset: 
             report.observe(options.teams, game);
         }
     }
+    if season {
+        report.teams.truncate(league.schedule.iter().flatten().max().map_or(0, |i| i + 1));
+    }
     report
 }

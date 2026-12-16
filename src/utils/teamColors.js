@@ -1,4 +1,5 @@
 export const MLB_TEAM_COLORS = {
+  9901: { primary: '#361C61', secondary: '#FFC65A', accents: ['#FFF6DA', '#19102E'] },
   108: { primary: '#BA0021', secondary: '#003263', accents: ['#862633', '#C4CED4', '#FFFFFF'] },
   109: { primary: '#A71930', secondary: '#E3D4AD', accents: ['#30CED8', '#000000', '#FFFFFF'] },
   110: { primary: '#DF4601', secondary: '#000000', accents: ['#FFFFFF'] },
