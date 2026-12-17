@@ -36,6 +36,21 @@ export default defineConfig({
   base,
   plugins: [
     react(),
+    {
+      name: 'android-launch-icon',
+      apply: 'build',
+      async buildStart() {
+        // Match Baseball Sim's 350/512 artwork ratio and the web splash color.
+        const { default: sharp } = await import('sharp')
+        const source = await sharp('public/icons/icon-512.png')
+          .resize(350, 350)
+          .extend({ top: 81, bottom: 81, left: 81, right: 81, background: '#0f172a' })
+          .flatten({ background: '#0f172a' })
+          .png()
+          .toBuffer()
+        this.emitFile({ type: 'asset', fileName: 'icons/launch-maskable.png', source })
+      },
+    },
     // GitHub Pages serves this file at the requested URL on a cold deep link.
     {
       name: 'pages-route-fallback',
@@ -74,7 +89,7 @@ export default defineConfig({
             purpose: 'any',
           },
           {
-            src: 'icons/maskable_icon.png',
+            src: 'icons/launch-maskable.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
