@@ -9,6 +9,7 @@ import {
   ChevronRight,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext.jsx';
+import { useDevMode } from '../hooks/useDevMode';
 import { THEME_COLOR_LABELS } from '../theme/theme.js';
 
 function Section({ title, isDark, children }) {
@@ -77,6 +78,7 @@ export default function Settings() {
     hideTopBar,
     setHideTopBar,
   } = useTheme();
+  const { devMode, setDevMode } = useDevMode();
 
   return (
     <div className="mx-auto max-w-lg px-3 py-6 sm:px-6 sm:py-8">
@@ -180,6 +182,29 @@ export default function Settings() {
         </Section>
 
         <Section title="Developer" isDark={isDark}>
+          <label
+            className={[
+              'flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5',
+              isDark
+                ? 'border-slate-700/80 bg-slate-950/40'
+                : 'border-slate-200 bg-slate-50',
+            ].join(' ')}
+          >
+            <input
+              type="checkbox"
+              className="h-4 w-4 flex-shrink-0 rounded border-slate-500 accent-[var(--accent-500-hex,#3b82f6)]"
+              checked={devMode}
+              onChange={(e) => setDevMode(e.target.checked)}
+            />
+            <span className="min-w-0">
+              <span className={`block text-sm font-medium ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                Dev mode
+              </span>
+              <span className="block text-[11px] text-slate-500">
+                Show playId in At Bat Details
+              </span>
+            </span>
+          </label>
           <Link
             to="/debug"
             className={[

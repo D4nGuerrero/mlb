@@ -12,6 +12,21 @@ import {
   OutsIndicator,
   getPlayDetailSituation,
 } from '../../../components/LiveGameIndicators';
+import { useDevMode } from '../../../hooks/useDevMode';
+
+function resolveAtBatPlayId(play) {
+  if (!play) return null;
+  if (play.playId) return play.playId;
+  if (play.playEndEvent?.playId) return play.playEndEvent.playId;
+  if (play.resultPlayGuid) return play.resultPlayGuid;
+
+  const events = play.playEvents ?? [];
+  const lastPitchIndex = (play.pitchIndex ?? []).at(-1);
+  const terminal =
+    events.find((event) => event?.index === lastPitchIndex && event?.playId) ||
+    [...events].reverse().find((event) => event?.isPitch && event?.playId);
+  return terminal?.playId ?? null;
+}
 
 function formatPlayerShortName(name = '') {
   const parts = String(name).trim().split(/\s+/).filter(Boolean);
@@ -72,6 +87,7 @@ export default function PlayDetailSheet({
   highlightedPitchKey = null,
   highlightedPitchNumber = null,
 }) {
+  const { devMode } = useDevMode();
   const pitchRowRefs = useRef({});
   useEffect(() => {
     if (!selectedPlay || !highlightedPitchKey) return;
@@ -113,6 +129,7 @@ export default function PlayDetailSheet({
   const batSide = play.matchup?.batSide?.code || 'R';
   const batterIsAway = play.about?.halfInning === 'top';
   const batterTeamId = batterIsAway ? away.id : home.id;
+  const atBatPlayId = devMode ? resolveAtBatPlayId(play) : null;
 
 
   return (
@@ -130,6 +147,11 @@ export default function PlayDetailSheet({
       <div className="sticky top-0 z-20 flex items-center justify-between gap-3 bg-[#101827]/95 backdrop-blur px-4 sm:px-5 pt-3 pb-3 border-b border-slate-700/40">
         <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-sm font-bold text-slate-100 tracking-wide">At Bat Details</span>
+          {devMode && (
+            <span className="rounded bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-amber-300">
+              Dev
+            </span>
+          )}
           <span className="text-slate-700">/</span>
           <span className="text-xs font-bold text-slate-400 font-mono">{inningStr}</span>
           <span className="text-slate-700">/</span>
@@ -155,6 +177,11 @@ export default function PlayDetailSheet({
             <p className="mt-3 text-base font-bold leading-snug text-slate-100">
               {play.result?.description}
             </p>
+            {devMode && (
+              <p className="mt-2 break-all font-mono text-[11px] leading-snug text-amber-300/90 select-all">
+                playId {atBatPlayId || '—'}
+              </p>
+            )}
           </div>
 
           <PlayDetailStatcastStrip hitData={hitData} />
@@ -336,6 +363,14 @@ export default function PlayDetailSheet({
                         {mph && type && <span className="text-white/80"> </span>}
                         {type && <span className="font-normal text-white/90">{type}</span>}
                       </div>
+                      {devMode && (
+                        <div
+                          className="mt-0.5 break-all font-mono text-[10px] leading-snug text-amber-300/80 select-all"
+                          title={pitch.playId || undefined}
+                        >
+                          playId {pitch.playId || '—'}
+                        </div>
+                      )}
                       {(spinRate || breakIn) && (
                         <div className="flex gap-3 mt-1 text-[10px]">
                           {/* {spinRate && (
