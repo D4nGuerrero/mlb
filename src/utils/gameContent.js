@@ -1,4 +1,5 @@
 import { getMLBBroadcastUrls } from './sportyClips.js';
+import { POSTSEASON_GAME_TYPES } from './postseason';
 
 
 /** Pick a playback URL by name, with sensible fallbacks. */
@@ -356,7 +357,8 @@ export function buildSportyClipFallbackMap(summaryItems, gameData, gamePk) {
     const playId = playIdForSummaryItem(item);
     const broadcasts = playId ? getMLBBroadcastUrls(playId, resolvedGamePk) : null;
     const homeUrls = clipList(broadcasts?.HOME);
-    const awayUrls = clipList(broadcasts?.AWAY);
+    // Postseason has no reliable away feed, so play the home file without a switch.
+    const awayUrls = POSTSEASON_GAME_TYPES.has(gameData?.game?.type) ? [] : clipList(broadcasts?.AWAY);
     if (!homeUrls.length && !awayUrls.length) continue;
 
     const lastName = lastNameForVideoSearch(item.batterName);
@@ -398,6 +400,8 @@ export function buildSportyClipFallbackMap(summaryItems, gameData, gamePk) {
 export function attachBroadcastAngles(highlightByItemKey, summaryItems, gameData, gamePk) {
   const season = Number(gameData?.game?.season);
   if (!Number.isFinite(season) || season < 2019) return highlightByItemKey;
+  // Postseason games have no home/away camera files, so don't offer the switch.
+  if (POSTSEASON_GAME_TYPES.has(gameData?.game?.type)) return highlightByItemKey;
 
   const resolvedGamePk = gamePk ?? gameData?.game?.pk ?? gameData?.gamePk ?? null;
   if (!resolvedGamePk) return highlightByItemKey;

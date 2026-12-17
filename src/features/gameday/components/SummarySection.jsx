@@ -384,13 +384,27 @@ function CastIcon() {
 
 function promptVideoCast(videoEl) {
   if (!videoEl) return;
-  if (videoEl.remote?.prompt) {
-    videoEl.remote.prompt().catch(() => {
-      videoEl.webkitShowPlaybackTargetPicker?.();
-    });
+  const remote = videoEl.remote;
+  if (!remote?.prompt) {
+    videoEl.webkitShowPlaybackTargetPicker?.();
     return;
   }
-  videoEl.webkitShowPlaybackTargetPicker?.();
+  // Remote playback stays disabled so Chrome doesn't paint its own cast button
+  // over the video; the menu's Cast row is the only entry point.
+  const hideNativeCast = () => {
+    videoEl.disableRemotePlayback = true;
+  };
+  videoEl.disableRemotePlayback = false;
+  remote.prompt().then(() => {
+    if (remote.state === 'connected') {
+      remote.addEventListener('disconnect', hideNativeCast, { once: true });
+      return;
+    }
+    hideNativeCast();
+  }).catch(() => {
+    hideNativeCast();
+    videoEl.webkitShowPlaybackTargetPicker?.();
+  });
 }
 
 function VideoShareMenu({ video, className = 'relative', buttonClassName, angles = null, sheet = false, mediaRef = null }) {
@@ -664,6 +678,7 @@ function HighlightVideoControls({
   broadcast = null,
 }) {
   const [paused, setPaused] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [muted, setMuted] = useState(false);
@@ -692,21 +707,47 @@ function HighlightVideoControls({
       setDuration(Number.isFinite(el.duration) ? el.duration : 0);
       sync();
     };
+    const onPlay = () => {
+      sync();
+      // Show the spinner only when the first frames aren't buffered yet.
+      if (el.readyState < 3) setLoading(true);
+    };
+    const onPlaying = () => {
+      sync();
+      setLoading(false);
+    };
+    const onWaiting = () => {
+      if (!el.paused) setLoading(true);
+    };
+    const onPause = () => {
+      sync();
+      setLoading(false);
+    };
+    const onEnded = () => {
+      sync();
+      setLoading(false);
+    };
+    const onError = () => setLoading(false);
 
+    setLoading(false);
     sync();
-    el.addEventListener('play', sync);
-    el.addEventListener('playing', sync);
-    el.addEventListener('pause', sync);
-    el.addEventListener('ended', sync);
+    el.addEventListener('play', onPlay);
+    el.addEventListener('playing', onPlaying);
+    el.addEventListener('waiting', onWaiting);
+    el.addEventListener('pause', onPause);
+    el.addEventListener('ended', onEnded);
+    el.addEventListener('error', onError);
     el.addEventListener('timeupdate', onTime);
     el.addEventListener('loadedmetadata', onMeta);
     el.addEventListener('durationchange', onMeta);
     el.addEventListener('volumechange', sync);
     return () => {
-      el.removeEventListener('play', sync);
-      el.removeEventListener('playing', sync);
-      el.removeEventListener('pause', sync);
-      el.removeEventListener('ended', sync);
+      el.removeEventListener('play', onPlay);
+      el.removeEventListener('playing', onPlaying);
+      el.removeEventListener('waiting', onWaiting);
+      el.removeEventListener('pause', onPause);
+      el.removeEventListener('ended', onEnded);
+      el.removeEventListener('error', onError);
       el.removeEventListener('timeupdate', onTime);
       el.removeEventListener('loadedmetadata', onMeta);
       el.removeEventListener('durationchange', onMeta);
@@ -811,7 +852,7 @@ function HighlightVideoControls({
     bumpActivity();
   }, [videoRef, bumpActivity]);
 
-  const visible = forceVisible || (coarsePointer ? revealed : (hovering || (paused && hasPlayed)));
+  const visible = forceVisible || loading || (coarsePointer ? revealed : (hovering || (paused && hasPlayed)));
   const progress = duration > 0 ? Math.min(currentTime, duration) : 0;
 
   useEffect(() => {
@@ -861,8 +902,18 @@ function HighlightVideoControls({
             </div>
           </div>
           <div className="gameday-highlight-mobile-center">
-            <button type="button" className="gameday-highlight-mobile-play is-interactive" onClick={togglePlay} aria-label={paused ? 'Play' : 'Pause'}>
-              <i className={`fa-solid ${paused ? 'fa-play' : 'fa-pause'}`} aria-hidden />
+            <button
+              type="button"
+              className={`gameday-highlight-mobile-play is-interactive${loading ? ' is-loading' : ''}`}
+              onClick={togglePlay}
+              aria-label={loading ? 'Loading video' : paused ? 'Play' : 'Pause'}
+              aria-busy={loading || undefined}
+            >
+              {loading ? (
+                <span className="gameday-highlight-spinner" aria-hidden />
+              ) : (
+                <i className={`fa-solid ${paused ? 'fa-play' : 'fa-pause'}`} aria-hidden />
+              )}
             </button>
           </div>
           <div className="gameday-highlight-mobile-bottom">
@@ -919,8 +970,18 @@ function HighlightVideoControls({
     >
       {seek}
       <div className="gameday-highlight-controls-row">
-        <button type="button" className="gameday-highlight-ctrl-btn" onClick={togglePlay} aria-label={paused ? 'Play' : 'Pause'}>
-          <i className={`fa-solid ${paused ? 'fa-play' : 'fa-pause'}`} aria-hidden />
+        <button
+          type="button"
+          className={`gameday-highlight-ctrl-btn${loading ? ' is-loading' : ''}`}
+          onClick={togglePlay}
+          aria-label={loading ? 'Loading video' : paused ? 'Play' : 'Pause'}
+          aria-busy={loading || undefined}
+        >
+          {loading ? (
+            <span className="gameday-highlight-spinner" aria-hidden />
+          ) : (
+            <i className={`fa-solid ${paused ? 'fa-play' : 'fa-pause'}`} aria-hidden />
+          )}
         </button>
         <span className="gameday-highlight-time tabular-nums">
           {formatVideoTime(currentTime)}
@@ -987,6 +1048,7 @@ function ClipStill({ src }) {
       src={src}
       muted
       playsInline
+      disableRemotePlayback
       preload="metadata"
       tabIndex={-1}
       aria-hidden
@@ -1444,8 +1506,11 @@ export function ScoringPlayVideo({ video, isExpanded, onToggle }) {
     onSelect: selectAngle,
   } : null;
 
+  const hasHomeBroadcast = broadcastSources(broadcasts, 'HOME').length > 0;
+  const hasAwayBroadcast = broadcastSources(broadcasts, 'AWAY').length > 0;
+  const canSwitchBroadcast = Boolean(broadcasts) && hasHomeBroadcast && hasAwayBroadcast;
   const renderBroadcastToggle = (fade) => (
-    broadcasts && !angleMenu ? (
+    canSwitchBroadcast && !angleMenu ? (
       <div className={`${fade ? 'gameday-highlight-broadcast ' : ''}absolute top-2 left-2 z-20`}>
         <BroadcastToggle
           value={activeBroadcast}
@@ -1500,6 +1565,7 @@ export function ScoringPlayVideo({ video, isExpanded, onToggle }) {
         key={`${video.id ?? src}-${activeBroadcast}-${sourceIndex}-${menuAngle ?? 'highlight'}`}
         ref={videoRef}
         playsInline
+        disableRemotePlayback
         poster={video.thumbnail}
         className={
           showOverlayFs
@@ -1529,7 +1595,7 @@ export function ScoringPlayVideo({ video, isExpanded, onToggle }) {
         onVisibilityChange={handleControlsVisibility}
         controlsApiRef={controlsApiRef}
         broadcast={
-          !angleMenu && broadcasts
+          !angleMenu && canSwitchBroadcast
             ? { value: activeBroadcast, failed: failedBroadcasts, onChange: selectBroadcast }
             : angleMenu
               ? { value: menuAngle, failed: failedBroadcasts, onChange: selectAngle }

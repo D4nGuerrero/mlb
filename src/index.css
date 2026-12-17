@@ -1870,6 +1870,10 @@ html[data-hide-top-bar="true"] .sticky-under-nav {
   opacity: 1;
 }
 
+.gameday-highlight-mobile-chrome .is-interactive {
+  pointer-events: none;
+}
+
 .gameday-highlight-mobile-chrome.is-visible .is-interactive {
   pointer-events: auto;
 }
@@ -1888,8 +1892,10 @@ html[data-hide-top-bar="true"] .sticky-under-nav {
 }
 
 .gameday-highlight-mobile-center {
+  position: absolute;
+  inset: 0;
   justify-content: center;
-  gap: clamp(0.45rem, 4cqw, 1.25rem);
+  pointer-events: none;
 }
 
 .gameday-highlight-mobile-bottom {
@@ -1975,6 +1981,12 @@ html[data-hide-top-bar="true"] .sticky-under-nav {
   color: #0f172a;
   font-size: 24px;
   box-shadow: none;
+}
+
+.gameday-highlight-fs-shell .gameday-highlight-mobile-play {
+  width: clamp(76px, 12cqw, 104px);
+  height: clamp(76px, 12cqw, 104px);
+  font-size: clamp(32px, 5.2cqw, 46px);
 }
 
 .gameday-highlight-mobile-angle {
@@ -2086,7 +2098,47 @@ html[data-hide-top-bar="true"] .sticky-under-nav {
 }
 
 .gameday-highlight-mobile-play .fa-play {
-  margin-left: 0.15rem;
+  margin-left: 0.12em;
+}
+
+.gameday-highlight-spinner {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border-radius: 999px;
+  background: conic-gradient(from 90deg, transparent 0deg, currentColor 330deg);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 0.17em), #000 calc(100% - 0.15em));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 0.17em), #000 calc(100% - 0.15em));
+  animation: gameday-highlight-spin 700ms linear infinite;
+}
+
+.gameday-highlight-mobile-play .gameday-highlight-spinner {
+  width: 0.85em;
+  height: 0.85em;
+}
+
+.gameday-highlight-mobile-play.is-loading {
+  animation: gameday-highlight-play-pulse 1.25s ease-out infinite;
+}
+
+.gameday-highlight-ctrl-btn.is-loading {
+  color: #fff;
+  animation: gameday-highlight-btn-glow 1.1s ease-in-out infinite;
+}
+
+@keyframes gameday-highlight-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes gameday-highlight-play-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.55); }
+  75% { box-shadow: 0 0 0 0.75rem rgba(255, 255, 255, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); }
+}
+
+@keyframes gameday-highlight-btn-glow {
+  0%, 100% { background: rgba(15, 23, 42, 0.45); border-color: rgba(255, 255, 255, 0.14); }
+  50% { background: rgba(30, 41, 59, 0.85); border-color: rgba(255, 255, 255, 0.4); }
 }
 
 .gameday-highlight-controls-row {
