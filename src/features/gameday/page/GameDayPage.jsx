@@ -23,6 +23,8 @@ import {
   buildHighlightMap,
   buildMiLBHighlightMap,
   buildYoutubeHighlightFallbackMap,
+  buildSportyClipFallbackMap,
+  attachBroadcastAngles,
 } from '../../../utils/gameContent';
 import { TabBar, SegmentedControl, Modal } from '../../../components/ui';
 import GamePreviewView from '../../../components/GamePreviewView';
@@ -3464,11 +3466,13 @@ function GamePageContent({ gamePk, navigate, location }) {
   const summaryItemGroups = groupSummaryByInning(summaryItems, ORDINALS);
   const highlightVideos = parseGameHighlightVideos(gameContent);
   const youtubeHighlightFallbackByItemKey = buildYoutubeHighlightFallbackMap(allSummaryItems, gd);
-  const highlightByItemKey = {
+  const sportyClipFallbackByItemKey = buildSportyClipFallbackMap(allSummaryItems, gd, gamePk);
+  const highlightByItemKey = attachBroadcastAngles({
     ...youtubeHighlightFallbackByItemKey,
+    ...sportyClipFallbackByItemKey,
     ...buildHighlightMap(allSummaryItems, highlightVideos),
     ...milbHighlightByItemKey,
-  };
+  }, allSummaryItems, gd, gamePk);
   const scoringVideoIds = new Set(
     allSummaryItems
       .filter((item) => item.isScoring)

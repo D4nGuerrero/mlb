@@ -1,3 +1,6 @@
+import { getMLBBroadcastUrls } from './sportyClips.js';
+
+
 /** Pick a playback URL by name, with sensible fallbacks. */
 export function pickPlayback(playbacks, preferredNames) {
   const names = Array.isArray(preferredNames) ? preferredNames : [preferredNames];
@@ -324,6 +327,106 @@ export function buildYoutubeHighlightFallbackMap(summaryItems, gameData) {
   }
 
   return map;
+}
+
+/**
+ * Play ID MLB uses to attach a clip to this summary row.
+ * Action rows use that event's playId. At-bats use the terminal pitch.
+ */
+export function playIdForSummaryItem(item) {
+  return preferredPlayIds(item)[0] ?? null;
+}
+
+function clipList(value) {
+  if (Array.isArray(value)) return value.filter(Boolean);
+  return value ? [value] : [];
+}
+
+/** Direct broadcast MP4s for older scoring plays that otherwise get a YouTube search. */
+export function buildSportyClipFallbackMap(summaryItems, gameData, gamePk) {
+  if (!isLegacyYoutubeFallbackSeason(gameData)) return {};
+
+  const date = formatYoutubeFallbackDate(gameData);
+  const resolvedGamePk = gamePk ?? gameData?.game?.pk ?? gameData?.gamePk ?? null;
+  const map = {};
+
+  for (const item of summaryItems ?? []) {
+    if (!item?.isScoring || !item?.key) continue;
+
+    const playId = playIdForSummaryItem(item);
+    const broadcasts = playId ? getMLBBroadcastUrls(playId, resolvedGamePk) : null;
+    const homeUrls = clipList(broadcasts?.HOME);
+    const awayUrls = clipList(broadcasts?.AWAY);
+    if (!homeUrls.length && !awayUrls.length) continue;
+
+    const lastName = lastNameForVideoSearch(item.batterName);
+    const query = date && lastName ? `${date} ${lastName}` : null;
+    const mp4Url = homeUrls[0] || awayUrls[0];
+
+    map[item.key] = {
+      id: `sporty-clip-${item.key}`,
+      provider: 'MLB',
+      source: 'sporty-clips',
+      isSportyClip: true,
+      headline: item.description || 'Scoring play',
+      description: item.description,
+      mp4Url,
+      broadcasts: {
+        ...(homeUrls.length ? { HOME: homeUrls } : {}),
+        ...(awayUrls.length ? { AWAY: awayUrls } : {}),
+      },
+      preferredBroadcast: homeUrls.length ? 'HOME' : 'AWAY',
+      playId,
+      shareUrl: playId
+        ? `https://baseballsavant.mlb.com/sporty-videos?playId=${encodeURIComponent(playId)}`
+        : mp4Url,
+      youtubeFallbackUrl: query
+        ? `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`
+        : null,
+      playerIds: item.batterId ? [Number(item.batterId)].filter(Boolean) : [],
+      taxonomies: ['sporty-clip'],
+    };
+  }
+
+  return map;
+}
+
+/**
+ * Optional home/away camera files for modern highlights.
+ * The published MLB clip stays the default; these are only offered from the video menu.
+ */
+export function attachBroadcastAngles(highlightByItemKey, summaryItems, gameData, gamePk) {
+  const season = Number(gameData?.game?.season);
+  if (!Number.isFinite(season) || season < 2019) return highlightByItemKey;
+
+  const resolvedGamePk = gamePk ?? gameData?.game?.pk ?? gameData?.gamePk ?? null;
+  if (!resolvedGamePk) return highlightByItemKey;
+
+  const next = { ...highlightByItemKey };
+  for (const item of summaryItems ?? []) {
+    const video = next[item?.key];
+    if (!video || video.isSportyClip || video.isExternal || video.provider === 'MiLB.com') continue;
+
+    const playId = playIdForSummaryItem(item);
+    if (!playId) continue;
+
+    const urls = getMLBBroadcastUrls(playId, resolvedGamePk);
+    const homeUrls = clipList(urls?.HOME);
+    const awayUrls = clipList(urls?.AWAY);
+    if (!homeUrls.length && !awayUrls.length) continue;
+
+    next[item.key] = {
+      ...video,
+      angleMenu: true,
+      angles: {
+        ...(homeUrls.length ? { HOME: homeUrls } : {}),
+        ...(awayUrls.length ? { AWAY: awayUrls } : {}),
+      },
+      playId,
+    };
+  }
+
+  return next;
 }
 
 /** Copy text with Clipboard API, falling back to execCommand for mobile browsers. */
@@ -954,6 +1057,20 @@ function playEventFromActionItem(item) {
   return item?.play?.playEvents?.[eventIdx] ?? null;
 }
 
+function preferredPlayIds(item) {
+  if (item?.kind === 'action') {
+    const playId = playEventFromActionItem(item)?.playId;
+    return playId ? [playId] : [];
+  }
+
+  const play = item?.play;
+  return [
+    terminalPitchEvent(play)?.playId,
+    play?.playEndEvent?.playId,
+    play?.resultPlayGuid,
+  ].filter(Boolean);
+}
+
 function terminalPitchEvent(play) {
   const events = play?.playEvents ?? [];
   const pitchIndexes = play?.pitchIndex ?? [];
@@ -978,20 +1095,8 @@ function findOfficialVideoForItem(item, videoByPlayId) {
   // Action rows (steals, wild pitches, runner placed) only own a clip when
   // that action event's playId matches. Falling through to the parent at-bat's
   // terminal pitch steals the at-bat highlight — official Summary does not.
-  if (item?.kind === 'action') {
-    const actionEvent = playEventFromActionItem(item);
-    return actionEvent?.playId ? (videoByPlayId.get(actionEvent.playId) ?? null) : null;
-  }
-
-  const play = item?.play;
-  const preferredIds = [
-    terminalPitchEvent(play)?.playId,
-    play?.playEndEvent?.playId,
-    play?.resultPlayGuid,
-  ].filter(Boolean);
-
-  for (const id of preferredIds) {
-    const video = videoByPlayId.get(id);
+  for (const playId of preferredPlayIds(item)) {
+    const video = videoByPlayId.get(playId);
     if (video) return video;
   }
 

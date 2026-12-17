@@ -30,6 +30,22 @@ const mlbDataGraphProxy = {
     secure: true,
     rewrite: () => '/graphql',
   },
+  // Broadcast MP4s reject requests whose Referer is not MLB. The dev server
+  // fetches them with an allowed Referer so the gameday player can stream them.
+  '/mlb-fastball-clips': {
+    target: 'https://fastball-clips.mlb.com',
+    changeOrigin: true,
+    secure: true,
+    headers: { Referer: 'https://www.mlb.com/' },
+    rewrite: (path) => path.replace(/^\/mlb-fastball-clips/, ''),
+  },
+  '/mlb-sporty-clips': {
+    target: 'https://sporty-clips.mlb.com',
+    changeOrigin: true,
+    secure: true,
+    headers: { Referer: 'https://baseballsavant.mlb.com/' },
+    rewrite: (path) => path.replace(/^\/mlb-sporty-clips/, ''),
+  },
 }
 
 export default defineConfig({

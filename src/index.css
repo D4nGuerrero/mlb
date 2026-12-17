@@ -1780,6 +1780,11 @@ html[data-hide-top-bar="true"] .sticky-under-nav {
   border-radius: 0 !important;
 }
 
+.gameday-highlight-player,
+.gameday-highlight-fs-shell {
+  container-type: inline-size;
+}
+
 .gameday-highlight-player {
   isolation: isolate;
 }
@@ -1805,12 +1810,283 @@ html[data-hide-top-bar="true"] .sticky-under-nav {
     transform 160ms ease;
 }
 
-.gameday-highlight-controls.is-visible,
-.gameday-highlight-player:hover .gameday-highlight-controls,
-.gameday-highlight-fs-shell:hover .gameday-highlight-controls {
+.gameday-highlight-controls.is-visible {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gameday-highlight-player:hover .gameday-highlight-controls,
+  .gameday-highlight-fs-shell:hover .gameday-highlight-controls {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+}
+
+.gameday-highlight-broadcast {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.gameday-highlight-player.is-controls-visible .gameday-highlight-broadcast,
+.gameday-highlight-fs-shell.is-controls-visible .gameday-highlight-broadcast {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .gameday-highlight-player:hover .gameday-highlight-broadcast,
+  .gameday-highlight-fs-shell:hover .gameday-highlight-broadcast {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+.gameday-highlight-controls--mobile {
+  inset: 0;
+  padding: 0.55rem 0.65rem 0.45rem;
+  background: transparent;
+  opacity: 1;
+  transform: none;
+  pointer-events: none;
+}
+
+.gameday-highlight-mobile-chrome {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0.5rem 0.6rem 0.4rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.gameday-highlight-mobile-chrome.is-visible {
+  opacity: 1;
+}
+
+.gameday-highlight-mobile-chrome.is-visible .is-interactive {
+  pointer-events: auto;
+}
+
+.gameday-highlight-mobile-top,
+.gameday-highlight-mobile-center,
+.gameday-highlight-mobile-bottom-actions,
+.gameday-highlight-mobile-seek {
+  display: flex;
+  align-items: center;
+}
+
+.gameday-highlight-mobile-top,
+.gameday-highlight-mobile-center {
+  justify-content: space-between;
+}
+
+.gameday-highlight-mobile-center {
+  justify-content: center;
+  gap: clamp(0.45rem, 4cqw, 1.25rem);
+}
+
+.gameday-highlight-mobile-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  margin-top: auto;
+}
+
+.gameday-highlight-mobile-bottom-actions {
+  justify-content: flex-end;
+  gap: clamp(0.25rem, 1.8cqw, 0.55rem);
+}
+
+.gameday-highlight-mobile-meta {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 0;
+  margin-bottom: -0.15rem;
+}
+
+.gameday-highlight-mobile-seek {
+  width: 100%;
+}
+
+.gameday-highlight-mobile-seek .gameday-highlight-seek {
+  display: block;
+  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.gameday-highlight-mobile-menu,
+.gameday-highlight-mobile-glyph,
+.gameday-highlight-mobile-skip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  padding: 0;
+}
+
+.gameday-highlight-mobile-menu {
+  width: 44px;
+  height: 44px;
+  font-size: 16px;
+}
+
+.gameday-highlight-mobile-glyph {
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+}
+
+.gameday-highlight-mobile-skip {
+  width: 44px;
+  height: 44px;
+}
+
+.gameday-highlight-mobile-skip svg {
+  width: 34px;
+  height: 34px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+}
+
+.gameday-highlight-mobile-play {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  border: 0;
+  background: #fff;
+  color: #0f172a;
+  font-size: 24px;
+  box-shadow: none;
+}
+
+.gameday-highlight-mobile-angle {
+  min-height: 28px;
+  padding-inline: 0.7rem;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.gameday-highlight-controls--mobile .gameday-highlight-time {
+  font-size: 12px;
+}
+
+.gameday-highlight-mobile-seek .gameday-highlight-seek {
+  height: 16px;
+  margin: 0;
+}
+
+.gameday-highlight-mobile-seek .gameday-highlight-seek::-webkit-slider-runnable-track {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.gameday-highlight-mobile-seek .gameday-highlight-seek::-webkit-slider-thumb {
+  width: 10px;
+  height: 10px;
+  margin-top: -3.5px;
+  box-shadow: none;
+}
+
+.gameday-highlight-mobile-seek .gameday-highlight-seek::-moz-range-track {
+  height: 3px;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.gameday-highlight-skip-cue {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 42%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  color: #fff;
+  animation: gameday-skip-cue 650ms ease forwards;
+}
+
+.gameday-highlight-skip-cue.is-back {
+  left: 0;
+  background: radial-gradient(circle at 30% 50%, rgba(255, 255, 255, 0.16), transparent 68%);
+}
+
+.gameday-highlight-skip-cue.is-forward {
+  right: 0;
+  background: radial-gradient(circle at 70% 50%, rgba(255, 255, 255, 0.16), transparent 68%);
+}
+
+.gameday-highlight-skip-cue svg {
+  width: 46px;
+  height: 46px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 3;
+}
+
+@keyframes gameday-skip-cue {
+  0% { opacity: 0; }
+  18% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.gameday-highlight-mobile-seek .gameday-highlight-seek::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+}
+
+.gameday-highlight-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: flex-end;
+}
+
+.gameday-highlight-sheet-backdrop {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.gameday-highlight-sheet-panel {
+  position: relative;
+  width: 100%;
+  max-height: 70%;
+  overflow: auto;
+  border-radius: 1rem 1rem 0 0;
+  background: #0f172a;
+  padding: 0.35rem 0 calc(0.8rem + env(safe-area-inset-bottom));
+}
+
+.gameday-highlight-sheet-grabber {
+  width: 2.25rem;
+  height: 0.25rem;
+  margin: 0.35rem auto 0.45rem;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.7);
+}
+
+.gameday-highlight-mobile-play .fa-play {
+  margin-left: 0.15rem;
 }
 
 .gameday-highlight-controls-row {

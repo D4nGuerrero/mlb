@@ -70,6 +70,16 @@ function restoreScrollY(y) {
   window.setTimeout(restore, 80);
 }
 
+/** Phones and tablets: a tap shows or hides controls. A mouse click plays and pauses. */
+function isCoarsePointer() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+  } catch {
+    return false;
+  }
+}
+
 /** Prefer landscape lock only on phone-sized / coarse-pointer viewports. */
 function shouldLockLandscapeOnFullscreen() {
   if (typeof window === 'undefined') return false;
@@ -319,9 +329,71 @@ function formatVideoTime(seconds) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-const VIDEO_CONTROLS_AUTO_HIDE_MS = 1000;
+const VIDEO_CONTROLS_AUTO_HIDE_MS = 2500;
 
-function VideoShareMenu({ video, className = 'relative', buttonClassName }) {
+function VideoSheetMenu({ buttonClassName, rows }) {
+  const [open, setOpen] = useState(false);
+  const buttonRef = useRef(null);
+  const close = () => setOpen(false);
+  const sheetRoot = typeof document === 'undefined'
+    ? null
+    : (document.fullscreenElement
+      || buttonRef.current?.closest('.gameday-highlight-fs-shell, .gameday-highlight-player')
+      || document.body);
+  const sheet = open && sheetRoot
+    ? createPortal(
+      <div className="gameday-highlight-sheet" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="gameday-highlight-sheet-backdrop" aria-label="Close video options" onClick={close} />
+        <div className="gameday-highlight-sheet-panel" role="menu">
+          <div className="gameday-highlight-sheet-grabber" aria-hidden />
+          {rows(close)}
+        </div>
+      </div>,
+      sheetRoot,
+    )
+    : null;
+
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={buttonClassName}
+        aria-label="Video options"
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(true);
+        }}
+      >
+        <i className="fa-solid fa-ellipsis text-base" aria-hidden />
+      </button>
+      {sheet}
+    </>
+  );
+}
+
+function CastIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" className="h-4 w-4 shrink-0">
+      <path fill="currentColor" d="M1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z" />
+      <path fill="currentColor" d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2z" />
+    </svg>
+  );
+}
+
+function promptVideoCast(videoEl) {
+  if (!videoEl) return;
+  if (videoEl.remote?.prompt) {
+    videoEl.remote.prompt().catch(() => {
+      videoEl.webkitShowPlaybackTargetPicker?.();
+    });
+    return;
+  }
+  videoEl.webkitShowPlaybackTargetPicker?.();
+}
+
+function VideoShareMenu({ video, className = 'relative', buttonClassName, angles = null, sheet = false, mediaRef = null }) {
   const videoUrl = getHighlightVideoUrl(video);
   const pageUrl = getHighlightShareUrl(video);
   const canNativeShare = typeof navigator !== 'undefined' && Boolean(navigator.share);
@@ -370,11 +442,81 @@ function VideoShareMenu({ video, className = 'relative', buttonClassName }) {
     }
   };
 
-  if (!videoUrl && !pageUrl && !canNativeShare) return null;
+  if (!videoUrl && !pageUrl && !canNativeShare && !angles) return null;
 
   const btnClass =
     buttonClassName ||
     'gameday-highlight-ctrl-btn';
+
+  const closeAnd = (close, action) => (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    close?.();
+    action?.();
+  };
+
+  const menuRows = (close) => (
+    <>
+      {angles && (
+        <>
+          {[
+            { value: null, label: 'Highlight' },
+            ...(angles.compact ? [] : [
+              { value: 'HOME', label: 'Home' },
+              { value: 'AWAY', label: 'Away' },
+            ]),
+          ].map((option) => {
+            const active = angles.active === option.value;
+            const unavailable = option.value && angles.failed?.has(option.value);
+            return (
+              <button
+                key={option.label}
+                type="button"
+                onClick={closeAnd(close, () => angles.onSelect(option.value))}
+                className={`w-full text-left px-4 py-3 text-sm flex items-center gap-2 text-slate-200 ${unavailable && !active ? 'line-through opacity-60' : ''}`}
+              >
+                <i className={`fa-solid ${active ? 'fa-check' : 'fa-video'} text-xs w-4 text-center`} aria-hidden />
+                {option.label}
+              </button>
+            );
+          })}
+          <div className="my-1 border-t border-slate-800" />
+        </>
+      )}
+      <button type="button" onClick={(e) => { e.preventDefault(); e.stopPropagation(); promptVideoCast(mediaRef?.current); close?.(); }} className="w-full text-left px-4 py-3 text-sm flex items-center gap-2 text-slate-200">
+        <CastIcon />
+        Cast
+      </button>
+      {canNativeShare && (
+        <button type="button" onClick={closeAnd(close, () => shareHighlightVideo(video))} className="w-full text-left px-4 py-3 text-sm flex items-center gap-2 text-slate-200">
+          <i className="fa-solid fa-share-nodes text-xs w-4 text-center" aria-hidden />
+          Share...
+        </button>
+      )}
+      {videoUrl && (
+        <button type="button" onClick={closeAnd(close, () => copyHighlightLink(video))} className="w-full text-left px-4 py-3 text-sm flex items-center gap-2 text-slate-200">
+          <i className="fa-solid fa-link text-xs w-4 text-center" aria-hidden />
+          Copy link
+        </button>
+      )}
+      {videoUrl && (
+        <button type="button" onClick={(e) => handleDownload(e, close)} className="w-full text-left px-4 py-3 text-sm flex items-center gap-2 text-slate-200">
+          <i className="fa-solid fa-download text-xs w-4 text-center" aria-hidden />
+          Download video
+        </button>
+      )}
+      {pageUrl && (
+        <a href={pageUrl} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="block px-4 py-3 text-sm flex items-center gap-2 text-slate-200">
+          <i className="fa-solid fa-arrow-up-right-from-square text-xs w-4 text-center" aria-hidden />
+          Open on {video?.provider || 'MLB.com'}
+        </a>
+      )}
+    </>
+  );
+
+  if (sheet) {
+    return <VideoSheetMenu buttonClassName={btnClass} rows={menuRows} />;
+  }
 
   return (
     <Menu as="div" className={className}>
@@ -392,6 +534,60 @@ function VideoShareMenu({ video, className = 'relative', buttonClassName }) {
         transition
         className="z-[2147483646] mt-1 min-w-[10.5rem] rounded-xl bg-slate-900 border border-slate-700 py-1 shadow-xl focus:outline-none transition duration-100 ease-out data-[closed]:scale-95 data-[closed]:opacity-0"
       >
+        {angles && (
+          <>
+            {[
+              { value: null, label: 'Highlight' },
+              ...(angles.compact ? [] : [
+                { value: 'HOME', label: 'Home' },
+                { value: 'AWAY', label: 'Away' },
+              ]),
+            ].map((option) => {
+              const active = angles.active === option.value;
+              const unavailable = option.value && angles.failed?.has(option.value);
+              return (
+                <MenuItem key={option.label}>
+                  {({ focus, close }) => (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        close?.();
+                        angles.onSelect(option.value);
+                      }}
+                      className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 ${focus ? 'bg-slate-800 text-white' : 'text-slate-300'} ${unavailable && !active ? 'line-through opacity-60' : ''}`}
+                    >
+                      <i
+                        className={`fa-solid ${active ? 'fa-check' : 'fa-video'} text-xs w-4 text-center`}
+                        aria-hidden
+                      />
+                      {option.label}
+                    </button>
+                  )}
+                </MenuItem>
+              );
+            })}
+            <div className="my-1 border-t border-slate-800" />
+          </>
+        )}
+        <MenuItem>
+          {({ focus, close }) => (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                promptVideoCast(mediaRef?.current);
+                close?.();
+              }}
+              className={`w-full text-left px-3 py-2 text-sm flex items-center gap-2 ${focus ? 'bg-slate-800 text-white' : 'text-slate-300'}`}
+            >
+              <CastIcon />
+              Cast
+            </button>
+          )}
+        </MenuItem>
         {canNativeShare && (
           <MenuItem>
             {({ focus, close }) => (
@@ -458,9 +654,14 @@ function VideoShareMenu({ video, className = 'relative', buttonClassName }) {
 function HighlightVideoControls({
   video,
   videoRef,
+  mediaSrc,
   isFullscreen,
   onToggleFullscreen,
   forceVisible = false,
+  angles = null,
+  onVisibilityChange,
+  controlsApiRef,
+  broadcast = null,
 }) {
   const [paused, setPaused] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
@@ -468,7 +669,11 @@ function HighlightVideoControls({
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [hovering, setHovering] = useState(false);
+  const [revealed, setRevealed] = useState(false);
+  const [hasPlayed, setHasPlayed] = useState(false);
+  const hasPlayedRef = useRef(false);
   const hideTimerRef = useRef(null);
+  const coarsePointer = isCoarsePointer();
 
   useEffect(() => {
     const el = videoRef.current;
@@ -490,6 +695,7 @@ function HighlightVideoControls({
 
     sync();
     el.addEventListener('play', sync);
+    el.addEventListener('playing', sync);
     el.addEventListener('pause', sync);
     el.addEventListener('ended', sync);
     el.addEventListener('timeupdate', onTime);
@@ -498,6 +704,7 @@ function HighlightVideoControls({
     el.addEventListener('volumechange', sync);
     return () => {
       el.removeEventListener('play', sync);
+      el.removeEventListener('playing', sync);
       el.removeEventListener('pause', sync);
       el.removeEventListener('ended', sync);
       el.removeEventListener('timeupdate', onTime);
@@ -505,7 +712,7 @@ function HighlightVideoControls({
       el.removeEventListener('durationchange', onMeta);
       el.removeEventListener('volumechange', sync);
     };
-  }, [videoRef, isFullscreen]);
+  }, [videoRef, mediaSrc, isFullscreen]);
 
   useEffect(() => () => {
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
@@ -514,28 +721,52 @@ function HighlightVideoControls({
   useEffect(() => {
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     if (paused) {
+      if (!hasPlayedRef.current) return undefined;
       setHovering(true);
+      setRevealed(true);
       return undefined;
     }
 
-    setHovering(true);
-    hideTimerRef.current = window.setTimeout(
-      () => setHovering(false),
-      VIDEO_CONTROLS_AUTO_HIDE_MS
-    );
-    return () => {
-      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
-    };
+    hasPlayedRef.current = true;
+    setHasPlayed(true);
+    setHovering(false);
+    setRevealed(false);
+    return undefined;
   }, [paused]);
+
+  const toggleControls = useCallback(() => {
+    setRevealed((open) => {
+      const next = !open;
+      if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
+      if (next && !paused) {
+        hideTimerRef.current = window.setTimeout(
+          () => setRevealed(false),
+          VIDEO_CONTROLS_AUTO_HIDE_MS
+        );
+      }
+      return next;
+    });
+  }, [paused]);
+
+  useEffect(() => {
+    if (!controlsApiRef) return undefined;
+    controlsApiRef.current = { toggle: toggleControls };
+    return () => {
+      if (controlsApiRef.current?.toggle === toggleControls) {
+        controlsApiRef.current = null;
+      }
+    };
+  }, [controlsApiRef, toggleControls]);
 
   const bumpActivity = useCallback(() => {
     setHovering(true);
+    setRevealed(true);
     if (hideTimerRef.current) window.clearTimeout(hideTimerRef.current);
     if (paused) return;
-    hideTimerRef.current = window.setTimeout(
-      () => setHovering(false),
-      VIDEO_CONTROLS_AUTO_HIDE_MS
-    );
+    hideTimerRef.current = window.setTimeout(() => {
+      setHovering(false);
+      if (isCoarsePointer()) setRevealed(false);
+    }, VIDEO_CONTROLS_AUTO_HIDE_MS);
   }, [paused]);
 
   const togglePlay = useCallback((e) => {
@@ -580,8 +811,93 @@ function HighlightVideoControls({
     bumpActivity();
   }, [videoRef, bumpActivity]);
 
-  const visible = forceVisible || hovering || paused;
+  const visible = forceVisible || (coarsePointer ? revealed : (hovering || (paused && hasPlayed)));
   const progress = duration > 0 ? Math.min(currentTime, duration) : 0;
+
+  useEffect(() => {
+    onVisibilityChange?.(visible);
+  }, [visible, onVisibilityChange]);
+
+  const seek = (
+    <input
+      type="range"
+      className="gameday-highlight-seek"
+      min={0}
+      max={duration > 0 ? duration : 0}
+      step={0.05}
+      value={progress}
+      onChange={onSeek}
+      aria-label="Seek"
+    />
+  );
+
+  if (coarsePointer) {
+    return (
+      <div
+        className="gameday-highlight-controls gameday-highlight-controls--mobile"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
+      >
+        <div className={`gameday-highlight-mobile-chrome ${visible ? 'is-visible' : ''}`}>
+          <div className="gameday-highlight-mobile-top">
+            <div className="is-interactive">
+              {broadcast && (
+                <BroadcastToggle
+                  touch
+                  value={broadcast.value}
+                  failed={broadcast.failed}
+                  onChange={broadcast.onChange}
+                />
+              )}
+            </div>
+            <div className="is-interactive">
+              <VideoShareMenu
+                video={video}
+                mediaRef={videoRef}
+                angles={angles ? { ...angles, compact: true } : null}
+                buttonClassName="gameday-highlight-mobile-menu"
+                sheet={isFullscreen}
+              />
+            </div>
+          </div>
+          <div className="gameday-highlight-mobile-center">
+            <button type="button" className="gameday-highlight-mobile-play is-interactive" onClick={togglePlay} aria-label={paused ? 'Play' : 'Pause'}>
+              <i className={`fa-solid ${paused ? 'fa-play' : 'fa-pause'}`} aria-hidden />
+            </button>
+          </div>
+          <div className="gameday-highlight-mobile-bottom">
+            <div className="gameday-highlight-mobile-meta is-interactive">
+              <span className="gameday-highlight-time tabular-nums">
+                {formatVideoTime(currentTime)}
+                <span className="text-white/55"> / {formatVideoTime(duration)}</span>
+              </span>
+              <div className="gameday-highlight-mobile-bottom-actions">
+                <button
+                  type="button"
+                  className="gameday-highlight-mobile-glyph is-interactive"
+                  onClick={toggleMute}
+                  aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
+                >
+                  <i className={`fa-solid ${muted || volume === 0 ? 'fa-volume-xmark' : 'fa-volume-high'}`} aria-hidden />
+                </button>
+                <button
+                  type="button"
+                  className="gameday-highlight-mobile-glyph is-interactive"
+                  onClick={onToggleFullscreen}
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                >
+                  <i className={`fa-solid ${isFullscreen ? 'fa-compress' : 'fa-expand'}`} aria-hidden />
+                </button>
+              </div>
+            </div>
+            <div className="gameday-highlight-mobile-seek is-interactive">
+              {seek}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -601,16 +917,7 @@ function HighlightVideoControls({
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <input
-        type="range"
-        className="gameday-highlight-seek"
-        min={0}
-        max={duration > 0 ? duration : 0}
-        step={0.05}
-        value={progress}
-        onChange={onSeek}
-        aria-label="Seek"
-      />
+      {seek}
       <div className="gameday-highlight-controls-row">
         <button type="button" className="gameday-highlight-ctrl-btn" onClick={togglePlay} aria-label={paused ? 'Play' : 'Pause'}>
           <i className={`fa-solid ${paused ? 'fa-play' : 'fa-pause'}`} aria-hidden />
@@ -636,7 +943,7 @@ function HighlightVideoControls({
           onChange={onVolume}
           aria-label="Volume"
         />
-        <VideoShareMenu video={video} />
+        <VideoShareMenu video={video} mediaRef={videoRef} angles={angles} />
         <button
           type="button"
           className="gameday-highlight-ctrl-btn"
@@ -651,17 +958,265 @@ function HighlightVideoControls({
   );
 }
 
+function SkipBackIcon() {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <polyline points="9.57 15.41 12.17 24.05 20.81 21.44" strokeLinecap="round" />
+      <path d="M26.93,41.41V23a.09.09,0,0,0-.16-.07s-2.58,3.69-4.17,4.78" strokeLinecap="round" />
+      <rect x="32.19" y="22.52" width="11.41" height="18.89" rx="5.7" />
+      <path d="M12.14,23.94a21.91,21.91,0,1,1-.91,13.25" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SkipForwardIcon() {
+  return (
+    <svg viewBox="0 0 64 64" aria-hidden="true">
+      <path d="M23.93,41.41V23a.09.09,0,0,0-.16-.07s-2.58,3.69-4.17,4.78" strokeLinecap="round" />
+      <rect x="29.19" y="22.52" width="11.41" height="18.89" rx="5.7" />
+      <polyline points="54.43 15.41 51.83 24.05 43.19 21.44" strokeLinecap="round" />
+      <path d="M51.86,23.94a21.91,21.91,0,1,0,.91,13.25" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ClipStill({ src }) {
+  return (
+    <video
+      key={src}
+      src={src}
+      muted
+      playsInline
+      preload="metadata"
+      tabIndex={-1}
+      aria-hidden
+      className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+      onLoadedMetadata={(event) => {
+        const el = event.currentTarget;
+        if (el.currentTime < 0.4) {
+          try {
+            el.currentTime = 0.6;
+          } catch {
+            // Some browsers reject a seek until more of the file arrives.
+          }
+        }
+      }}
+    />
+  );
+}
+
+function broadcastSources(broadcasts, type) {
+  const value = broadcasts?.[type];
+  if (Array.isArray(value)) return value.filter(Boolean);
+  return value ? [value] : [];
+}
+
+function BroadcastToggle({ value, failed, onChange, touch = false }) {
+  return (
+    <div
+      className={[
+        'flex items-center gap-0.5 rounded-full p-0.5',
+        touch ? 'bg-black/55 backdrop-blur' : 'border border-white/20 bg-black/60 backdrop-blur',
+      ].join(' ')}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {[
+        { value: 'HOME', label: 'Home' },
+        { value: 'AWAY', label: 'Away' },
+      ].map((option) => {
+        const active = value === option.value;
+        const unavailable = failed?.has(option.value);
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={active}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onChange(option.value);
+            }}
+            className={[
+              touch
+                ? 'gameday-highlight-mobile-angle rounded-full font-black uppercase'
+                : 'rounded-full px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.14em]',
+              active ? 'bg-white text-slate-950' : 'text-white/80 hover:text-white',
+              unavailable && !active ? 'line-through opacity-60' : '',
+            ].join(' ')}
+          >
+            {option.label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function VideoFallbackCard({ video, href, title, message, iconClass, corner = null }) {
+  const body = (
+    <>
+      <span className="flex h-14 w-14 items-center justify-center rounded-full bg-red-600 text-white shadow-lg shadow-red-950/40 transition-transform group-hover:scale-105">
+        <i className={`${iconClass} text-2xl`} aria-hidden />
+      </span>
+      <span className="text-sm font-black uppercase tracking-[0.22em] text-red-100">
+        {title}
+      </span>
+      <span className="max-w-xs text-xs leading-snug text-slate-300">
+        {message}
+      </span>
+    </>
+  );
+  const className = 'group flex aspect-video flex-col items-center justify-center gap-3 bg-gradient-to-br from-slate-900 via-slate-950 to-red-950/50 px-5 text-center transition-colors hover:from-slate-800 hover:to-red-900/60';
+
+  return (
+    <div className="mt-3 max-w-md" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+      <div className="relative rounded-xl overflow-hidden border border-slate-700/60 bg-slate-950">
+        {corner}
+        <div className="absolute top-2 right-2 z-20">
+          <VideoShareMenu
+            video={video}
+            buttonClassName="w-8 h-8 rounded-full bg-black/55 hover:bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center text-white transition-colors"
+          />
+        </div>
+        {href ? (
+          <a
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={className}
+            aria-label={video?.headline || title}
+          >
+            {body}
+          </a>
+        ) : (
+          <div className={className} role="status">
+            {body}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function ScoringPlayVideo({ video, isExpanded, onToggle }) {
   const videoRef = useRef(null);
   const overlayRootRef = useRef(null);
   const playOnExpandRef = useRef(false);
   const resumeRef = useRef(null);
   const clickTimerRef = useRef(null);
+  const controlsApiRef = useRef(null);
+  const lastTapRef = useRef(0);
+  const skipCueTimerRef = useRef(null);
+  const [skipCue, setSkipCue] = useState(null);
   const fullscreenScrollYRef = useRef(0);
   const wasOverlayFullscreenRef = useRef(false);
+  const failedBroadcastsRef = useRef(new Set());
+  const sourceIndexRef = useRef(0);
   const [overlayFs, setOverlayFs] = useState(false);
-  const src = video?.mp4Url || video?.hlsUrl;
+  const [broadcast, setBroadcast] = useState(video?.preferredBroadcast || 'HOME');
+  const [sourceIndex, setSourceIndex] = useState(0);
+  const [failedBroadcasts, setFailedBroadcasts] = useState(() => new Set());
+  const [clipExhausted, setClipExhausted] = useState(false);
+  const [menuAngle, setMenuAngle] = useState(null);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const angleMenu = Boolean(video?.angleMenu && video?.angles);
+  const broadcasts = video?.broadcasts?.HOME || video?.broadcasts?.AWAY ? video.broadcasts : null;
+  const activeBroadcast = broadcastSources(broadcasts, broadcast).length
+    ? broadcast
+    : (broadcastSources(broadcasts, 'HOME').length ? 'HOME' : 'AWAY');
+  const activeSources = broadcastSources(broadcasts, activeBroadcast);
+  const menuSources = menuAngle ? broadcastSources(video?.angles, menuAngle) : [];
+  const usingMenuAngle = angleMenu && Boolean(menuAngle) && menuSources.length > 0;
+  const src = usingMenuAngle
+    ? (menuSources[sourceIndex] || menuSources[0])
+    : (activeSources[sourceIndex] || activeSources[0] || (!broadcasts ? (video?.mp4Url || video?.hlsUrl) : null));
+  const playbackVideo = (broadcasts || usingMenuAngle) ? { ...video, mp4Url: src } : video;
   const externalUrl = !src ? getHighlightShareUrl(video) : null;
+
+  useEffect(() => {
+    const initial = video?.preferredBroadcast || 'HOME';
+    failedBroadcastsRef.current = new Set();
+    sourceIndexRef.current = 0;
+    setBroadcast(initial);
+    setSourceIndex(0);
+    setFailedBroadcasts(new Set());
+    setClipExhausted(false);
+    setMenuAngle(null);
+  }, [video?.id, video?.preferredBroadcast]);
+
+  const handleControlsVisibility = useCallback((next) => {
+    setControlsVisible(next);
+  }, []);
+
+  const selectAngle = useCallback((next) => {
+    if (next && !broadcastSources(video?.angles, next).length) return;
+    if (next === menuAngle) return;
+    const nextFailed = new Set(failedBroadcastsRef.current);
+    if (next) nextFailed.delete(next);
+    failedBroadcastsRef.current = nextFailed;
+    setFailedBroadcasts(nextFailed);
+    sourceIndexRef.current = 0;
+    setSourceIndex(0);
+    setMenuAngle(next);
+    playOnExpandRef.current = true;
+  }, [menuAngle, video?.angles]);
+
+  const selectBroadcast = useCallback((next) => {
+    if (!broadcastSources(broadcasts, next).length || next === activeBroadcast) return;
+    const nextFailed = new Set(failedBroadcastsRef.current);
+    nextFailed.delete(next);
+    failedBroadcastsRef.current = nextFailed;
+    sourceIndexRef.current = 0;
+    setFailedBroadcasts(nextFailed);
+    setSourceIndex(0);
+    setClipExhausted(false);
+    playOnExpandRef.current = true;
+    setBroadcast(next);
+  }, [activeBroadcast, broadcasts]);
+
+  const handleSourceError = useCallback((event) => {
+    if (event?.currentTarget && videoRef.current && event.currentTarget !== videoRef.current) return;
+    if (usingMenuAngle) {
+      const nextIndex = sourceIndexRef.current + 1;
+      if (nextIndex < menuSources.length) {
+        sourceIndexRef.current = nextIndex;
+        playOnExpandRef.current = true;
+        setSourceIndex(nextIndex);
+        return;
+      }
+      const nextFailed = new Set(failedBroadcastsRef.current);
+      nextFailed.add(menuAngle);
+      failedBroadcastsRef.current = nextFailed;
+      setFailedBroadcasts(nextFailed);
+      sourceIndexRef.current = 0;
+      setSourceIndex(0);
+      setMenuAngle(null);
+      playOnExpandRef.current = true;
+      return;
+    }
+    if (!broadcasts) return;
+    const sources = broadcastSources(broadcasts, activeBroadcast);
+    const nextIndex = sourceIndexRef.current + 1;
+    if (nextIndex < sources.length) {
+      sourceIndexRef.current = nextIndex;
+      playOnExpandRef.current = true;
+      setSourceIndex(nextIndex);
+      return;
+    }
+    const nextFailed = new Set(failedBroadcastsRef.current);
+    nextFailed.add(activeBroadcast);
+    failedBroadcastsRef.current = nextFailed;
+    setFailedBroadcasts(nextFailed);
+    const other = activeBroadcast === 'HOME' ? 'AWAY' : 'HOME';
+    if (broadcastSources(broadcasts, other).length && !nextFailed.has(other)) {
+      sourceIndexRef.current = 0;
+      playOnExpandRef.current = true;
+      setSourceIndex(0);
+      setBroadcast(other);
+      return;
+    }
+    setClipExhausted(true);
+  }, [activeBroadcast, broadcasts, usingMenuAngle, menuAngle, menuSources.length]);
 
   const capturePlayback = useCallback(() => {
     const el = videoRef.current;
@@ -698,7 +1253,7 @@ export function ScoringPlayVideo({ video, isExpanded, onToggle }) {
       el.play().catch(() => {});
       playOnExpandRef.current = false;
     }
-  }, [isExpanded]);
+  }, [isExpanded, activeBroadcast, src]);
 
   // If the scoring-play row collapses, drop fullscreen state (render-time adjust).
   if (!isExpanded && overlayFs) {
@@ -827,19 +1382,48 @@ export function ScoringPlayVideo({ video, isExpanded, onToggle }) {
     else el.pause();
   }, []);
 
+  const showSkipCue = useCallback((direction) => {
+    setSkipCue(direction);
+    if (skipCueTimerRef.current) window.clearTimeout(skipCueTimerRef.current);
+    skipCueTimerRef.current = window.setTimeout(() => setSkipCue(null), 650);
+  }, []);
+
+  const skipPlayback = useCallback((delta) => {
+    const el = videoRef.current;
+    if (!el) return;
+    const limit = Number.isFinite(el.duration) ? el.duration : Number.POSITIVE_INFINITY;
+    el.currentTime = Math.min(Math.max(0, (el.currentTime || 0) + delta), limit);
+  }, []);
+
   const handleVideoClick = useCallback((e) => {
     e?.stopPropagation?.();
+    if (isCoarsePointer()) {
+      const now = Date.now();
+      const rect = e.currentTarget.getBoundingClientRect();
+      const x = e.clientX ?? 0;
+      if (now - lastTapRef.current < 280) {
+        lastTapRef.current = 0;
+        const back = x < rect.left + rect.width / 2;
+        skipPlayback(back ? -10 : 10);
+        showSkipCue(back ? 'back' : 'forward');
+        return;
+      }
+      lastTapRef.current = now;
+      controlsApiRef.current?.toggle?.();
+      return;
+    }
     // Delay single-click play/pause so double-click can take fullscreen instead.
     if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
     clickTimerRef.current = window.setTimeout(() => {
       clickTimerRef.current = null;
       togglePlayFromVideo();
     }, 200);
-  }, [togglePlayFromVideo]);
+  }, [togglePlayFromVideo, skipPlayback, showSkipCue]);
 
   const handleVideoDoubleClick = useCallback((e) => {
     e?.preventDefault?.();
     e?.stopPropagation?.();
+    if (isCoarsePointer()) return;
     if (clickTimerRef.current) {
       window.clearTimeout(clickTimerRef.current);
       clickTimerRef.current = null;
@@ -849,53 +1433,71 @@ export function ScoringPlayVideo({ video, isExpanded, onToggle }) {
 
   useEffect(() => () => {
     if (clickTimerRef.current) window.clearTimeout(clickTimerRef.current);
+    if (skipCueTimerRef.current) window.clearTimeout(skipCueTimerRef.current);
   }, []);
 
-  if (!video?.thumbnail && !src && !externalUrl) return null;
+  if (!video?.thumbnail && !src && !externalUrl && !video?.youtubeFallbackUrl) return null;
+
+  const angleControl = angleMenu ? {
+    active: menuAngle,
+    failed: failedBroadcasts,
+    onSelect: selectAngle,
+  } : null;
+
+  const renderBroadcastToggle = (fade) => (
+    broadcasts && !angleMenu ? (
+      <div className={`${fade ? 'gameday-highlight-broadcast ' : ''}absolute top-2 left-2 z-20`}>
+        <BroadcastToggle
+          value={activeBroadcast}
+          failed={failedBroadcasts}
+          onChange={selectBroadcast}
+        />
+      </div>
+    ) : null
+  );
+
+  if (clipExhausted && broadcasts) {
+    return (
+      <VideoFallbackCard
+        video={playbackVideo}
+        href={video.youtubeFallbackUrl || null}
+        title={video.youtubeFallbackUrl ? 'YouTube fallback' : 'Clip unavailable'}
+        message={
+          video.youtubeFallbackUrl
+            ? 'Home and away broadcasts were unavailable. Search YouTube for this scoring play.'
+            : 'Home and away broadcasts were not available for this play.'
+        }
+        iconClass={video.youtubeFallbackUrl ? 'fa-brands fa-youtube' : 'fa-solid fa-film'}
+        corner={renderBroadcastToggle(false)}
+      />
+    );
+  }
 
   if (externalUrl) {
     return (
-      <div className="mt-3 max-w-md" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-        <div className="relative rounded-xl overflow-hidden border border-slate-700/60 bg-slate-950">
-          <div className="absolute top-2 right-2 z-20">
-            <VideoShareMenu
-              video={video}
-              buttonClassName="w-8 h-8 rounded-full bg-black/55 hover:bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center text-white transition-colors"
-            />
-          </div>
-          <a
-            href={externalUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group flex aspect-video flex-col items-center justify-center gap-3 bg-gradient-to-br from-slate-900 via-slate-950 to-red-950/50 px-5 text-center transition-colors hover:from-slate-800 hover:to-red-900/60"
-            aria-label={video.headline || 'Open video fallback'}
-          >
-            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-red-600 text-white shadow-lg shadow-red-950/40 transition-transform group-hover:scale-105">
-              <i className="fa-brands fa-youtube text-2xl" aria-hidden />
-            </span>
-            <span className="text-sm font-black uppercase tracking-[0.22em] text-red-100">
-              YouTube fallback
-            </span>
-            <span className="max-w-xs text-xs leading-snug text-slate-300">
-              MLB archive video was not available. Search YouTube for this scoring play.
-            </span>
-          </a>
-        </div>
-      </div>
+      <VideoFallbackCard
+        video={video}
+        href={externalUrl}
+        title="YouTube fallback"
+        message="MLB archive video was not available. Search YouTube for this scoring play."
+        iconClass="fa-brands fa-youtube"
+      />
     );
   }
 
   const playerShell = (
     <div
       ref={showOverlayFs ? overlayRootRef : undefined}
-      className={
+      className={[
         showOverlayFs
           ? 'gameday-highlight-fs-shell'
-          : 'gameday-highlight-player relative w-full overflow-hidden rounded-xl bg-black'
-      }
+          : 'gameday-highlight-player relative w-full overflow-hidden rounded-xl bg-black',
+        controlsVisible ? 'is-controls-visible' : '',
+      ].join(' ')}
     >
+      {!isCoarsePointer() && renderBroadcastToggle(true)}
       <video
-        key={video.id ?? src}
+        key={`${video.id ?? src}-${activeBroadcast}-${sourceIndex}-${menuAngle ?? 'highlight'}`}
         ref={videoRef}
         playsInline
         poster={video.thumbnail}
@@ -905,17 +1507,34 @@ export function ScoringPlayVideo({ video, isExpanded, onToggle }) {
             : 'gameday-highlight-video w-full aspect-video bg-black'
         }
         src={src}
+        onError={handleSourceError}
         onClick={handleVideoClick}
         onDoubleClick={handleVideoDoubleClick}
       >
         <track kind="captions" />
       </video>
+      {skipCue && (
+        <span className={`gameday-highlight-skip-cue is-${skipCue}`} aria-hidden>
+          {skipCue === 'back' ? <SkipBackIcon /> : <SkipForwardIcon />}
+        </span>
+      )}
       <HighlightVideoControls
-        video={video}
+        video={playbackVideo}
         videoRef={videoRef}
+        mediaSrc={src}
         isFullscreen={showOverlayFs}
         onToggleFullscreen={toggleOverlayFullscreen}
         forceVisible={false}
+        angles={angleControl}
+        onVisibilityChange={handleControlsVisibility}
+        controlsApiRef={controlsApiRef}
+        broadcast={
+          !angleMenu && broadcasts
+            ? { value: activeBroadcast, failed: failedBroadcasts, onChange: selectBroadcast }
+            : angleMenu
+              ? { value: menuAngle, failed: failedBroadcasts, onChange: selectAngle }
+              : null
+        }
       />
     </div>
   );
@@ -954,25 +1573,21 @@ export function ScoringPlayVideo({ video, isExpanded, onToggle }) {
         </div>
       ) : (
         <div className="relative w-full aspect-video rounded-xl overflow-hidden border border-slate-700/60">
-          <div className="absolute top-2 right-2 z-20">
-            <VideoShareMenu
-              video={video}
-              buttonClassName="w-8 h-8 rounded-full bg-black/55 hover:bg-black/70 backdrop-blur border border-white/20 flex items-center justify-center text-white transition-colors"
-            />
-          </div>
           <button
             type="button"
             onClick={handleExpand}
             className="relative w-full h-full group"
             aria-label={video.headline ? `Play video: ${video.headline}` : 'Play highlight video'}
           >
-            {video.thumbnail && (
+            {video.thumbnail ? (
               <img src={video.thumbnail} alt="" className="w-full h-full object-cover" />
-            )}
-            <div className="absolute inset-0 bg-black/40 flex items-center justify-center transition-colors group-hover:bg-black/50">
-              <div className="w-12 h-12 rounded-full bg-white/20 backdrop-blur flex items-center justify-center border border-white/30">
-                <i className="fa-solid fa-play text-white text-lg ml-0.5" aria-hidden />
-              </div>
+            ) : src ? (
+              <ClipStill src={src} />
+            ) : null}
+            <div className="absolute inset-0 flex items-center justify-center">
+              <span className="gameday-highlight-mobile-play">
+                <i className="fa-solid fa-play" aria-hidden />
+              </span>
             </div>
           </button>
         </div>
