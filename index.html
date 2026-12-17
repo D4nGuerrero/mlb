@@ -133,8 +133,11 @@
 
       function alignAndroidIcon() {
         if (!standalone || !/Android/.test(navigator.userAgent)) return;
-        var inset = Math.max(0, Math.min(48, screen.height - innerHeight));
-        splash.style.setProperty('--status-offset', inset / 2 + 'px');
+        // Center against the display, allowing for the bottom gesture strip.
+        var bars = Math.max(0, screen.height - innerHeight);
+        var bottom = Math.min(bars / 2, 14);
+        splash.style.setProperty('--status-offset', (bars / 2 - bottom) + 'px');
+        ball.style.setProperty('--size', 'min(190px, 62vmin)');
       }
       alignAndroidIcon();
 
