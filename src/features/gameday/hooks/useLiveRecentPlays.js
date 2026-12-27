@@ -48,7 +48,13 @@ export function useLiveRecentPlays({ feed, ordinals, isLive, linescore }) {
   const liveRecentRows = liveRecentFeed.displayRows;
   const liveFirstPitch = liveRecentFeed.firstPitch;
   const knownPitchRowKeysRef = useRef(null);
-  const retainedAtBatPitchRowsRef = useRef({ atBatIndex: null, rows: new Map() });
+  const currentPitchRows = useMemo(() => liveRecentRows.filter((row) => row.kind === 'live_pitch'), [liveRecentRows]);
+  const [lastPitchRows, setLastPitchRows] = useState(currentPitchRows);
+  if (currentPitchRows.length && currentPitchRows !== lastPitchRows) setLastPitchRows(currentPitchRows);
+  const retained = useMemo(() => ({
+    atBatIndex: pitchAtBatIndexFromKey(lastPitchRows[0]?.key),
+    rows: new Map(lastPitchRows.map((row) => [row.key, row])),
+  }), [lastPitchRows]);
   const resumeRevealUntilRef = useRef(0);
   const pitchRevealFallbackTimerRef = useRef(null);
   const hiddenPitchFirstSeenRef = useRef(new Map());
@@ -73,16 +79,8 @@ export function useLiveRecentPlays({ feed, ordinals, isLive, linescore }) {
   }, []);
 
   useEffect(() => {
-    const currentPitchRows = liveRecentRows.filter((row) => row.kind === 'live_pitch');
     const pitchRowKeys = currentPitchRows.map((row) => row.key);
-    const currentPitchAtBatIndex = pitchAtBatIndexFromKey(currentPitchRows[0]?.key);
-    if (currentPitchRows.length) {
-      retainedAtBatPitchRowsRef.current = {
-        atBatIndex: currentPitchAtBatIndex,
-        rows: new Map(currentPitchRows.map((row) => [row.key, row])),
-      };
-    } else {
-      const retained = retainedAtBatPitchRowsRef.current;
+    if (!currentPitchRows.length) {
       if (
         retained.atBatIndex != null &&
         retained.rows.size &&
@@ -119,7 +117,7 @@ export function useLiveRecentPlays({ feed, ordinals, isLive, linescore }) {
       });
       return next;
     });
-  }, [liveRecentRows, revealPitchRows]);
+  }, [liveRecentRows, revealPitchRows, retained, currentPitchRows]);
 
   useEffect(() => {
     const resultRows = liveRecentRows.filter((row) => (
@@ -380,7 +378,6 @@ export function useLiveRecentPlays({ feed, ordinals, isLive, linescore }) {
 
   const visibleLiveRecentRows = useMemo(
     () => {
-      const currentPitchRows = liveRecentRows.filter((row) => row.kind === 'live_pitch');
       const currentPitchAtBatIndex = pitchAtBatIndexFromKey(currentPitchRows[0]?.key);
       const pitchAtBatIndexes = new Set(
         currentPitchRows
@@ -388,7 +385,6 @@ export function useLiveRecentPlays({ feed, ordinals, isLive, linescore }) {
           .filter((atBatIndex) => atBatIndex != null),
       );
       const currentRowKeySet = new Set(liveRecentRows.map((row) => row.key));
-      const retained = retainedAtBatPitchRowsRef.current;
 
       const rows = liveRecentRows.filter((row) => (
         (row.kind !== 'live_pitch' || revealedPitchRowKeys.has(row.key)) &&
@@ -421,7 +417,7 @@ export function useLiveRecentPlays({ feed, ordinals, isLive, linescore }) {
       });
       return rows;
     },
-    [liveRecentRows, revealedPitchRowKeys, revealedResultRowKeys],
+    [liveRecentRows, revealedPitchRowKeys, revealedResultRowKeys, retained, currentPitchRows],
   );
 
   const liveRecentGroups = useMemo(

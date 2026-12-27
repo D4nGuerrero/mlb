@@ -27,10 +27,6 @@ function readStoredValue(storageType, key, initialValue, parse) {
   }
 }
 
-function createAbortError() {
-  return new DOMException('The operation was aborted.', 'AbortError');
-}
-
 export function useStorageState(
   key,
   initialValue,
@@ -108,16 +104,4 @@ export function useLocalStorageState(key, initialValue, options = {}) {
 
 export function useSessionStorageState(key, initialValue, options = {}) {
   return useStorageState(key, initialValue, { ...options, storage: 'session' });
-}
-
-export function raceWithAbort(promise, signal) {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(createAbortError());
-
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => {
-      signal.addEventListener('abort', () => reject(createAbortError()), { once: true });
-    }),
-  ]);
 }

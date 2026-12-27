@@ -59,16 +59,24 @@ const parseInnings = (value) => {
   return outs / 3;
 };
 
-const seasonProgress = () => {
-  const now = new Date();
-  const year = Number(CURRENT_SEASON);
-  if (now.getFullYear() > year) return 1;
-  if (now.getFullYear() < year) return 0.15;
+export function seasonProgress(season, now = Date.now()) {
+  const start = Date.parse(season?.regularSeasonStartDate + 'T12:00:00Z');
+  const end = Date.parse(season?.regularSeasonEndDate + 'T12:00:00Z');
+  return end > start ? clamp((now - start) / (end - start), 0.15, 1) : null;
+}
 
-  const start = new Date(`${CURRENT_SEASON}-03-27T12:00:00`);
-  const end = new Date(`${CURRENT_SEASON}-09-28T12:00:00`);
-  return clamp((now - start) / (end - start), 0.15, 1);
-};
+export async function loadSeasonProgress(signal) {
+  try {
+    const data = await fetchJson(`https://statsapi.mlb.com/api/v1/seasons/${CURRENT_SEASON}?sportId=1`, {
+      signal, ttl: 3600000,
+      validate: (body) => String(body?.seasons?.[0]?.seasonId) === CURRENT_SEASON,
+    });
+    return seasonProgress(data.seasons[0]);
+  } catch {
+    signal.throwIfAborted();
+    return null;
+  }
+}
 
 const projectedFullSeason = (current, progress) => {
   const n = toNum(current) ?? 0;
@@ -78,16 +86,14 @@ const projectedFullSeason = (current, progress) => {
 const hitterPa = (stat) => toNum(stat?.plateAppearances) ?? toNum(stat?.atBats) ?? 0;
 const pitcherIp = (stat) => parseInnings(stat?.inningsPitched);
 
-const hitterRoleWeight = (prevYear, currYear) => {
-  const progress = seasonProgress();
+const hitterRoleWeight = (prevYear, currYear, progress) => {
   const prevPa = hitterPa(prevYear);
   const projectedPa = projectedFullSeason(hitterPa(currYear), progress);
   const rolePa = Math.max(prevPa, projectedPa);
   return clamp(Math.sqrt(rolePa / 520), 0.25, 1.15);
 };
 
-const pitcherRoleWeight = (prevYear, currYear) => {
-  const progress = seasonProgress();
+const pitcherRoleWeight = (prevYear, currYear, progress) => {
   const prevIp = pitcherIp(prevYear);
   const projectedIp = projectedFullSeason(pitcherIp(currYear), progress);
   const roleIp = Math.max(prevIp, projectedIp);
@@ -242,8 +248,8 @@ export function computePlayerImpactRating(player) {
     ? pitcherReliability(player.statsCurrent)
     : hitterReliability(player.statsCurrent);
   const roleWeight = isPitcher
-    ? pitcherRoleWeight(player.statsPrev, player.statsCurrent)
-    : hitterRoleWeight(player.statsPrev, player.statsCurrent);
+    ? pitcherRoleWeight(player.statsPrev, player.statsCurrent, player.progress)
+    : hitterRoleWeight(player.statsPrev, player.statsCurrent, player.progress);
   const currentValue = blendSmallSample(rawCurrentValue, prevValue, sampleReliability);
   const deltaScore = clamp((currentValue - prevValue) * roleWeight, -100, 100);
 
@@ -324,7 +330,7 @@ export async function enrichMoversWithDeltaScores(movers, signal) {
         const impact = computePlayerImpactRating(payload);
         return {
           ...payload,
-          limitedMetrics: !prevSab || !currSab || (mover.group === 'hitting' && (!prevCast || !currCast)),
+          limitedMetrics: mover.progress == null || !prevSab || !currSab || (mover.group === 'hitting' && (!prevCast || !currCast)),
           ...impact,
           legacyDeltaScore: computePlayerDeltaScore(payload),
           scoreTone: getScoreTone(impact.deltaScore),

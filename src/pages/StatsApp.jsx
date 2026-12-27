@@ -1,3 +1,4 @@
+import { MLB_LEAGUE_ID_BY_TEAM_ID } from '../utils/gameStatus.js';
 import { fetchPreviewPeople, PREVIEW_BATCH_SIZE } from '../utils/previewBatch';
 import { fetchStatsApiJson, requestErrorMessage } from '../lib/mlb/client';
 import { useWatchlist } from '../hooks/useWatchlist';
@@ -20,7 +21,7 @@ import TeamAbbrCell from '../components/TeamAbbrCell';
 import { restoreListScroll, saveListScroll } from '../utils/listScrollRestore';
 import {
   CURRENT_SEASON as impactYear, PREVIOUS_SEASON as previousYear,
-  enrichMoversWithDeltaScores,
+  enrichMoversWithDeltaScores, loadSeasonProgress,
   formatDeltaScore,
 } from '../utils/playerDeltaScore';
 import { useTheme } from '../context/ThemeContext.jsx';
@@ -33,7 +34,6 @@ const TEAM_OPTIONS = mlbTeams.map((t) => ({
   label: `${t.name} (${t.abbr})`,
 }));
 const MLB_TEAM_ID_SET = new Set(mlbTeams.map((t) => t.id));
-const AL_TEAM_IDS = new Set([108, 110, 111, 114, 116, 117, 118, 133, 136, 139, 140, 141, 142, 145, 147]);
 const MLB_SCOPE_LOGO = 'https://www.mlbstatic.com/team-logos/league-on-dark/1.svg';
 const AL_SCOPE_LOGO = 'https://www.mlbstatic.com/team-logos/team-cap-on-dark/159.svg';
 const NL_SCOPE_LOGO = 'https://www.mlbstatic.com/team-logos/team-cap-on-dark/160.svg';
@@ -61,8 +61,9 @@ function filterHotColdPlayers(players, scope) {
   return players.filter((split) => {
     const teamId = Number(split.team?.id);
     if (!teamId) return false;
-    if (scope === 'AL') return AL_TEAM_IDS.has(teamId);
-    if (scope === 'NL') return MLB_TEAM_ID_SET.has(teamId) && !AL_TEAM_IDS.has(teamId);
+    const league = Number(split.league?.id ?? split.team?.league?.id ?? MLB_LEAGUE_ID_BY_TEAM_ID[teamId]);
+    if (scope === 'AL') return league === 103;
+    if (scope === 'NL') return league === 104;
     return teamId === Number(scope);
   });
 }
@@ -112,7 +113,17 @@ function opsRowToneClass(ops) {
 function loadStatsReturnState(key) {
   try {
     const saved = JSON.parse(sessionStorage.getItem(STATS_APP_RETURN_KEY) ?? 'null');
-    return saved?.key === key ? saved : null;
+    if (saved?.key !== key) return null;
+    if (saved.impactYear !== impactYear) {
+      if (Number(impactYear) !== 2026 || saved.impactYear != null) {
+        return { ...saved, exodusResults: [], acquisitionResults: [], impactRankings: [] };
+      }
+      for (const row of [...(saved.exodusResults ?? []), ...(saved.acquisitionResults ?? [])]) {
+        row.previousTeams ??= row.teams2025 ?? [];
+        row.currentTeams ??= row.teams2026 ?? [];
+      }
+    }
+    return saved;
   } catch {
     return null;
   }
@@ -673,7 +684,7 @@ function MoverPlayerCard({ player, onPlayerClick }) {
 
             <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 text-xs sm:text-sm">
               <div className="flex items-center gap-2 min-w-0">
-                {player.teams2025.map((t, i) => (
+                {player.previousTeams.map((t, i) => (
                   <img
                     key={i}
                     src={t.logoDark}
@@ -682,7 +693,7 @@ function MoverPlayerCard({ player, onPlayerClick }) {
                     onError={(e) => (e.target.style.display = 'none')}
                   />
                 ))}
-                <span className="truncate text-slate-300 font-medium">{getTeamNames(player.teams2025)}</span>
+                <span className="truncate text-slate-300 font-medium">{getTeamNames(player.previousTeams)}</span>
               </div>
 
               <div className="hidden sm:flex w-7 h-7 rounded-full bg-slate-800 border border-white/5 items-center justify-center flex-shrink-0">
@@ -693,7 +704,7 @@ function MoverPlayerCard({ player, onPlayerClick }) {
               <div className="sm:hidden text-[10px] font-semibold uppercase tracking-wider text-slate-500">→</div>
 
               <div className="flex items-center gap-2 min-w-0">
-                {player.teams2026.map((t, i) => (
+                {player.currentTeams.map((t, i) => (
                   <img
                     key={i}
                     src={t.logoDark}
@@ -702,7 +713,7 @@ function MoverPlayerCard({ player, onPlayerClick }) {
                     onError={(e) => (e.target.style.display = 'none')}
                   />
                 ))}
-                <span className="truncate font-medium text-slate-200">{getTeamNames(player.teams2026)}</span>
+                <span className="truncate font-medium text-slate-200">{getTeamNames(player.currentTeams)}</span>
               </div>
             </div>
           </div>
@@ -825,7 +836,7 @@ export default function StatsApp() {
     () => buildHotColdLists(hotColdSourcePlayers, hotColdScope), [hotColdSourcePlayers, hotColdScope],
   );
   const [isHotColdLoading, setIsHotColdLoading] = useState(false);
-  const [shouldRestoreStatsScroll, setShouldRestoreStatsScroll] = useState(Boolean(initialReturnState?.restoreScroll));
+  const restorePending = useRef(Boolean(initialReturnState?.restoreScroll));
 
   const [impactRankings, setImpactRankings] = useState(() => restoredArray(initialReturnState?.impactRankings));
   const [isRankingLoading, setIsRankingLoading] = useState(false);
@@ -970,7 +981,7 @@ export default function StatsApp() {
       const data = await fetchStatsApiJson('/api/v1/stats', {
         query: {
           stats: 'byDateRange', group: 'hitting', sportIds: 1, playerPool: 'all',
-          limit: 5000, hydrate: 'person,team', ...range,
+          limit: 5000, hydrate: 'person,team(league)', ...range,
         },
         signal,
       });
@@ -1003,8 +1014,8 @@ export default function StatsApp() {
     fullName: person.fullName,
     playerId: person.id,
     photo: `https://img.mlbstatic.com/mlb-photos/image/upload/w_180,q_auto:best/v1/people/${person.id}/headshot/67/current`,
-    teams2025: prev.teams,
-    teams2026: current.teams,
+    previousTeams: prev.teams,
+    currentTeams: current.teams,
     statsPrev: prev.stat,
     statsCurrent: current.stat,
     group: current.group ?? prev.group,
@@ -1029,11 +1040,15 @@ export default function StatsApp() {
       .filter(Boolean);
 
   async function roster(id, year, signal) {
-    const response = await fetch(`https://statsapi.mlb.com/api/v1/teams/${id}/roster?season=${year}&rosterType=fullRoster&hydrate=person(stats(type=yearByYear))`, { signal });
+    const [response, progress] = await Promise.all([
+      fetch(`https://statsapi.mlb.com/api/v1/teams/${id}/roster?season=${year}&rosterType=fullRoster&hydrate=person(stats(type=yearByYear))`, { signal }),
+      loadSeasonProgress(signal),
+    ]);
     if (!response.ok) throw new Error('Roster unavailable');
     const data = await response.json();
     if (!Array.isArray(data.roster)) throw new Error('Missing roster');
-    return getTeamRosterMovers(data.roster, id, year === previousYear ? 'lost' : 'added');
+    return getTeamRosterMovers(data.roster, id, year === previousYear ? 'lost' : 'added')
+      .map((mover) => ({ ...mover, progress }));
   }
 
   const lost = rosterImpactView === 'exodus';
@@ -1139,7 +1154,7 @@ export default function StatsApp() {
   const handleStatsPlayerNavigate = (event) => {
     saveListScroll(STATS_APP_SCROLL_KEY);
     saveStatsReturnState({
-      key, submittedName, focusId: event?.currentTarget?.dataset?.result,
+      key, impactYear, submittedName, focusId: event?.currentTarget?.dataset?.result,
       searchResults: searchResults.map((row) => isSearchEnriching && !row.statsPreview
         ? { ...row, previewError: true } : row),
       previewMessage: isSearchEnriching ? 'interrupted' : error,
@@ -1165,19 +1180,19 @@ export default function StatsApp() {
   }, []);
 
   useEffect(() => {
-    if (!shouldRestoreStatsScroll || isHotColdLoading) return;
+    if (!restorePending.current || isHotColdLoading) return;
     if (activeTab === 'hotcold' && hotColdSourcePlayers.length === 0) return;
     if (initialReturnState?.focusId) {
       document.querySelector('[data-result="' + Number(initialReturnState.focusId) + '"]')?.focus({ preventScroll: true });
     }
     restoreListScroll(STATS_APP_SCROLL_KEY);
-    setShouldRestoreStatsScroll(false);
+    restorePending.current = false;
     try {
       sessionStorage.removeItem(STATS_APP_RETURN_KEY);
     } catch {
       /* ignore */
     }
-  }, [activeTab, hotColdSourcePlayers.length, isHotColdLoading, shouldRestoreStatsScroll, initialReturnState]);
+  }, [activeTab, hotColdSourcePlayers.length, isHotColdLoading, initialReturnState]);
 
   const impactProgressPercent = impactProgress.total
     ? Math.round((impactProgress.current / impactProgress.total) * 100)

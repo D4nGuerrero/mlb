@@ -96,7 +96,7 @@ export function sortFactRows(rows, sort, dir = 'desc') {
   const byName = (a, b) => a.team.name.localeCompare(b.team.name);
   const sign = dir === 'asc' ? -1 : 1;
   list.sort((a, b) => {
-    let cmp = 0;
+    let cmp;
     if (sort === 'titles') cmp = (b.titles - a.titles) || (b.wsApps - a.wsApps);
     else if (sort === 'ws') cmp = (b.wsApps - a.wsApps) || (b.titles - a.titles);
     else if (sort === 'cs' || sort === 'lcs') cmp = (b.lcsApps - a.lcsApps) || (b.wsApps - a.wsApps);

@@ -19,8 +19,7 @@ export const SPORTY_CLIP_CONFIG = {
 };
 
 function encodeBase64(value) {
-  if (typeof btoa === 'function') return btoa(value);
-  return Buffer.from(value, 'binary').toString('base64');
+  return btoa(value);
 }
 
 /**
@@ -85,9 +84,10 @@ export function getSportyPlaybackUrl(playId, videoType = SPORTY_CLIP_CONFIG.defa
  * video when the Referer is MLB, which the dev proxy supplies.
  */
 export function getBroadcastClipCandidates(playId, gamePk, videoType = SPORTY_CLIP_CONFIG.defaultBroadcast, config = SPORTY_CLIP_CONFIG) {
+  const proxy = import.meta.env?.DEV || import.meta.env?.VITE_MEDIA_PROXY === 'true';
   return [
-    getFastballPlaybackUrl(gamePk, playId, videoType),
-    getSportyPlaybackUrl(playId, videoType, config),
+    proxy && getFastballPlaybackUrl(gamePk, playId, videoType),
+    proxy && getSportyPlaybackUrl(playId, videoType, config),
     getFastballClipUrl(gamePk, playId, videoType, config),
     getMLBVideoUrl(playId, videoType, config),
   ].filter(Boolean);

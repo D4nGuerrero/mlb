@@ -504,7 +504,6 @@ export default function SavantStatcastSection({ gamePk, allPlays = [], onOpenPla
     () => [...rows].sort((a, b) => compareRows(a, b, sort)),
     [rows, sort],
   );
-  const savantUrl = `https://baseballsavant.mlb.com/gf?game_pk=${gamePk}`;
   const handleSort = (key) => {
     setSort((current) => ({
       key,

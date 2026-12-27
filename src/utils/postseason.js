@@ -1129,7 +1129,7 @@ function collectConnectedSeries(root, pool) {
   return ids;
 }
 
-function orderFinalTeamsBySides(finalSeries, leftSeries, rightSeries) {
+function orderFinalTeamsBySides(finalSeries, leftSeries) {
   if (!finalSeries?.teams?.length) return finalSeries?.teams ?? [];
   const [first, second] = finalSeries.teams;
   if (!second) return finalSeries.teams;
@@ -1195,7 +1195,7 @@ function buildMinorBracketDiagram(bracket) {
     leftLeague: leftKey,
     rightLeague: rightKey,
     worldSeries: finalSeries,
-    worldSeriesTeams: orderFinalTeamsBySides(finalSeries, leftSeries, rightSeries),
+    worldSeriesTeams: orderFinalTeamsBySides(finalSeries, leftSeries),
     columns: [],
   };
 }

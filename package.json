@@ -16,8 +16,6 @@
   },
   "dependencies": {
     "@headlessui/react": "^2.2.10",
-    "date-fns": "^4.1.0",
-    "embla-carousel-auto-height": "^8.6.0",
     "embla-carousel-react": "^8.6.0",
     "fireworks-js": "^2.10.8",
     "lucide-react": "^1.12.0",

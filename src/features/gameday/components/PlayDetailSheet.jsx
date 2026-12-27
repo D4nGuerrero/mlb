@@ -75,7 +75,6 @@ export default function PlayDetailSheet({
   onPlayerAbsSelect,
   getPlayBadge,
   getPlayHitData,
-  renderHitDataPanel,
   showPitchTrails = false,
   venueId,
   exteriorFailed = false,

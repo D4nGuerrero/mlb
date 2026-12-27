@@ -81,15 +81,6 @@ export default defineConfig({
         this.emitFile({ type: 'asset', fileName: 'icons/launch-maskable.png', source })
       },
     },
-    // GitHub Pages serves this file at the requested URL on a cold deep link.
-    {
-      name: 'pages-route-fallback',
-      apply: 'build',
-      async closeBundle() {
-        const { copyFile } = await import('node:fs/promises')
-        await copyFile('dist/index.html', 'dist/404.html')
-      },
-    },
     VitePWA({
       registerType: 'autoUpdate',
       injectRegister: 'auto',

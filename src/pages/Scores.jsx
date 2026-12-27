@@ -1,3 +1,4 @@
+import { MLB_LEAGUE_ID_BY_TEAM_ID, isRootingDecisionFinal, isRootingVisualPending } from '../utils/gameStatus.js';
 import { getNoHitAlert } from '../utils/appData';
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
@@ -30,10 +31,7 @@ const ROOTING_WILD_CARD_GAMES_BACK_WINDOW = 6;
 const SCOREBOARD_ROOTING_INTERESTS_KEY = 'mlbScoreboardRootingInterestsEnabled';
 const ROOTING_DIVISION_HURT_FACE_URL = `${import.meta.env.BASE_URL}icons/rooting-division-hurt.png`;
 const ROOTING_BOO_URL = `${import.meta.env.BASE_URL}icons/rooting-boo.png`;
-const MLB_LEAGUE_ID_BY_TEAM_ID = {
-  108: 103, 110: 103, 111: 103, 114: 103, 116: 103, 117: 103, 118: 103, 133: 103, 136: 103, 139: 103, 140: 103, 141: 103, 142: 103, 145: 103, 147: 103,
-  109: 104, 112: 104, 113: 104, 115: 104, 119: 104, 120: 104, 121: 104, 134: 104, 135: 104, 137: 104, 138: 104, 143: 104, 144: 104, 146: 104, 158: 104,
-};
+
 
 const startOfDay = (date) => {
   const d = new Date(date);
@@ -120,30 +118,6 @@ const parseGamesBack = (value) => {
 const parseStandingRank = (value) => {
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : 99;
-};
-
-const isRootingDecisionFinal = (game) => {
-  const status = game?.status ?? {};
-  const detailed = String(status.detailedState ?? '').toLowerCase();
-  const coded = String(status.codedGameState ?? '').toUpperCase();
-  if (status.abstractGameState !== 'Final') return false;
-  if (coded === 'PO' || detailed.includes('postponed') || detailed.includes('suspended') || detailed.includes('cancel')) {
-    return false;
-  }
-  const awayScore = Number(game?.teams?.away?.score);
-  const homeScore = Number(game?.teams?.home?.score);
-  return Number.isFinite(awayScore) && Number.isFinite(homeScore) && awayScore !== homeScore;
-};
-
-const isRootingVisualPending = (game) => {
-  const status = game?.status ?? {};
-  const detailed = String(status.detailedState ?? '').toLowerCase();
-  const coded = String(status.codedGameState ?? '').toUpperCase();
-  return status.abstractGameState !== 'Final' &&
-    coded !== 'PO' &&
-    !detailed.includes('postponed') &&
-    !detailed.includes('suspended') &&
-    !detailed.includes('cancel');
 };
 
 const winPct = (record) => {

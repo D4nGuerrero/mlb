@@ -332,15 +332,9 @@ function formatVideoTime(seconds) {
 const VIDEO_CONTROLS_AUTO_HIDE_MS = 2500;
 
 function VideoSheetMenu({ buttonClassName, rows }) {
-  const [open, setOpen] = useState(false);
-  const buttonRef = useRef(null);
-  const close = () => setOpen(false);
-  const sheetRoot = typeof document === 'undefined'
-    ? null
-    : (document.fullscreenElement
-      || buttonRef.current?.closest('.gameday-highlight-fs-shell, .gameday-highlight-player')
-      || document.body);
-  const sheet = open && sheetRoot
+  const [sheetRoot, setSheetRoot] = useState(null);
+  const close = () => setSheetRoot(null);
+  const sheet = sheetRoot
     ? createPortal(
       <div className="gameday-highlight-sheet" onClick={(e) => e.stopPropagation()}>
         <button type="button" className="gameday-highlight-sheet-backdrop" aria-label="Close video options" onClick={close} />
@@ -356,14 +350,15 @@ function VideoSheetMenu({ buttonClassName, rows }) {
   return (
     <>
       <button
-        ref={buttonRef}
         type="button"
         className={buttonClassName}
         aria-label="Video options"
         onClick={(e) => {
           e.preventDefault();
           e.stopPropagation();
-          setOpen(true);
+          setSheetRoot(document.fullscreenElement ||
+            e.currentTarget.closest('.gameday-highlight-fs-shell, .gameday-highlight-player') ||
+            document.body);
         }}
       >
         <i className="fa-solid fa-ellipsis text-base" aria-hidden />

@@ -61,7 +61,6 @@ import {
 } from '../utils/postseason';
 
 const TEAM_FILTER_ALL = 'all';
-const MLB_TEAM_BY_ID = Object.fromEntries(mlbTeams.map((team) => [team.id, team]));
 const HEADINGLESS_LEAGUES = new Set(['WS', 'CHAMP', 'REY', 'OTH', 'LMB', 'MLB']);
 
 const VIEW_OPTIONS = [
@@ -1240,9 +1239,8 @@ function PostseasonFrame({
   children,
 }) {
   const wide = showViewToggle && view === 'bracket';
-  const teamYearCount = selectedTeam && !teamYearsLoading ? teamYears.length : 0;
   const factsView = view === 'facts';
-  const isMlb = isMlbLeagueLevel(leagueLevel);
+
   return (
     <div className={cn('mx-auto px-3 py-5 sm:px-6 sm:py-8', wide ? 'max-w-[90rem]' : 'max-w-6xl')}>
       <div className="mb-3 flex items-center justify-between gap-3 px-0.5">

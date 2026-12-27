@@ -1,3 +1,4 @@
+import { isRootingDecisionFinal, isRootingVisualPending } from '../utils/gameStatus.js';
 import { teamLogoUrl, formatFinalStatus } from '../utils/mlbHelpers';
 import { LiveSituationStack } from './LiveGameIndicators';
 import ScoreboardFireworks from './ScoreboardFireworks';
@@ -14,30 +15,6 @@ const COMPACT_GAME_ROW_GRID =
 
 const ULTRA_COMPACT_GAME_ROW_GRID =
   'grid grid-cols-[2rem_1.35rem_minmax(0,1fr)_1.35rem_2rem] items-center gap-x-1';
-
-const isRootingDecisionFinal = (game) => {
-  const status = game?.status ?? {};
-  const detailed = String(status.detailedState ?? '').toLowerCase();
-  const coded = String(status.codedGameState ?? '').toUpperCase();
-  if (status.abstractGameState !== 'Final') return false;
-  if (coded === 'PO' || detailed.includes('postponed') || detailed.includes('suspended') || detailed.includes('cancel')) {
-    return false;
-  }
-  const awayScore = Number(game?.teams?.away?.score);
-  const homeScore = Number(game?.teams?.home?.score);
-  return Number.isFinite(awayScore) && Number.isFinite(homeScore) && awayScore !== homeScore;
-};
-
-const isRootingVisualPending = (game) => {
-  const status = game?.status ?? {};
-  const detailed = String(status.detailedState ?? '').toLowerCase();
-  const coded = String(status.codedGameState ?? '').toUpperCase();
-  return status.abstractGameState !== 'Final' &&
-    coded !== 'PO' &&
-    !detailed.includes('postponed') &&
-    !detailed.includes('suspended') &&
-    !detailed.includes('cancel');
-};
 
 function RootingBooMarker({ interest, show = false, flip = false, compact = false, ultraCompact = false }) {
   if (!show || !interest?.isPrimary) return null;

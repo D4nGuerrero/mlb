@@ -38,17 +38,20 @@ Private repo. Public ambition.
 | **API Docs**    | `/docs`                | Exhaustive MLB Stats API reference + examples     |
 | **Player**      | `/player/:playerId`    | Bio, career splits, xStats, recent form, charts   |
 | **Team**        | `/team/:teamId`        | Roster, standings context, key contributors       |
+| **Draft** | `/draft/:year` | Draft rounds, teams and player search |
+| **Prospects** | `/prospects` | Affiliate games and Pipeline rankings |
+| **Settings** | `/settings` | Appearance and mobile navigation |
 
-All routes are lightning-fast thanks to React Router v7 and a dark-mode UI that actually respects your eyeballs.
+Routes use the `/mlb/` base path. Static hosting serves the app shell from `404.html` for direct links.
 
 ---
 
 ## 🚀 Tech Stack
 
-- **React 19** + **Vite** (with React Compiler)
+- **React 19** + **Vite**
 - **Tailwind CSS** + **Lucide icons**
 - **React Router v7**
-- **date-fns** + **react-datepicker**
+- **react-datepicker**
 - Custom `useMLBWebSocket` hook for real-time magic
 - Theme context + clean component architecture
 
@@ -66,7 +69,7 @@ cd mlb-stat-underground
 # Install dependencies
 npm install
 
-# Fire it up (dev server on all interfaces)
+# Start locally
 npm run dev  # local access only
 # For a trusted LAN, explicitly use npm run dev:lan
 
@@ -74,7 +77,7 @@ npm run dev  # local access only
 npm run build
 ```
 
-Then open `http://localhost:5173` and start digging.
+Then open `http://127.0.0.1:5173/mlb/` and start digging.
 
 ---
 
@@ -120,6 +123,8 @@ Private. Touch at your own risk. Or fork it and make it weirder.
 
 > Questions? Bugs? Existential baseball crises?
 > Open an issue. Or just stare at the live data until it makes sense.
+
+On static hosts the video player skips development proxy URLs. Use `VITE_MEDIA_PROXY=true` only with a configured media proxy.
 
 ## Pipeline rankings
 

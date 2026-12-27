@@ -18,7 +18,6 @@ import {
   SegmentedControl,
   Select,
   TabBar,
-  Modal,
   BottomSheetModal,
   scrollStickyYearHead,
   scrollStickyYearCell,
@@ -3959,7 +3958,7 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
   const regularMlbYearByYear = mlb.data;
   const regularMinorsYearByYear = minors.data;
   const mlbPlayoffs = careerLevel === 'mlb' ? postseasonYearByYear : null;
-  const awardSeasonRowsByGroup = {
+  const awardSeasonRowsByGroup = activeTab !== 'rewards' ? null : {
     regular: {
       hitting: buildPlayerCareerRows(regularMlbYearByYear, 'hitting', { careerLevel: 'mlb' }),
       pitching: buildPlayerCareerRows(regularMlbYearByYear, 'pitching', { careerLevel: 'mlb' }),
@@ -3969,15 +3968,9 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
       pitching: buildPlayerCareerRows(mlbPlayoffs, 'pitching', { careerLevel: 'mlb' }),
     },
   };
-  const awardTeamRows = (() => {
-    const primaryRows = buildPlayerCareerRows(regularMlbYearByYear, isPitcher ? 'pitching' : 'hitting', {
-      careerLevel: 'mlb',
-    });
-    if (primaryRows.length) return primaryRows;
-    return buildPlayerCareerRows(regularMlbYearByYear, isPitcher ? 'hitting' : 'pitching', {
-      careerLevel: 'mlb',
-    });
-  })();
+  const awardPrimary = awardSeasonRowsByGroup?.regular[isPitcher ? 'pitching' : 'hitting'];
+  const awardTeamRows = awardPrimary?.length ? awardPrimary :
+    awardSeasonRowsByGroup?.regular[isPitcher ? 'hitting' : 'pitching'];
   const summaryStatsLevel = isMinorsProfile ? 'minors' : 'mlb';
   const summaryStats = summaryStatsLevel === 'minors' ? regularMinorsYearByYear : regularMlbYearByYear;
 

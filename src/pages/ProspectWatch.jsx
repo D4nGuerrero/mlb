@@ -1233,6 +1233,7 @@ function BoxScoreTable({ rows, kind, onSelectPlayer, isWatched, onToggleWatch })
 }
 
 const PROSPECT_RATE_MIN_PA = 30;
+const DEFAULT_PROSPECT_SORT = { key: 'score', direction: 'desc' };
 const PROSPECT_RATE_SORT_KEYS = new Set(['avg', 'obp', 'slg', 'ops']);
 
 function hitterPlateAppearances(stat = {}) {
@@ -1340,7 +1341,7 @@ function ProspectOrgTable({
         { key: 'hr', label: 'HR' },
       ];
   const columnKeys = new Set(columns.map((col) => col.key));
-  const effectiveSort = columnKeys.has(sort.key) ? sort : { key: 'score', direction: 'desc' };
+  const effectiveSort = columnKeys.has(sort.key) ? sort : DEFAULT_PROSPECT_SORT;
 
   const sortedPlayers = useMemo(() => {
     const direction = effectiveSort.direction === 'asc' ? 1 : -1;

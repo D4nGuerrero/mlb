@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
+import { useEffectEvent, lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react';
 import { BaseballSpinner } from '../../../components/ui';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -41,7 +41,6 @@ import {
   BaseDiamondIndicator,
   OutsIndicator,
   formatLiveInningLabel,
-  getRunnersOnBase,
   getPlayDetailSituation,
 } from '../../../components/LiveGameIndicators';
 import LiveMatchupStrip from '../components/LiveMatchupStrip';
@@ -160,31 +159,6 @@ function buildRedditGameChatLinks({ away, home, officialDate }) {
 
 function RedditMark({ className = 'text-base' }) {
   return <i className={`fa-brands fa-reddit-alien ${className}`} aria-hidden />;
-}
-
-function GameChatInlineLinks({ links = [], className = '' }) {
-  if (!links.length) return null;
-  return (
-    <div className={`flex flex-wrap items-center justify-center gap-2 ${className}`}>
-      <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-[0.16em] text-slate-500">
-        <RedditMark className="text-sm text-orange-400" />
-        Game Chat
-      </span>
-      {links.map((link) => (
-        <a
-          key={link.key}
-          href={link.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/70 bg-slate-950/45 px-2.5 py-1 text-[10px] font-black uppercase tracking-[0.12em] text-slate-300 transition-colors hover:border-orange-400/60 hover:bg-orange-500/10 hover:text-orange-200"
-          title={`Open ${link.label} Game Chat search on r/${link.subreddit}`}
-        >
-          <img src={teamLogoUrl(link.team.id)} alt="" className="h-4 w-4 object-contain" />
-          {link.label}
-        </a>
-      ))}
-    </div>
-  );
 }
 
 function GameChatStackedLinks({ links = [], className = '' }) {
@@ -503,22 +477,6 @@ const getPlayHitData = (play) => {
     if (event.isPitch && event.hitData) return event.hitData;
   }
   return null;
-};
-
-const hasPlayHitData = (hitData) =>
-  hitData != null &&
-  (hitData.launchSpeed != null ||
-    hitData.totalDistance != null ||
-    hitData.launchAngle != null);
-
-const HIT_TRAJECTORY_LABELS = {
-  ground_ball: 'Ground Ball',
-  line_drive: 'Line Drive',
-  fly_ball: 'Fly Ball',
-  popup: 'Popup',
-  bunt_grounder: 'Bunt',
-  bunt_line_drive: 'Bunt LD',
-  bunt_popup: 'Bunt Popup',
 };
 
 function GamedayOptionsMenu({
@@ -1458,11 +1416,7 @@ function baseStateMatches(actual, selected, mode) {
   return BASE_FILTERS.every((base) => Boolean(actual[base.key]) === Boolean(selected[base.key]));
 }
 
-function baseSituationMatches(actual, selected, matchMode, baseMode) {
-  return baseStateMatches(actual, selected, matchMode);
-}
-
-function formatBaseStateLabel(bases, mode = 'custom') {
+function formatBaseStateLabel(bases) {
   const selected = BASE_FILTERS.filter((base) => bases[base.key]);
   if (!selected.length) return 'Bases empty';
   if (selected.length === 3) return 'Bases loaded';
@@ -1752,12 +1706,12 @@ function SituationBreakdownSheet({
   const filteredRows = useMemo(() => (
     rows.filter((row) => {
       if (teamSide !== 'both' && row.side !== teamSide) return false;
-      if (!baseSituationMatches(row.situation.bases, baseFilter, matchMode, baseMode)) return false;
+      if (!baseStateMatches(row.situation.bases, baseFilter, matchMode)) return false;
       const selectedOuts = selectedOutValues(outsFilter);
       if (hasActiveOutsFilter(outsFilter) && !selectedOuts.includes(String(row.situation.outs))) return false;
       return true;
     })
-  ), [rows, teamSide, baseFilter, matchMode, baseMode, outsFilter]);
+  ), [rows, teamSide, baseFilter, matchMode, outsFilter]);
 
   const totals = useMemo(() => {
     const pa = filteredRows.length;
@@ -1959,141 +1913,6 @@ function SituationBreakdownSheet({
         </div>
       </div>
     </Modal>
-  );
-}
-
-const exitVeloTone = (mph) => {
-  if (mph == null || Number.isNaN(mph)) return 'text-slate-400';
-  if (mph >= 100) return 'text-yellow-300';
-  if (mph >= 95) return `text-accent-300`;
-  return 'text-white';
-};
-
-const exitVeloBarColor = (mph) => {
-  if (mph == null || Number.isNaN(mph)) return 'bg-slate-600';
-  if (mph >= 100) return 'bg-yellow-400';
-  if (mph >= 95) return `bg-accent-400`;
-  return 'bg-slate-400';
-};
-
-const distanceTone = (ft) => {
-  if (ft == null || Number.isNaN(ft)) return 'text-slate-400';
-  if (ft >= 400) return 'text-yellow-300';
-  if (ft >= 350) return `text-accent-300`;
-  return 'text-white';
-};
-
-function HitDataPanel({ hitData }) {
-  if (!hasPlayHitData(hitData)) return null;
-
-  const exitVelo =
-    hitData.launchSpeed != null ? parseFloat(hitData.launchSpeed) : null;
-  const distance =
-    hitData.totalDistance != null ? Number(hitData.totalDistance) : null;
-  const launchAngle =
-    hitData.launchAngle != null ? Number(hitData.launchAngle) : null;
-
-  const trajectoryLabel =
-    HIT_TRAJECTORY_LABELS[hitData.trajectory] ||
-    hitData.trajectory?.replace(/_/g, ' ');
-  const hardness = hitData.hardness;
-  const location = hitData.location;
-
-  const evBarWidth =
-    exitVelo != null
-      ? Math.min(100, Math.max(6, ((exitVelo - 55) / 65) * 100))
-      : 0;
-  const distBarWidth =
-    distance != null
-      ? Math.min(100, Math.max(6, (distance / 500) * 100))
-      : 0;
-  const laBarWidth =
-    launchAngle != null
-      ? Math.min(100, Math.max(4, ((launchAngle + 20) / 70) * 100))
-      : 0;
-
-  const stats = [
-    {
-      key: 'exit',
-      label: 'Exit Velocity',
-      short: 'EV',
-      value: exitVelo != null ? exitVelo.toFixed(1) : '—',
-      unit: 'mph',
-      tone: exitVeloTone(exitVelo),
-      bar: evBarWidth,
-      barColor: exitVeloBarColor(exitVelo),
-    },
-    {
-      key: 'distance',
-      label: 'Distance',
-      short: 'Dist',
-      value: distance != null ? Math.round(distance) : '—',
-      unit: 'ft',
-      tone: distanceTone(distance),
-      bar: distBarWidth,
-      barColor:
-        distance != null && distance >= 400
-          ? 'bg-yellow-400'
-          : distance != null && distance >= 350
-            ? `bg-accent-400`
-            : 'bg-slate-400',
-    },
-    {
-      key: 'angle',
-      label: 'Launch Angle',
-      short: 'LA',
-      value: launchAngle != null ? launchAngle : '—',
-      unit: '°',
-      tone: 'text-white',
-      bar: laBarWidth,
-      barColor:
-        launchAngle != null && launchAngle >= 25 && launchAngle <= 35
-          ? 'bg-yellow-400/80'
-          : 'bg-slate-400',
-    },
-  ];
-
-  return (
-    <div className="bg-slate-800/30 border border-slate-700/40 rounded-xl overflow-hidden">
-      {/* <div className="flex items-center justify-between px-4 pt-3 pb-2 border-b border-slate-700/30">
-        <div className="text-[10px] text-slate-500 uppercase tracking-widest">
-          Statcast
-        </div>
-        <span className="text-[9px] font-mono text-slate-600 uppercase tracking-wide">
-          Batted Ball
-        </span>
-      </div> */}
-
-      <div className="grid grid-cols-3 divide-x divide-slate-700/30">
-        {stats.map(({ key, label, short, value, unit, tone, bar, barColor }) => (
-          <div key={key} className="px-3 py-4 text-center">
-            <div className="text-[9px] text-slate-500 uppercase tracking-wider mb-1.5">
-              <span className="hidden sm:inline">{label}</span>
-              <span className="sm:hidden">{short}</span>
-            </div>
-            <div className={`font-display text-2xl sm:text-3xl tabular-nums leading-none ${tone}`}>
-              {value}
-              {value !== '—' && (
-                <span className="text-sm sm:text-base font-mono text-slate-500 ml-0.5">
-                  {unit}
-                </span>
-              )}
-            </div>
-            {value !== '—' && (
-              <div className="mt-3 h-1 rounded-full bg-slate-700/80 overflow-hidden">
-                <div
-                  className={`h-full rounded-full ${barColor}`}
-                  style={{ width: `${bar}%` }}
-                />
-              </div>
-            )}
-        
-          </div>
-        ))}
-      </div>
-
-   
-    </div>
   );
 }
 
@@ -2947,7 +2766,6 @@ function GamePageContent({ gamePk, navigate, location }) {
     dueUpInningOrdinal,
     liveFirstPitch,
     liveRecentGroups,
-    liveRecentRows,
     revealLiveRecentRow,
     showDueUpMatchup,
   } = useLiveRecentPlays({
@@ -3213,15 +3031,22 @@ function GamePageContent({ gamePk, navigate, location }) {
   const exteriorSrc = venueId ? stadiumExteriorUrl(venueId, exteriorTimeOfDay) : null;
   const [exteriorFailed, setExteriorFailed] = useState(() => !exteriorSrc);
 
+  const readHighlightRows = useEffectEvent(() => {
+    const plays = feed?.liveData?.plays?.allPlays;
+    return plays?.length && feed.gameData ? buildSummaryItems(plays, feed.gameData) : null;
+  });
+
+  const hasPlays = Boolean(feed?.liveData?.plays?.allPlays?.length);
   useEffect(() => {
     const isMiLB = MILB_SPORT_IDS.has(Number(gameSportId));
-    if (!isMiLB || !feed?.liveData?.plays?.allPlays?.length || !feed?.gameData) {
+    if (!isMiLB || !hasPlays) {
       setMilbHighlightByItemKey({});
       return undefined;
     }
 
     const controller = new AbortController();
-    const summaryRows = buildSummaryItems(feed.liveData.plays.allPlays, feed.gameData);
+    const summaryRows = readHighlightRows();
+    if (!summaryRows) return;
     buildMiLBHighlightMap(summaryRows, { gamePk, signal: controller.signal })
       .then((map) => setMilbHighlightByItemKey(map))
       .catch((err) => {
@@ -3229,7 +3054,7 @@ function GamePageContent({ gamePk, navigate, location }) {
       });
 
     return () => controller.abort();
-  }, [gamePk, scoringCount, gameSportId]);
+  }, [gamePk, scoringCount, gameSportId, hasPlays]);
 
   useEffect(() => {
     if (!exteriorSrc) return undefined;
@@ -4531,7 +4356,6 @@ function GamePageContent({ gamePk, navigate, location }) {
           onPlayerAbsSelect={handlePlayDetailPlayerAbsSelect}
           getPlayBadge={getPlayBadge}
           getPlayHitData={getPlayHitData}
-          renderHitDataPanel={(hitData) => <HitDataPanel hitData={hitData} />}
           showPitchTrails={SHOW_PLAY_DETAIL_PITCH_TRAILS}
         />
         <PlayerGameAbsSheet
