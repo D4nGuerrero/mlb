@@ -1217,6 +1217,11 @@ export default function Scores() {
             return (
               <div
                 key={game.gamePk}
+                role="link"
+                tabIndex={0}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && event.target === event.currentTarget) event.currentTarget.click();
+                }}
                 onClick={() => navigate(`/game/${game.gamePk}`, { state: { returnDate: date.toISOString() } })}
                 data-watch-race={priorityInterest?.raceType || undefined}
                 data-watch-outcome={watchOutcome || undefined}

@@ -2708,3 +2708,27 @@ img {
 .standings-date-slider--to {
   z-index: 3;
 }
+
+/* Keep keyboard focus visible inside sticky tables and navigation. */
+:is(a, button, input, select, summary, [tabindex]):focus-visible {
+  outline: 3px solid #38bdf8 !important;
+  outline-offset: -3px;
+  scroll-margin-block: 6rem;
+}
+body.theme-light :focus-visible { outline-color: #0369a1 !important; }
+body:not(.theme-light) :is(table, [role="status"], .bg-slate-900) .text-slate-500 {
+  color: #a8b6ca;
+}
+body.theme-light :is(table, [role="status"]) .text-slate-500 { color: #475569; }
+.leaders-scroll table { font-variant-numeric: tabular-nums; }
+@media (max-width: 640px) {
+  .leaders-scroll :is(td, th):nth-child(2) {
+    width: 8.5rem;
+    min-width: 8.5rem;
+    max-width: 8.5rem;
+  }
+  .leaders-scroll :is(td, th) { padding-inline: .375rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+}

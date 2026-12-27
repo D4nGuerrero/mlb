@@ -6,7 +6,7 @@ import { refreshEntries } from '../utils/watchlist';
 import { extractStatPreview, statChange } from '../utils/playerPreview';
 import { recentDates } from '../utils/dateRange';
 import { useState, useEffect, useRef, useMemo } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import {
   mlbTeams,
   teamLogoUrl,
@@ -109,9 +109,10 @@ function opsRowToneClass(ops) {
   return 'from-sky-300/12 via-cyan-300/5';
 }
 
-function loadStatsReturnState() {
+function loadStatsReturnState(key) {
   try {
-    return JSON.parse(sessionStorage.getItem(STATS_APP_RETURN_KEY) ?? 'null');
+    const saved = JSON.parse(sessionStorage.getItem(STATS_APP_RETURN_KEY) ?? 'null');
+    return saved?.key === key ? saved : null;
   } catch {
     return null;
   }
@@ -352,7 +353,7 @@ function StatPreviewStrip({ preview }) {
   );
 }
 
-function PlayerSearchRow({ player, isWatched, isWatchAnimating, onToggleWatch }) {
+function PlayerSearchRow({ onNavigate, player, isWatched, isWatchAnimating, onToggleWatch }) {
   const { isDark } = useTheme();
   const inlineLogoSrc = player.teamId
     ? teamLogoUrl(player.teamId, isDark ? { preferDark: true } : { forceRegular: true })
@@ -360,7 +361,14 @@ function PlayerSearchRow({ player, isWatched, isWatchAnimating, onToggleWatch })
 
   return (
     <div className="relative flex items-start gap-3 px-4 py-3 border-b border-slate-800/50 hover:bg-slate-800/25 transition-colors">
-      <Link to={`/player/${player.id}`} className="flex items-start gap-3 flex-1 min-w-0 min-h-24">
+      <Link onKeyDown={onNavigate ? (event) => {
+        if (!['ArrowDown', 'ArrowUp', 'Escape'].includes(event.key)) return;
+        event.preventDefault();
+        const links = [...document.querySelectorAll('[data-result]')];
+        const target = links[links.indexOf(event.currentTarget) + (event.key === 'ArrowDown' ? 1 : -1)];
+        if (event.key === 'Escape' || (!target && event.key === 'ArrowUp')) document.querySelector('input[aria-label="Player name"]')?.focus();
+        else target?.focus();
+      } : undefined} data-result={onNavigate ? player.id : undefined} onClick={onNavigate} to={`/player/${player.id}`} className="flex items-start gap-3 flex-1 min-w-0 min-h-24">
         <div className="relative w-16 min-[360px]:w-20 sm:w-24 h-24 flex-shrink-0 overflow-hidden">
           <img
             loading="lazy" decoding="async" src={playerHeadshotUrl(player.id)}
@@ -774,16 +782,18 @@ function MoverPlayerCard({ player, onPlayerClick }) {
 
 // ─── Main component ───────────────────────────────────────────────────────
 export default function StatsApp() {
-  const [initialReturnState] = useState(() => loadStatsReturnState());
-  const [playerName, setPlayerName] = useState('');
-  const [searchResults, setSearchResults] = useState([]);
+  const { key } = useLocation();
+  const [initialReturnState] = useState(() => loadStatsReturnState(key));
+  const restoredName = initialReturnState?.submittedName ?? '';
+  const [playerName, setPlayerName] = useState(restoredName);
+  const [searchResults, setSearchResults] = useState(() => restoredArray(initialReturnState?.searchResults));
   const [isLoading, setIsLoading] = useState(false);
   const [isSearchEnriching, setIsSearchEnriching] = useState(false);
   const [searchMessage, setSearchMessage] = useState('');
-  const [error, setError] = useState(null);
+  const [error, setError] = useState(initialReturnState?.previewMessage ?? null);
   const searchRef = useRef(null);
   const hotColdRef = useRef(null);
-  const [submittedName, setSubmittedName] = useState('');
+  const [submittedName, setSubmittedName] = useState(restoredName);
   const [hotColdError, setHotColdError] = useState(null);
   const [hotColdRange, setHotColdRange] = useState(null);
   const [activeTab, setActiveTab] = useState(initialReturnState?.activeTab ?? 'search');
@@ -879,6 +889,7 @@ export default function StatsApp() {
   };
 
   const retryPreviews = async () => {
+    searchRef.current ??= new AbortController();
     const { signal } = searchRef.current;
     setIsSearchEnriching(true);
     setError(null);
@@ -1125,9 +1136,13 @@ export default function StatsApp() {
     }
   };
 
-  const handleStatsPlayerNavigate = () => {
+  const handleStatsPlayerNavigate = (event) => {
     saveListScroll(STATS_APP_SCROLL_KEY);
     saveStatsReturnState({
+      key, submittedName, focusId: event?.currentTarget?.dataset?.result,
+      searchResults: searchResults.map((row) => isSearchEnriching && !row.statsPreview
+        ? { ...row, previewError: true } : row),
+      previewMessage: isSearchEnriching ? 'interrupted' : error,
       activeTab,
       hotColdScope,
       hotColdDays,
@@ -1152,6 +1167,9 @@ export default function StatsApp() {
   useEffect(() => {
     if (!shouldRestoreStatsScroll || isHotColdLoading) return;
     if (activeTab === 'hotcold' && hotColdSourcePlayers.length === 0) return;
+    if (initialReturnState?.focusId) {
+      document.querySelector('[data-result="' + Number(initialReturnState.focusId) + '"]')?.focus({ preventScroll: true });
+    }
     restoreListScroll(STATS_APP_SCROLL_KEY);
     setShouldRestoreStatsScroll(false);
     try {
@@ -1159,7 +1177,7 @@ export default function StatsApp() {
     } catch {
       /* ignore */
     }
-  }, [activeTab, hotColdSourcePlayers.length, isHotColdLoading, shouldRestoreStatsScroll]);
+  }, [activeTab, hotColdSourcePlayers.length, isHotColdLoading, shouldRestoreStatsScroll, initialReturnState]);
 
   const impactProgressPercent = impactProgress.total
     ? Math.round((impactProgress.current / impactProgress.total) * 100)
@@ -1180,16 +1198,13 @@ export default function StatsApp() {
       ].join(' ')}
     >
       <header className="px-4 sm:px-0 mb-4 sm:mb-5">
-        <div className="text-accent-400 text-[10px] sm:text-xs font-mono tracking-[0.2em] uppercase mb-1">
-          Player Stats
-        </div>
         <h1
           className={[
             'font-display text-3xl sm:text-5xl tracking-tighter leading-none',
             isDark ? 'text-white' : 'text-slate-900',
           ].join(' ')}
         >
-          Stats Center
+          {activeTab === 'search' ? 'Find a player' : activeTab === 'hotcold' ? 'Hot & Cold' : 'Roster Impact'}
         </h1>
       </header>
 
@@ -1222,6 +1237,12 @@ export default function StatsApp() {
               }}
             >
               <input
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' && searchResults.length) {
+                    e.preventDefault();
+                    document.querySelector('[data-result]')?.focus();
+                  }
+                }}
                 type="search"
                 enterKeyHint="search"
                 value={playerName}
@@ -1278,6 +1299,7 @@ export default function StatsApp() {
               {searchResults.map((player) => (
                 <PlayerSearchRow
                   key={player.id}
+                  onNavigate={handleStatsPlayerNavigate}
                   player={player}
                   isWatched={watchlist.some((p) => p.id === player.id)}
                   isWatchAnimating={watchAnimId === player.id}

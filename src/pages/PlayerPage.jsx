@@ -808,13 +808,13 @@ function PlayerStatSummaryCard({ playerInfo, isPitcher, stats, levelLabel = '' }
       <div className="overflow-hidden rounded-2xl border border-slate-700/60 bg-slate-900/70 shadow-lg shadow-black/15">
         <div className={`border-b px-4 py-2 text-center ${headerClass}`}>
           <div className="text-[10px] font-black uppercase tracking-[0.22em]">
-            {header}
+            {header} · {isPitcher ? 'Pitching' : 'Batting'} · Regular season
           </div>
         </div>
         <div className="grid grid-cols-5 divide-x divide-slate-800/80 px-1 py-3 sm:py-4">
           {items.map((item) => (
             <div key={item.label} className="min-w-0 px-1.5 text-center">
-              <div className="text-[9px] font-bold uppercase tracking-[0.16em] text-slate-500 sm:text-[10px]">
+              <div className="text-[11px] font-bold uppercase tracking-wide text-slate-400">
                 {item.label}
               </div>
               <div className="mt-1 font-display text-2xl leading-none tracking-tighter text-slate-100 sm:text-3xl">
@@ -1229,7 +1229,7 @@ function buildGameLogMonthSections(rows, group) {
   const monthMap = new Map();
   for (const row of rows) {
     const d = new Date(`${row.date}T12:00:00`);
-    const key = `${d.getFullYear()}-${String(d.getMonth()).padStart(2, '0')}`;
+    const key = `${d.getFullYear()}-${String(d.getMonth()).padStart(2, '0')}-${row.period}`;
     if (!monthMap.has(key)) {
       monthMap.set(key, {
         key,
@@ -1241,7 +1241,7 @@ function buildGameLogMonthSections(rows, group) {
   }
 
   return [...monthMap.entries()]
-    .sort((a, b) => b[0].localeCompare(a[0]))
+    .sort((a, b) => b[1].rows[0].date.localeCompare(a[1].rows[0].date))
     .map(([, section]) => ({
       ...section,
       totals: computeGameLogMonthTotals(section.rows, group),
@@ -1589,9 +1589,9 @@ function StatsTable({
             <th
               {...stickyCol1Props()}
               className={`${scrollStickyYearHead('bg-[#121827]', { stickTop: true })} font-normal cursor-pointer select-none hover:text-slate-300 ${sortActive(LABEL_SORT_KEY)}`}
-              onClick={() => handleSort(LABEL_SORT_KEY)}
+              aria-sort={sortCol === LABEL_SORT_KEY ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
             >
-              {labelTitle}{sortMark(LABEL_SORT_KEY)}
+              <button type="button" className="min-h-8 min-w-6" onClick={() => handleSort(LABEL_SORT_KEY)}>{labelTitle}{sortMark(LABEL_SORT_KEY)}</button>
             </th>
             {cols.map((c, colIdx) => (
               <th
@@ -1601,9 +1601,9 @@ function StatsTable({
                     ? scrollStickyTeamAbbrHead('bg-[#121827]', { align: 'text-center', stickTop: true })
                     : scrollStatHead(`text-center font-normal cursor-pointer select-none hover:text-slate-300 ${sortActive(c.key)}`, { align: 'text-center', stickTop: true }),
                 ].join(' ')}
-                onClick={() => handleSort(c.key)}
+                aria-sort={sortCol === c.key ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
               >
-                {c.label}{sortMark(c.key)}
+                <button type="button" className="min-h-8 min-w-6" onClick={() => handleSort(c.key)}>{c.label}{sortMark(c.key)}</button>
               </th>
             ))}
           </tr>
@@ -2389,6 +2389,9 @@ function GameLogTable({ cols, rows, logGroup, emptyMessage = 'No game logs avail
           <tbody>
             {monthSections.map((section) => (
               <Fragment key={section.key}>
+                <tr><th scope="rowgroup" colSpan={cols.length} className="bg-slate-800 py-2 text-left">
+                  <span className="sticky left-2 text-xs">{section.label} · {section.rows[0].period}</span>
+                </th></tr>
                 {section.rows.map((row, i) => (
                   <tr
                     key={row.id ?? `${section.key}-${i}`}
@@ -2483,6 +2486,7 @@ function PlayerGameLogsPanel({
       .map((sp, i) => ({
         id: `${sp.date}-${sp.game?.gamePk ?? i}`,
         gamePk: sp.game?.gamePk,
+        period: sp.gameType === 'R' ? 'Regular season' : ['F', 'D', 'L', 'W', 'P'].includes(sp.gameType) ? 'Postseason' : 'Other',
         date: sp.date,
         team: sp.team,
         opponent: sp.opponent,
@@ -2492,15 +2496,23 @@ function PlayerGameLogsPanel({
       }));
   }, [logGroup, logLevel, logSeason, playerId]);
   const request = usePlayerData(`${playerId}:${logLevel}:${logGroup}:${logSeason}`, load);
+  const [period, setPeriod] = useState('both');
   if (!request.data) return <StatsStatus request={request} subject="game logs" />;
+  const rows = request.data.filter((row) => period === 'both' || row.period === period);
 
   return (
+    <>
+    <SegmentedControl value={period} onChange={setPeriod} size="sm" options={[
+      { value: 'both', label: 'Both' }, { value: 'Regular season', label: 'Regular season' }, { value: 'Postseason', label: 'Postseason' },
+    ]} />
+    <p role="status" className="my-2 text-xs text-slate-400">{rows.length} games · Cumulative rates reset for postseason play.</p>
     <GameLogTable
       cols={gameLogCols}
-      rows={request.data}
+      rows={rows}
       logGroup={logGroup}
-      emptyMessage={`No game logs for ${logSeason}.`}
+      emptyMessage={`No game logs for ${logSeason} in this period.`}
     />
+    </>
   );
 }
 
@@ -4079,12 +4091,15 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
           )}
           {summaryStats && <PlayerStatSummaryCard
             playerInfo={playerInfo}
-            isPitcher={isPitcher}
+            isPitcher={activeTab === 'career' && careerGroup !== 'fielding' ? careerGroup === 'pitching' : isPitcher}
             stats={summaryStats}
-            levelLabel={summaryStatsLevel === 'minors' ? 'MINORS' : ''}
+            levelLabel={summaryStatsLevel === 'minors' ? 'MINORS' : 'MLB'}
           />}
 
-          <PlayerBioInfo playerInfo={playerInfo} draftPick={draftPick} />
+          <details className="px-4 py-2">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-300">Player bio and draft details</summary>
+            <PlayerBioInfo playerInfo={playerInfo} draftPick={draftPick} />
+          </details>
 
           <PlayerRosterStatus rosterEntries={playerInfo.rosterEntries} player={playerInfo} />
 

@@ -1076,10 +1076,11 @@ function PlayerChip({
   const secondarySeason = lineMode === 'today' && showSeasonStats ? seasonStats : '';
 
   return (
+    <div className="group relative">
     <button
       type="button"
       onClick={() => onSelect?.(player)}
-      className="group relative w-full text-left flex items-center gap-2 rounded-xl bg-slate-950/45 p-2 pr-9 hover:bg-emerald-500/5 transition-colors"
+      className="w-full text-left flex items-center gap-2 rounded-xl bg-slate-950/45 p-2 pr-12 hover:bg-emerald-500/5 transition-colors"
     >
       <img
         src={prospectHeadshotUrl(player.id)}
@@ -1108,22 +1109,10 @@ function PlayerChip({
           </div>
         ) : null}
       </div>
-      <span
-        role="button"
-        tabIndex={0}
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleWatch?.(player);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            e.stopPropagation();
-            onToggleWatch?.(player);
-          }
-        }}
+    </button>
+      <button type="button" aria-pressed={isWatched} onClick={() => onToggleWatch?.(player)}
         className={[
-          'absolute right-2 top-1/2 -translate-y-1/2 rounded-full border p-1 transition-colors',
+          'absolute right-2 top-1/2 -translate-y-1/2 rounded-full border p-2 transition-colors',
           isWatched
             ? 'border-yellow-400/40 bg-yellow-400/15 text-yellow-300'
             : 'border-slate-700 bg-slate-900 text-slate-500 group-hover:text-yellow-300',
@@ -1131,8 +1120,8 @@ function PlayerChip({
         aria-label={isWatched ? 'Remove from prospect watchlist' : 'Add to prospect watchlist'}
       >
         <Star size={13} fill={isWatched ? 'currentColor' : 'none'} />
-      </span>
-    </button>
+      </button>
+    </div>
   );
 }
 

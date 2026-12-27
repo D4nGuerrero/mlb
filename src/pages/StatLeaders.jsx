@@ -705,6 +705,9 @@ export default function StatLeaders() {
   const selectedLeague = LEAGUE_LEVEL_BY_VALUE[leadersLeague] ?? LEAGUE_LEVEL_BY_VALUE.mlb;
   const teamCols = TEAM_STAT_COLS[teamGroup] ?? TEAM_BATTING_COLS;
   const playerCols = PLAYER_STAT_COLS[group] ?? TEAM_BATTING_COLS;
+  const firstMetric = (columns, key) => [...columns].sort((a, b) => Number(b.key === key) - Number(a.key === key));
+  const visiblePlayerCols = firstMetric(playerCols, playerSortCol);
+  const visibleTeamCols = firstMetric(teamCols, teamSortCol);
   const allCats = GROUP_CATS[group] ?? HITTING_CATS;
 
   // Publish only the current selection, including cache hits and history navigation.
@@ -1032,7 +1035,7 @@ export default function StatLeaders() {
         </p> */}
       </div>
 
-      <div className="bg-slate-900 border border-slate-700 rounded-3xl p-4 sm:p-5 mb-6 space-y-4">
+      <div className="bg-slate-900 border border-slate-700 rounded-2xl p-3 sm:p-5 mb-3 space-y-2">
         <div className="flex bg-slate-800 border border-slate-700 rounded-2xl p-1 w-fit">
           <SegmentedControl
             value={playerOrTeam}
@@ -1104,7 +1107,9 @@ export default function StatLeaders() {
           <Select value={season} onChange={handleSeasonChange} options={SEASON_OPTIONS} />
 
           {isCompletePlayer && (
-            <>
+            <details className="basis-full">
+              <summary className="cursor-pointer py-1 text-sm text-slate-300">Filters · {POSITION_OPTIONS.find((item) => item.value === positionFilter)?.label} · {selectedCountryLabel}</summary>
+              <div className="flex flex-wrap gap-2">
               <Select
                 value={positionFilter}
                 onChange={handlePositionChange}
@@ -1117,7 +1122,14 @@ export default function StatLeaders() {
                 options={countryOptions}
                 className="w-48"
               />
-            </>
+              <button type="button" className="px-2 text-sm underline" onClick={() => {
+                setPositionFilter('all');
+                setCountryFilter('all');
+                setCompletePlayerDisplayLimit(COMPLETE_PLAYER_ROWS_STEP);
+                syncToUrl({ positionFilter: 'all', countryFilter: 'all' });
+              }}>Reset filters</button>
+              </div>
+            </details>
           )}
         </div>
 
@@ -1149,7 +1161,7 @@ export default function StatLeaders() {
               {isTeam
                 ? ` · ${teamGroupLabel} · ${teamMode === 'complete' ? 'full table' : 'quick view'}`
                 : playerMode === 'complete'
-                  ? ` · ${playerGroupLabel} · ${POSITION_OPTIONS.find((option) => option.value === positionFilter)?.label ?? 'All Positions'} · ${selectedCountryLabel}`
+                  ? ` · Sorted by ${playerCols.find((column) => column.key === playerSortCol)?.label} · Scroll for more stats`
                   : ` · ${group} · quick view`}
             </div>
           </div>
@@ -1253,25 +1265,30 @@ export default function StatLeaders() {
         )}
 
         {isCompleteTeam && !isLoading && !error && rankedTeamStats.length > 0 && (
-          <div className={COMPLETE_LEADERS_TABLE_SCROLL}>
+          <div className={`leaders-scroll ${COMPLETE_LEADERS_TABLE_SCROLL}`}>
             <table className={`${TABLE_BASE} ${TABLE_TEXT_CLASS} ${TABLE_MIN_W.lg}`}>
               <thead>
                 <tr className="border-b border-slate-700 bg-slate-800/40">
                   <th className={`${stickyRankHead('bg-slate-900', { stickTop: true })} font-semibold text-slate-400`}>RK</th>
                   <th className={`${stickyTeamHeadAfterRank('bg-slate-900', { stickTop: true })} font-semibold text-slate-400`}>Team</th>
-                  {teamCols.map((col) => (
+                  {visibleTeamCols.map((col) => (
                     <th
                       key={col.key}
                       className={scrollStatHead(
                         `font-semibold cursor-pointer select-none transition-colors ${teamSortCol === col.key ? `text-accent-400` : 'text-slate-400 hover:text-slate-200'}`,
                         { stickTop: true, bg: 'bg-slate-900' },
                       )}
-                      onClick={() => handleTeamSort(col.key)}
+                      aria-sort={teamSortCol === col.key ? (teamSortDir === 'asc' ? 'ascending' : 'descending') : undefined}
                     >
+                      <button type="button" className="min-h-8 min-w-7" onClick={(event) => {
+                        event.currentTarget.closest('table').parentElement.scrollLeft = 0;
+                        handleTeamSort(col.key);
+                      }}>
                       {col.label}
                       {teamSortCol === col.key && (
                         <span className="ml-0.5">{teamSortDir === 'asc' ? '▲' : '▼'}</span>
                       )}
+                      </button>
                     </th>
                   ))}
                 </tr>
@@ -1295,7 +1312,7 @@ export default function StatLeaders() {
                         nameClassName="font-semibold text-slate-200"
                       />
                     </td>
-                    {teamCols.map((col) => (
+                    {visibleTeamCols.map((col) => (
                       <td
                         key={col.key}
                         className={scrollStatCell(teamSortCol === col.key ? `text-accent-300` : '')}
@@ -1324,7 +1341,7 @@ export default function StatLeaders() {
 
         {!isTeam && !isCompletePlayer && !isLoading && !error && rankedFilteredLeaders.length === 0 && (
           <div className="p-12 text-center text-slate-500 text-sm">
-            No data available for this category / season combination.
+            No players matched this category and season.
           </div>
         )}
 
@@ -1335,7 +1352,7 @@ export default function StatLeaders() {
         )}
 
         {isCompletePlayer && !isLoading && !error && rankedCompletePlayers.length > 0 && (
-          <div className={COMPLETE_LEADERS_TABLE_SCROLL}>
+          <div className={`leaders-scroll ${COMPLETE_LEADERS_TABLE_SCROLL}`}>
             <table className={`${TABLE_BASE} ${TABLE_TEXT_CLASS} ${TABLE_MIN_W.lg}`}>
               <thead>
                 <tr className="border-b border-slate-700 bg-slate-800/40">
@@ -1344,19 +1361,24 @@ export default function StatLeaders() {
                     Name
                   </th>
                   <th className={scrollStatHead('text-center font-semibold text-slate-400', { stickTop: true, bg: 'bg-slate-900' })}>POS</th>
-                  {playerCols.map((col) => (
+                  {visiblePlayerCols.map((col) => (
                     <th
                       key={col.key}
                       className={scrollStatHead(
                         `font-semibold cursor-pointer select-none transition-colors ${playerSortCol === col.key ? `text-accent-400` : 'text-slate-400 hover:text-slate-200'}`,
                         { stickTop: true, bg: 'bg-slate-900' },
                       )}
-                      onClick={() => handlePlayerSort(col.key)}
+                      aria-sort={playerSortCol === col.key ? (playerSortDir === 'asc' ? 'ascending' : 'descending') : undefined}
                     >
+                      <button type="button" className="min-h-8 min-w-7" onClick={(event) => {
+                        event.currentTarget.closest('table').parentElement.scrollLeft = 0;
+                        handlePlayerSort(col.key);
+                      }}>
                       {col.label}
                       {playerSortCol === col.key && (
                         <span className="ml-0.5">{playerSortDir === 'asc' ? '▲' : '▼'}</span>
                       )}
+                      </button>
                     </th>
                   ))}
                 </tr>
@@ -1385,7 +1407,7 @@ export default function StatLeaders() {
                     <td className={scrollStatCell('text-center text-slate-500', { align: 'text-center' })}>
                       {getPlayerPosition(row) || '—'}
                     </td>
-                    {playerCols.map((col) => (
+                    {visiblePlayerCols.map((col) => (
                       <td
                         key={col.key}
                         className={scrollStatCell(playerSortCol === col.key ? `text-accent-300` : '')}

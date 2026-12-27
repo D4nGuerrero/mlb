@@ -298,7 +298,7 @@ export default function APIDocs() {
           onClick={() => setSidebarOpen(false)}
         />
       )}
-      <aside
+      <aside inert={!sidebarOpen} id="docs-menu" onKeyDown={(e) => { if (e.key === 'Escape') { setSidebarOpen(false); document.getElementById('docs-toggle')?.focus(); } }}
         className={`fixed top-0 left-0 h-full w-72 z-50 bg-slate-900 border-r border-slate-700 transform transition-transform duration-300 lg:hidden flex flex-col ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
@@ -309,7 +309,7 @@ export default function APIDocs() {
             <div className={`text-xs text-accent-400`}>v1.0 · No Auth Required</div>
           </div>
           <button
-            onClick={() => setSidebarOpen(false)}
+            aria-label="Close documentation menu" onClick={() => setSidebarOpen(false)}
             className="text-slate-400 hover:text-white p-1"
           >
             ✕
@@ -323,14 +323,18 @@ export default function APIDocs() {
       {/* ── MAIN CONTENT ────────────────────────────────────────────────── */}
       <main ref={mainRef} className="flex-1 lg:ml-64 xl:ml-72 min-w-0">
         {/* Mobile top bar */}
-        <div className="lg:hidden sticky top-0 z-30 bg-slate-950/90 backdrop-blur border-b border-slate-800 px-4 py-3 flex items-center gap-3">
+        <div className="lg:hidden sticky top-0 z-30 bg-slate-900 text-slate-100 backdrop-blur border-b border-slate-800 px-4 py-3 flex items-center gap-3">
           <button
-            onClick={() => setSidebarOpen(true)}
+            id="docs-toggle" aria-label="Open documentation menu" aria-expanded={sidebarOpen} aria-controls="docs-menu"
+            onClick={() => {
+              setSidebarOpen(true);
+              requestAnimationFrame(() => document.querySelector('#docs-menu button')?.focus());
+            }}
             className="p-2 bg-slate-800 hover:bg-slate-700 rounded-xl transition-colors"
           >
-            <span className="block w-4 h-0.5 bg-white mb-1" />
-            <span className="block w-4 h-0.5 bg-white mb-1" />
-            <span className="block w-3 h-0.5 bg-white" />
+            <span className="block w-4 h-0.5 bg-current mb-1" />
+            <span className="block w-4 h-0.5 bg-current mb-1" />
+            <span className="block w-3 h-0.5 bg-current" />
           </button>
           <div className="text-sm font-medium">MLB Stats API Docs</div>
         </div>

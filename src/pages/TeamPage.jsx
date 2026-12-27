@@ -2130,15 +2130,9 @@ function RosterTab({
   return (
     <div className="space-y-5">
       {countryGroups.length > 0 && (
-        <section className="rounded-3xl border border-slate-700/60 bg-slate-900/70 p-4">
-          <div className="flex items-start justify-between gap-3 mb-3">
-            <div>
-              <div className="text-[10px] text-slate-500 uppercase tracking-[0.2em]">Diversity</div>
-              <div className="text-xs text-slate-400">Birth countries on the active roster</div>
-            </div>
-            <div className="text-xs font-semibold text-slate-500">{roster?.length ?? 0} players</div>
-          </div>
-          <div className="flex flex-wrap gap-2">
+        <details className="rounded-2xl border border-slate-700 bg-slate-900 p-3">
+          <summary className="cursor-pointer text-sm text-slate-300">{season} roster · {roster?.length ?? 0} players · Birth countries</summary>
+          <div className="mt-3 flex flex-wrap gap-2">
             {countryGroups.map((group) => (
               <button
                 key={group.country}
@@ -2158,7 +2152,7 @@ function RosterTab({
               </button>
             ))}
           </div>
-        </section>
+        </details>
       )}
 
       {Object.entries(grouped).map(([posType, players]) => (
