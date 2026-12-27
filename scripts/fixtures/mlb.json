@@ -1,0 +1,1878 @@
+{
+  "recorded": "2026-12-27",
+  "people": [
+    {
+      "id": 665742,
+      "fullName": "Juan Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 121,
+        "name": "New York Mets"
+      },
+      "primaryPosition": {
+        "name": "Outfielder",
+        "abbreviation": "LF"
+      }
+    },
+    {
+      "id": 642397,
+      "fullName": "Gregory Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 134,
+        "name": "Pittsburgh Pirates"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 670869,
+      "fullName": "Livan Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 695,
+        "name": "Leones del Caracas"
+      },
+      "primaryPosition": {
+        "name": "Shortstop",
+        "abbreviation": "SS"
+      }
+    },
+    {
+      "id": 808279,
+      "fullName": "Elian Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 527,
+        "name": "Salt River Rafters"
+      },
+      "primaryPosition": {
+        "name": "Outfield",
+        "abbreviation": "OF"
+      }
+    },
+    {
+      "id": 666728,
+      "fullName": "Carlos Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 675,
+        "name": "Caneros de los Mochis"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 805792,
+      "fullName": "Charlee Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 492,
+        "name": "Cedar Rapids Kernels"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 808161,
+      "fullName": "Ubaldo Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 526,
+        "name": "Rancho Cucamonga Quakes"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 823455,
+      "fullName": "Petey Soto Jr.",
+      "active": true,
+      "currentTeam": {
+        "id": 3712,
+        "name": "Fayetteville Woodpeckers"
+      },
+      "primaryPosition": {
+        "name": "Shortstop",
+        "abbreviation": "SS"
+      }
+    },
+    {
+      "id": 699041,
+      "fullName": "Juan Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 3712,
+        "name": "Fayetteville Woodpeckers"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 821419,
+      "fullName": "Juarlin Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 604,
+        "name": "DSL Blue Jays Blue"
+      },
+      "primaryPosition": {
+        "name": "Shortstop",
+        "abbreviation": "SS"
+      }
+    },
+    {
+      "id": 821079,
+      "fullName": "Randy Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 604,
+        "name": "DSL Blue Jays Blue"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 830027,
+      "fullName": "Yordani Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 1997,
+        "name": "ACL White Sox"
+      },
+      "primaryPosition": {
+        "name": "Shortstop",
+        "abbreviation": "SS"
+      }
+    },
+    {
+      "id": 829039,
+      "fullName": "Dorian Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 471,
+        "name": "FCL Red Sox"
+      },
+      "primaryPosition": {
+        "name": "Shortstop",
+        "abbreviation": "SS"
+      }
+    },
+    {
+      "id": 832695,
+      "fullName": "Wagner Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 604,
+        "name": "DSL Blue Jays Blue"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 820898,
+      "fullName": "Fabian Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 404,
+        "name": "ACL Angels"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 834895,
+      "fullName": "Randy Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 622,
+        "name": "DSL Padres Brown"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 840597,
+      "fullName": "Moises Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 2134,
+        "name": "DSL Giants Black"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 837092,
+      "fullName": "Diego Soto",
+      "active": true,
+      "currentTeam": {
+        "id": 675,
+        "name": "Caneros de los Mochis"
+      },
+      "primaryPosition": {
+        "name": "Outfield",
+        "abbreviation": "OF"
+      }
+    },
+    {
+      "id": 434567,
+      "fullName": "Geovany Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 145,
+        "name": "Chicago White Sox"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 122547,
+      "fullName": "Mario Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 113,
+        "name": "Cincinnati Reds"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 519304,
+      "fullName": "Neftali Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 685,
+        "name": "Cangrejeros de Santurce"
+      },
+      "primaryPosition": {
+        "name": "First Base",
+        "abbreviation": "1B"
+      }
+    },
+    {
+      "id": 519303,
+      "fullName": "Elliot Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 561,
+        "name": "Salt Lake Bees"
+      },
+      "primaryPosition": {
+        "name": "Shortstop",
+        "abbreviation": "SS"
+      }
+    },
+    {
+      "id": 543803,
+      "fullName": "Giovanni Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 4087,
+        "name": "Senadores de San Juan"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 462501,
+      "fullName": "Luis Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 535,
+        "name": "Sarasota Reds"
+      },
+      "primaryPosition": {
+        "name": "Outfield",
+        "abbreviation": "OF"
+      }
+    },
+    {
+      "id": 455396,
+      "fullName": "Alexander Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 538,
+        "name": "New Britain Rock Cats"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 592770,
+      "fullName": "Wendell Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 450,
+        "name": "Daytona Tortugas"
+      },
+      "primaryPosition": {
+        "name": "Shortstop",
+        "abbreviation": "SS"
+      }
+    },
+    {
+      "id": 645310,
+      "fullName": "Junior Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 233,
+        "name": "Charleston RiverDogs"
+      },
+      "primaryPosition": {
+        "name": "Outfielder",
+        "abbreviation": "CF"
+      }
+    },
+    {
+      "id": 650675,
+      "fullName": "Isael Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 479,
+        "name": "Jupiter Hammerheads"
+      },
+      "primaryPosition": {
+        "name": "Outfielder",
+        "abbreviation": "RF"
+      }
+    },
+    {
+      "id": 466089,
+      "fullName": "Saul Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 675,
+        "name": "Caneros de los Mochis"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 510721,
+      "fullName": "Ramon Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 4444,
+        "name": "Generales de Durango"
+      },
+      "primaryPosition": {
+        "name": "Second Base",
+        "abbreviation": "2B"
+      }
+    },
+    {
+      "id": 465038,
+      "fullName": "Alejandro Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 5567,
+        "name": "El Aguila de Veracruz"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 466060,
+      "fullName": "Gilberto Sotomayor",
+      "active": false,
+      "currentTeam": {
+        "id": 434,
+        "name": "Potros de Tijuana"
+      },
+      "primaryPosition": {
+        "name": "Outfield",
+        "abbreviation": "OF"
+      }
+    },
+    {
+      "id": 477586,
+      "fullName": "Cruz Antonio Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 528,
+        "name": "Tecolotes de Nuevo Laredo"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 619771,
+      "fullName": "Jorge Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 442,
+        "name": "Olmecas de Tabasco"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 682922,
+      "fullName": "Oscar Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 520,
+        "name": "Pericos de Puebla"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 619977,
+      "fullName": "Rodolfo Soto Dominguez",
+      "active": false,
+      "currentTeam": {
+        "id": 528,
+        "name": "Rieleros de Aguascalientes"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 538176,
+      "fullName": "Daniel Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 520,
+        "name": "Pericos de Puebla"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 468239,
+      "fullName": "Darwin Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 503,
+        "name": "Brevard County Manatees"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 469125,
+      "fullName": "Jesus Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 420,
+        "name": "Burlington Bees"
+      },
+      "primaryPosition": {
+        "name": "Shortstop",
+        "abbreviation": "SS"
+      }
+    },
+    {
+      "id": 621708,
+      "fullName": "Rodolfo Soto Patino",
+      "active": false,
+      "currentTeam": {
+        "id": 502,
+        "name": "Saraperos de Saltillo"
+      },
+      "primaryPosition": {
+        "name": "Second Base",
+        "abbreviation": "2B"
+      }
+    },
+    {
+      "id": 661320,
+      "fullName": "Alan Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 579,
+        "name": "Guerreros de Oaxaca"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 449868,
+      "fullName": "Tony Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 495,
+        "name": "Lexington Legends"
+      },
+      "primaryPosition": {
+        "name": "Third Base",
+        "abbreviation": "3B"
+      }
+    },
+    {
+      "id": 455037,
+      "fullName": "Enyelbert Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 696,
+        "name": "Navegantes del Magallanes"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 596109,
+      "fullName": "Elvin Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 4364,
+        "name": "Grand Junction Rockies"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 467158,
+      "fullName": "Roberto Sotolongo",
+      "active": false,
+      "currentTeam": {
+        "id": 450,
+        "name": "Daytona Cubs"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 695222,
+      "fullName": "Wally Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 550,
+        "name": "South Bend Cubs"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 453840,
+      "fullName": "Jorge Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 515,
+        "name": "Modesto A's"
+      },
+      "primaryPosition": {
+        "name": "Catcher",
+        "abbreviation": "C"
+      }
+    },
+    {
+      "id": 554108,
+      "fullName": "Michael Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 554,
+        "name": "Beloit Snappers"
+      },
+      "primaryPosition": {
+        "name": "First Base",
+        "abbreviation": "1B"
+      }
+    },
+    {
+      "id": 456287,
+      "fullName": "Emison Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 3713,
+        "name": "Fort Lauderdale Red Sox"
+      },
+      "primaryPosition": {
+        "name": "Shortstop",
+        "abbreviation": "SS"
+      }
+    },
+    {
+      "id": 460346,
+      "fullName": "Edgar Soto",
+      "active": false,
+      "currentTeam": {
+        "id": 587,
+        "name": "Tampa Yankees"
+      },
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    }
+  ],
+  "profile": [
+    {
+      "id": 660271,
+      "fullName": "Shohei Ohtani",
+      "active": true,
+      "primaryPosition": {
+        "name": "Two-Way Player",
+        "abbreviation": "TWP"
+      }
+    },
+    {
+      "id": 595014,
+      "fullName": "Blake Treinen",
+      "active": true,
+      "primaryPosition": {
+        "name": "Pitcher",
+        "abbreviation": "P"
+      }
+    },
+    {
+      "id": 121578,
+      "fullName": "Babe Ruth",
+      "active": false,
+      "primaryPosition": {
+        "name": "Outfielder",
+        "abbreviation": "RF"
+      }
+    },
+    {
+      "id": 665742,
+      "fullName": "Juan Soto",
+      "active": true,
+      "primaryPosition": {
+        "name": "Outfielder",
+        "abbreviation": "LF"
+      }
+    }
+  ],
+  "feed": {
+    "gamePk": 775296,
+    "metaData": {
+      "wait": 10,
+      "timeStamp": "20241031_035122",
+      "gameEvents": [
+        "strikeout",
+        "game_finished"
+      ],
+      "logicalEvents": [
+        "midInning",
+        "countChange",
+        "count13",
+        "gameStateChangeToGameOver"
+      ]
+    },
+    "gameData": {
+      "status": {
+        "abstractGameState": "Final",
+        "codedGameState": "F",
+        "detailedState": "Final",
+        "statusCode": "F",
+        "startTimeTBD": false,
+        "abstractGameCode": "F"
+      },
+      "teams": {
+        "away": {
+          "springLeague": {
+            "id": 114,
+            "name": "Cactus League",
+            "link": "/api/v1/league/114",
+            "abbreviation": "CL"
+          },
+          "allStarStatus": "N",
+          "id": 119,
+          "name": "Los Angeles Dodgers",
+          "link": "/api/v1/teams/119",
+          "season": 2024,
+          "venue": {
+            "id": 22,
+            "name": "Dodger Stadium",
+            "link": "/api/v1/venues/22"
+          },
+          "springVenue": {
+            "id": 3809,
+            "link": "/api/v1/venues/3809"
+          },
+          "teamCode": "lan",
+          "fileCode": "la",
+          "abbreviation": "LAD",
+          "teamName": "Dodgers",
+          "locationName": "Los Angeles",
+          "firstYearOfPlay": "1884",
+          "league": {
+            "id": 104,
+            "name": "National League",
+            "link": "/api/v1/league/104"
+          },
+          "division": {
+            "id": 203,
+            "name": "National League West",
+            "link": "/api/v1/divisions/203"
+          },
+          "sport": {
+            "id": 1,
+            "link": "/api/v1/sports/1",
+            "name": "Major League Baseball"
+          },
+          "shortName": "LA Dodgers",
+          "record": {
+            "gamesPlayed": 5,
+            "wildCardGamesBack": "-",
+            "leagueGamesBack": "-",
+            "springLeagueGamesBack": "-",
+            "sportGamesBack": "-",
+            "divisionGamesBack": "-",
+            "conferenceGamesBack": "-",
+            "leagueRecord": {
+              "wins": 4,
+              "losses": 1,
+              "ties": 0,
+              "pct": ".800"
+            },
+            "records": {},
+            "divisionLeader": false,
+            "wins": 4,
+            "losses": 1,
+            "winningPercentage": ".800"
+          },
+          "franchiseName": "Los Angeles",
+          "clubName": "Dodgers",
+          "active": true
+        },
+        "home": {
+          "springLeague": {
+            "id": 115,
+            "name": "Grapefruit League",
+            "link": "/api/v1/league/115",
+            "abbreviation": "GL"
+          },
+          "allStarStatus": "N",
+          "id": 147,
+          "name": "New York Yankees",
+          "link": "/api/v1/teams/147",
+          "season": 2024,
+          "venue": {
+            "id": 3313,
+            "name": "Yankee Stadium",
+            "link": "/api/v1/venues/3313"
+          },
+          "springVenue": {
+            "id": 2523,
+            "link": "/api/v1/venues/2523"
+          },
+          "teamCode": "nya",
+          "fileCode": "nyy",
+          "abbreviation": "NYY",
+          "teamName": "Yankees",
+          "locationName": "Bronx",
+          "firstYearOfPlay": "1903",
+          "league": {
+            "id": 103,
+            "name": "American League",
+            "link": "/api/v1/league/103"
+          },
+          "division": {
+            "id": 201,
+            "name": "American League East",
+            "link": "/api/v1/divisions/201"
+          },
+          "sport": {
+            "id": 1,
+            "link": "/api/v1/sports/1",
+            "name": "Major League Baseball"
+          },
+          "shortName": "NY Yankees",
+          "record": {
+            "gamesPlayed": 5,
+            "wildCardGamesBack": "-",
+            "leagueGamesBack": "-",
+            "springLeagueGamesBack": "-",
+            "sportGamesBack": "-",
+            "divisionGamesBack": "-",
+            "conferenceGamesBack": "-",
+            "leagueRecord": {
+              "wins": 1,
+              "losses": 4,
+              "ties": 0,
+              "pct": ".200"
+            },
+            "records": {},
+            "divisionLeader": false,
+            "wins": 1,
+            "losses": 4,
+            "winningPercentage": ".200"
+          },
+          "franchiseName": "New York",
+          "clubName": "Yankees",
+          "active": true
+        }
+      },
+      "datetime": {
+        "dateTime": "2024-10-31T00:08:00Z",
+        "originalDate": "2024-10-30",
+        "officialDate": "2024-10-30",
+        "dayNight": "night",
+        "time": "8:08",
+        "ampm": "PM"
+      },
+      "game": {
+        "pk": 775296,
+        "type": "W",
+        "doubleHeader": "N",
+        "id": "2024/10/30/lanmlb-nyamlb-1",
+        "gamedayType": "P",
+        "tiebreaker": "N",
+        "gameNumber": 1,
+        "calendarEventID": "14-775296-2024-10-30",
+        "season": "2024",
+        "seasonDisplay": "2024"
+      },
+      "venue": {
+        "id": 3313,
+        "name": "Yankee Stadium",
+        "link": "/api/v1/venues/3313",
+        "location": {
+          "address1": "One East 161st Street",
+          "city": "Bronx",
+          "state": "New York",
+          "stateAbbrev": "NY",
+          "postalCode": "10451",
+          "defaultCoordinates": {
+            "latitude": 40.82919482,
+            "longitude": -73.9264977
+          },
+          "azimuthAngle": 75,
+          "elevation": 55,
+          "country": "USA",
+          "phone": "(718) 293-4300"
+        },
+        "timeZone": {
+          "tz": "EST",
+          "id": "America/New_York",
+          "offset": -5,
+          "offsetAtGameTime": -4
+        },
+        "fieldInfo": {
+          "capacity": 46537,
+          "turfType": "Grass",
+          "roofType": "Open",
+          "leftLine": 318,
+          "leftCenter": 399,
+          "center": 408,
+          "rightCenter": 385,
+          "rightLine": 314
+        },
+        "active": true,
+        "season": "2024"
+      }
+    },
+    "liveData": {
+      "linescore": {
+        "currentInning": 9,
+        "currentInningOrdinal": "9th",
+        "inningState": "Bottom",
+        "inningHalf": "Bottom",
+        "isTopInning": false,
+        "scheduledInnings": 9,
+        "innings": [
+          {
+            "num": 1,
+            "ordinalNum": "1st",
+            "home": {
+              "runs": 3,
+              "hits": 2,
+              "errors": 0,
+              "leftOnBase": 0
+            },
+            "away": {
+              "runs": 0,
+              "hits": 0,
+              "errors": 0,
+              "leftOnBase": 0
+            }
+          },
+          {
+            "num": 2,
+            "ordinalNum": "2nd",
+            "home": {
+              "runs": 1,
+              "hits": 2,
+              "errors": 0,
+              "leftOnBase": 3
+            },
+            "away": {
+              "runs": 0,
+              "hits": 0,
+              "errors": 0,
+              "leftOnBase": 0
+            }
+          },
+          {
+            "num": 3,
+            "ordinalNum": "3rd",
+            "home": {
+              "runs": 1,
+              "hits": 1,
+              "errors": 0,
+              "leftOnBase": 0
+            },
+            "away": {
+              "runs": 0,
+              "hits": 0,
+              "errors": 0,
+              "leftOnBase": 1
+            }
+          },
+          {
+            "num": 4,
+            "ordinalNum": "4th",
+            "home": {
+              "runs": 0,
+              "hits": 1,
+              "errors": 0,
+              "leftOnBase": 2
+            },
+            "away": {
+              "runs": 0,
+              "hits": 0,
+              "errors": 0,
+              "leftOnBase": 1
+            }
+          },
+          {
+            "num": 5,
+            "ordinalNum": "5th",
+            "home": {
+              "runs": 0,
+              "hits": 1,
+              "errors": 2,
+              "leftOnBase": 3
+            },
+            "away": {
+              "runs": 5,
+              "hits": 4,
+              "errors": 0,
+              "leftOnBase": 2
+            }
+          },
+          {
+            "num": 6,
+            "ordinalNum": "6th",
+            "home": {
+              "runs": 1,
+              "hits": 0,
+              "errors": 0,
+              "leftOnBase": 2
+            },
+            "away": {
+              "runs": 0,
+              "hits": 0,
+              "errors": 0,
+              "leftOnBase": 0
+            }
+          },
+          {
+            "num": 7,
+            "ordinalNum": "7th",
+            "home": {
+              "runs": 0,
+              "hits": 0,
+              "errors": 0,
+              "leftOnBase": 0
+            },
+            "away": {
+              "runs": 0,
+              "hits": 0,
+              "errors": 0,
+              "leftOnBase": 2
+            }
+          },
+          {
+            "num": 8,
+            "ordinalNum": "8th",
+            "home": {
+              "runs": 0,
+              "hits": 1,
+              "errors": 1,
+              "leftOnBase": 2
+            },
+            "away": {
+              "runs": 2,
+              "hits": 2,
+              "errors": 0,
+              "leftOnBase": 2
+            }
+          },
+          {
+            "num": 9,
+            "ordinalNum": "9th",
+            "home": {
+              "runs": 0,
+              "hits": 0,
+              "errors": 0,
+              "leftOnBase": 0
+            },
+            "away": {
+              "runs": 0,
+              "hits": 1,
+              "errors": 0,
+              "leftOnBase": 2
+            }
+          }
+        ],
+        "teams": {
+          "home": {
+            "runs": 6,
+            "hits": 8,
+            "errors": 3,
+            "leftOnBase": 12
+          },
+          "away": {
+            "runs": 7,
+            "hits": 7,
+            "errors": 0,
+            "leftOnBase": 10
+          }
+        },
+        "defense": {
+          "pitcher": {
+            "id": 621111,
+            "fullName": "Walker Buehler",
+            "link": "/api/v1/people/621111",
+            "nameSlug": "walker-buehler-621111"
+          },
+          "catcher": {
+            "id": 669257,
+            "fullName": "Will Smith",
+            "link": "/api/v1/people/669257",
+            "nameSlug": "will-smith-669257"
+          },
+          "first": {
+            "id": 518692,
+            "fullName": "Freddie Freeman",
+            "link": "/api/v1/people/518692",
+            "nameSlug": "freddie-freeman-518692"
+          },
+          "second": {
+            "id": 666158,
+            "fullName": "Gavin Lux",
+            "link": "/api/v1/people/666158",
+            "nameSlug": "gavin-lux-666158"
+          },
+          "third": {
+            "id": 571970,
+            "fullName": "Max Muncy",
+            "link": "/api/v1/people/571970",
+            "nameSlug": "max-muncy-571970"
+          },
+          "shortstop": {
+            "id": 669242,
+            "fullName": "Tommy Edman",
+            "link": "/api/v1/people/669242",
+            "nameSlug": "tommy-edman-669242"
+          },
+          "left": {
+            "id": 621035,
+            "fullName": "Chris Taylor",
+            "link": "/api/v1/people/621035",
+            "nameSlug": "chris-taylor-621035"
+          },
+          "center": {
+            "id": 571771,
+            "fullName": "Enrique Hernández",
+            "link": "/api/v1/people/571771",
+            "nameSlug": "enrique-hernandez-571771"
+          },
+          "right": {
+            "id": 605141,
+            "fullName": "Mookie Betts",
+            "link": "/api/v1/people/605141",
+            "nameSlug": "mookie-betts-605141"
+          },
+          "batter": {
+            "id": 666158,
+            "fullName": "Gavin Lux",
+            "link": "/api/v1/people/666158",
+            "nameSlug": "gavin-lux-666158"
+          },
+          "onDeck": {
+            "id": 660271,
+            "fullName": "Shohei Ohtani",
+            "link": "/api/v1/people/660271",
+            "nameSlug": "shohei-ohtani-660271"
+          },
+          "inHole": {
+            "id": 605141,
+            "fullName": "Mookie Betts",
+            "link": "/api/v1/people/605141",
+            "nameSlug": "mookie-betts-605141"
+          },
+          "battingOrder": 9,
+          "team": {
+            "id": 119,
+            "name": "Los Angeles Dodgers",
+            "link": "/api/v1/teams/119"
+          }
+        },
+        "offense": {
+          "batter": {
+            "id": 657077,
+            "fullName": "Alex Verdugo",
+            "link": "/api/v1/people/657077",
+            "nameSlug": "alex-verdugo-657077"
+          },
+          "onDeck": {
+            "id": 650402,
+            "fullName": "Gleyber Torres",
+            "link": "/api/v1/people/650402",
+            "nameSlug": "gleyber-torres-650402"
+          },
+          "inHole": {
+            "id": 665742,
+            "fullName": "Juan Soto",
+            "link": "/api/v1/people/665742",
+            "nameSlug": "juan-soto-665742"
+          },
+          "pitcher": {
+            "id": 643410,
+            "fullName": "Mark Leiter Jr.",
+            "link": "/api/v1/people/643410",
+            "nameSlug": "mark-leiter-jr-643410"
+          },
+          "battingOrder": 9,
+          "team": {
+            "id": 147,
+            "name": "New York Yankees",
+            "link": "/api/v1/teams/147"
+          }
+        },
+        "balls": 1,
+        "strikes": 3,
+        "outs": 3
+      },
+      "decisions": {
+        "winner": {
+          "id": 595014,
+          "fullName": "Blake Treinen",
+          "link": "/api/v1/people/595014",
+          "nameSlug": "blake-treinen-595014"
+        },
+        "loser": {
+          "id": 592454,
+          "fullName": "Tommy Kahnle",
+          "link": "/api/v1/people/592454",
+          "nameSlug": "tommy-kahnle-592454"
+        },
+        "save": {
+          "id": 621111,
+          "fullName": "Walker Buehler",
+          "link": "/api/v1/people/621111",
+          "nameSlug": "walker-buehler-621111"
+        }
+      },
+      "plays": {
+        "allPlays": [],
+        "scoringPlays": []
+      },
+      "boxscore": {
+        "teams": {
+          "home": {
+            "team": {
+              "springLeague": {
+                "id": 115,
+                "name": "Grapefruit League",
+                "link": "/api/v1/league/115",
+                "abbreviation": "GL"
+              },
+              "allStarStatus": "N",
+              "id": 147,
+              "name": "New York Yankees",
+              "link": "/api/v1/teams/147"
+            },
+            "teamStats": {
+              "batting": {
+                "flyOuts": 5,
+                "groundOuts": 9,
+                "airOuts": 9,
+                "runs": 6,
+                "doubles": 2,
+                "triples": 0,
+                "homeRuns": 3,
+                "strikeOuts": 9,
+                "baseOnBalls": 9,
+                "intentionalWalks": 0,
+                "hits": 8,
+                "hitByPitch": 1,
+                "avg": ".212",
+                "atBats": 34,
+                "obp": ".332",
+                "slg": ".412",
+                "ops": ".744",
+                "caughtStealing": 0,
+                "stolenBases": 0,
+                "stolenBasePercentage": ".---",
+                "groundIntoDoublePlay": 0,
+                "groundIntoTriplePlay": 0,
+                "plateAppearances": 45,
+                "totalBases": 19,
+                "rbi": 6,
+                "leftOnBase": 21,
+                "sacBunts": 0,
+                "sacFlies": 1,
+                "catchersInterference": 0,
+                "pickoffs": 0,
+                "atBatsPerHomeRun": "11.33",
+                "popOuts": 1,
+                "lineOuts": 3
+              },
+              "pitching": {
+                "flyOuts": 9,
+                "groundOuts": 7,
+                "airOuts": 13,
+                "runs": 7,
+                "doubles": 1,
+                "triples": 0,
+                "homeRuns": 0,
+                "strikeOuts": 9,
+                "baseOnBalls": 7,
+                "intentionalWalks": 0,
+                "hits": 7,
+                "hitByPitch": 0,
+                "atBats": 34,
+                "obp": ".326",
+                "caughtStealing": 0,
+                "stolenBases": 0,
+                "stolenBasePercentage": ".---",
+                "caughtStealingPercentage": ".---",
+                "numberOfPitches": 156,
+                "era": "3.83",
+                "inningsPitched": "9.0",
+                "saveOpportunities": 0,
+                "earnedRuns": 2,
+                "whip": "1.16",
+                "battersFaced": 44,
+                "outs": 27,
+                "completeGames": 0,
+                "shutouts": 0,
+                "pitchesThrown": 156,
+                "balls": 56,
+                "strikes": 100,
+                "strikePercentage": ".640",
+                "hitBatsmen": 0,
+                "balks": 1,
+                "wildPitches": 0,
+                "pickoffs": 0,
+                "groundOutsToAirouts": "0.54",
+                "rbi": 7,
+                "pitchesPerInning": "17.33",
+                "runsScoredPer9": "7.00",
+                "homeRunsPer9": "0.00",
+                "inheritedRunners": 0,
+                "inheritedRunnersScored": 0,
+                "catchersInterference": 1,
+                "sacBunts": 0,
+                "sacFlies": 2,
+                "passedBall": 0,
+                "popOuts": 1,
+                "lineOuts": 3
+              },
+              "fielding": {
+                "caughtStealing": 0,
+                "stolenBases": 0,
+                "stolenBasePercentage": ".---",
+                "caughtStealingPercentage": ".---",
+                "assists": 4,
+                "putOuts": 27,
+                "errors": 3,
+                "chances": 33,
+                "passedBall": 0,
+                "pickoffs": 0
+              }
+            },
+            "batters": [
+              650402
+            ],
+            "pitchers": [
+              543037
+            ],
+            "battingOrder": [
+              650402
+            ],
+            "players": {
+              "ID650402": {
+                "person": {
+                  "id": 650402,
+                  "fullName": "Gleyber Torres",
+                  "link": "/api/v1/people/650402",
+                  "nameSlug": "gleyber-torres-650402"
+                },
+                "position": {
+                  "code": "4",
+                  "name": "Second Base",
+                  "type": "Infielder",
+                  "abbreviation": "2B"
+                },
+                "stats": {
+                  "batting": {
+                    "summary": "0-5 | K",
+                    "gamesPlayed": 1,
+                    "flyOuts": 1,
+                    "groundOuts": 2,
+                    "airOuts": 2,
+                    "runs": 0,
+                    "doubles": 0,
+                    "triples": 0,
+                    "homeRuns": 0,
+                    "strikeOuts": 1,
+                    "baseOnBalls": 0,
+                    "intentionalWalks": 0,
+                    "hits": 0,
+                    "hitByPitch": 0,
+                    "atBats": 5,
+                    "caughtStealing": 0,
+                    "stolenBases": 0,
+                    "stolenBasePercentage": ".---",
+                    "groundIntoDoublePlay": 0,
+                    "groundIntoTriplePlay": 0,
+                    "plateAppearances": 5,
+                    "totalBases": 0,
+                    "rbi": 0,
+                    "leftOnBase": 5,
+                    "sacBunts": 0,
+                    "sacFlies": 0,
+                    "catchersInterference": 0,
+                    "pickoffs": 0,
+                    "atBatsPerHomeRun": "-.--",
+                    "popOuts": 1,
+                    "lineOuts": 0
+                  },
+                  "pitching": {},
+                  "fielding": {
+                    "gamesStarted": 1,
+                    "caughtStealing": 0,
+                    "stolenBases": 0,
+                    "stolenBasePercentage": ".---",
+                    "caughtStealingPercentage": ".---",
+                    "assists": 0,
+                    "putOuts": 0,
+                    "errors": 0,
+                    "chances": 0,
+                    "fielding": ".000",
+                    "passedBall": 0,
+                    "pickoffs": 0
+                  }
+                },
+                "battingOrder": "100"
+              },
+              "ID543037": {
+                "person": {
+                  "id": 543037,
+                  "fullName": "Gerrit Cole",
+                  "link": "/api/v1/people/543037",
+                  "nameSlug": "gerrit-cole-543037"
+                },
+                "position": {
+                  "code": "1",
+                  "name": "Pitcher",
+                  "type": "Pitcher",
+                  "abbreviation": "P"
+                },
+                "stats": {
+                  "batting": {},
+                  "pitching": {
+                    "summary": "6.2 IP, 0 ER, 6 K, 4 BB",
+                    "gamesPlayed": 1,
+                    "gamesStarted": 1,
+                    "flyOuts": 6,
+                    "groundOuts": 6,
+                    "airOuts": 10,
+                    "runs": 5,
+                    "doubles": 1,
+                    "triples": 0,
+                    "homeRuns": 0,
+                    "strikeOuts": 6,
+                    "baseOnBalls": 4,
+                    "intentionalWalks": 0,
+                    "hits": 4,
+                    "hitByPitch": 0,
+                    "atBats": 26,
+                    "caughtStealing": 0,
+                    "stolenBases": 0,
+                    "stolenBasePercentage": ".---",
+                    "numberOfPitches": 108,
+                    "inningsPitched": "6.2",
+                    "wins": 0,
+                    "losses": 0,
+                    "saves": 0,
+                    "saveOpportunities": 0,
+                    "holds": 0,
+                    "blownSaves": 0,
+                    "earnedRuns": 0,
+                    "battersFaced": 30,
+                    "outs": 20,
+                    "gamesPitched": 1,
+                    "completeGames": 0,
+                    "shutouts": 0,
+                    "pitchesThrown": 108,
+                    "balls": 32,
+                    "strikes": 76,
+                    "strikePercentage": ".700",
+                    "hitBatsmen": 0,
+                    "balks": 0,
+                    "wildPitches": 0,
+                    "pickoffs": 0,
+                    "rbi": 5,
+                    "gamesFinished": 0,
+                    "runsScoredPer9": "6.75",
+                    "homeRunsPer9": "0.00",
+                    "inheritedRunners": 0,
+                    "inheritedRunnersScored": 0,
+                    "catchersInterference": 0,
+                    "sacBunts": 0,
+                    "sacFlies": 0,
+                    "passedBall": 0,
+                    "popOuts": 1,
+                    "lineOuts": 3
+                  },
+                  "fielding": {
+                    "gamesStarted": 1,
+                    "caughtStealing": 0,
+                    "stolenBases": 0,
+                    "stolenBasePercentage": ".---",
+                    "caughtStealingPercentage": ".---",
+                    "assists": 1,
+                    "putOuts": 0,
+                    "errors": 0,
+                    "chances": 1,
+                    "fielding": ".000",
+                    "passedBall": 0,
+                    "pickoffs": 0
+                  }
+                }
+              }
+            }
+          },
+          "away": {
+            "team": {
+              "springLeague": {
+                "id": 114,
+                "name": "Cactus League",
+                "link": "/api/v1/league/114",
+                "abbreviation": "CL"
+              },
+              "allStarStatus": "N",
+              "id": 119,
+              "name": "Los Angeles Dodgers",
+              "link": "/api/v1/teams/119"
+            },
+            "teamStats": {
+              "batting": {
+                "flyOuts": 9,
+                "groundOuts": 7,
+                "airOuts": 13,
+                "runs": 7,
+                "doubles": 1,
+                "triples": 0,
+                "homeRuns": 0,
+                "strikeOuts": 9,
+                "baseOnBalls": 7,
+                "intentionalWalks": 0,
+                "hits": 7,
+                "hitByPitch": 0,
+                "avg": ".206",
+                "atBats": 34,
+                "obp": ".296",
+                "slg": ".406",
+                "ops": ".702",
+                "caughtStealing": 0,
+                "stolenBases": 0,
+                "stolenBasePercentage": ".---",
+                "groundIntoDoublePlay": 0,
+                "groundIntoTriplePlay": 0,
+                "plateAppearances": 44,
+                "totalBases": 8,
+                "rbi": 7,
+                "leftOnBase": 24,
+                "sacBunts": 0,
+                "sacFlies": 2,
+                "catchersInterference": 1,
+                "pickoffs": 0,
+                "atBatsPerHomeRun": "-.--",
+                "popOuts": 1,
+                "lineOuts": 3
+              },
+              "pitching": {
+                "flyOuts": 5,
+                "groundOuts": 9,
+                "airOuts": 9,
+                "runs": 6,
+                "doubles": 2,
+                "triples": 0,
+                "homeRuns": 3,
+                "strikeOuts": 9,
+                "baseOnBalls": 9,
+                "intentionalWalks": 0,
+                "hits": 8,
+                "hitByPitch": 1,
+                "atBats": 34,
+                "obp": ".400",
+                "caughtStealing": 0,
+                "stolenBases": 0,
+                "stolenBasePercentage": ".---",
+                "caughtStealingPercentage": ".---",
+                "numberOfPitches": 186,
+                "era": "4.80",
+                "inningsPitched": "9.0",
+                "saveOpportunities": 0,
+                "earnedRuns": 6,
+                "whip": "1.40",
+                "battersFaced": 45,
+                "outs": 27,
+                "completeGames": 0,
+                "shutouts": 0,
+                "pitchesThrown": 186,
+                "balls": 82,
+                "strikes": 104,
+                "strikePercentage": ".560",
+                "hitBatsmen": 1,
+                "balks": 0,
+                "wildPitches": 1,
+                "pickoffs": 0,
+                "groundOutsToAirouts": "1.00",
+                "rbi": 6,
+                "pitchesPerInning": "20.67",
+                "runsScoredPer9": "6.00",
+                "homeRunsPer9": "3.00",
+                "inheritedRunners": 0,
+                "inheritedRunnersScored": 0,
+                "catchersInterference": 0,
+                "sacBunts": 0,
+                "sacFlies": 1,
+                "passedBall": 0,
+                "popOuts": 1,
+                "lineOuts": 3
+              },
+              "fielding": {
+                "caughtStealing": 0,
+                "stolenBases": 0,
+                "stolenBasePercentage": ".---",
+                "caughtStealingPercentage": ".---",
+                "assists": 9,
+                "putOuts": 27,
+                "errors": 0,
+                "chances": 36,
+                "passedBall": 0,
+                "pickoffs": 0
+              }
+            },
+            "batters": [
+              660271
+            ],
+            "pitchers": [
+              656427
+            ],
+            "battingOrder": [
+              660271
+            ],
+            "players": {
+              "ID660271": {
+                "person": {
+                  "id": 660271,
+                  "fullName": "Shohei Ohtani",
+                  "link": "/api/v1/people/660271",
+                  "nameSlug": "shohei-ohtani-660271"
+                },
+                "position": {
+                  "code": "10",
+                  "name": "Designated Hitter",
+                  "type": "Hitter",
+                  "abbreviation": "DH"
+                },
+                "stats": {
+                  "batting": {
+                    "summary": "0-4 | K",
+                    "gamesPlayed": 1,
+                    "flyOuts": 2,
+                    "groundOuts": 1,
+                    "airOuts": 2,
+                    "runs": 0,
+                    "doubles": 0,
+                    "triples": 0,
+                    "homeRuns": 0,
+                    "strikeOuts": 1,
+                    "baseOnBalls": 0,
+                    "intentionalWalks": 0,
+                    "hits": 0,
+                    "hitByPitch": 0,
+                    "atBats": 4,
+                    "caughtStealing": 0,
+                    "stolenBases": 0,
+                    "stolenBasePercentage": ".---",
+                    "groundIntoDoublePlay": 0,
+                    "groundIntoTriplePlay": 0,
+                    "plateAppearances": 5,
+                    "totalBases": 0,
+                    "rbi": 0,
+                    "leftOnBase": 4,
+                    "sacBunts": 0,
+                    "sacFlies": 0,
+                    "catchersInterference": 1,
+                    "pickoffs": 0,
+                    "atBatsPerHomeRun": "-.--",
+                    "popOuts": 0,
+                    "lineOuts": 0
+                  },
+                  "pitching": {},
+                  "fielding": {
+                    "caughtStealing": 0,
+                    "stolenBases": 0,
+                    "stolenBasePercentage": ".---",
+                    "caughtStealingPercentage": ".---",
+                    "assists": 0,
+                    "putOuts": 0,
+                    "errors": 0,
+                    "chances": 0,
+                    "fielding": ".000",
+                    "passedBall": 0,
+                    "pickoffs": 0
+                  }
+                },
+                "battingOrder": "100"
+              },
+              "ID656427": {
+                "person": {
+                  "id": 656427,
+                  "fullName": "Jack Flaherty",
+                  "link": "/api/v1/people/656427",
+                  "nameSlug": "jack-flaherty-656427"
+                },
+                "position": {
+                  "code": "1",
+                  "name": "Pitcher",
+                  "type": "Pitcher",
+                  "abbreviation": "P"
+                },
+                "stats": {
+                  "batting": {},
+                  "pitching": {
+                    "summary": "1.1 IP, 4 ER, K, BB",
+                    "gamesPlayed": 1,
+                    "gamesStarted": 1,
+                    "flyOuts": 0,
+                    "groundOuts": 2,
+                    "airOuts": 1,
+                    "runs": 4,
+                    "doubles": 1,
+                    "triples": 0,
+                    "homeRuns": 2,
+                    "strikeOuts": 1,
+                    "baseOnBalls": 1,
+                    "intentionalWalks": 0,
+                    "hits": 4,
+                    "hitByPitch": 0,
+                    "atBats": 8,
+                    "caughtStealing": 0,
+                    "stolenBases": 0,
+                    "stolenBasePercentage": ".---",
+                    "numberOfPitches": 35,
+                    "inningsPitched": "1.1",
+                    "wins": 0,
+                    "losses": 0,
+                    "saves": 0,
+                    "saveOpportunities": 0,
+                    "holds": 0,
+                    "blownSaves": 0,
+                    "earnedRuns": 4,
+                    "battersFaced": 9,
+                    "outs": 4,
+                    "gamesPitched": 1,
+                    "completeGames": 0,
+                    "shutouts": 0,
+                    "pitchesThrown": 35,
+                    "balls": 17,
+                    "strikes": 18,
+                    "strikePercentage": ".510",
+                    "hitBatsmen": 0,
+                    "balks": 0,
+                    "wildPitches": 0,
+                    "pickoffs": 0,
+                    "rbi": 4,
+                    "gamesFinished": 0,
+                    "runsScoredPer9": "27.00",
+                    "homeRunsPer9": "13.50",
+                    "inheritedRunners": 0,
+                    "inheritedRunnersScored": 0,
+                    "catchersInterference": 0,
+                    "sacBunts": 0,
+                    "sacFlies": 0,
+                    "passedBall": 0,
+                    "popOuts": 0,
+                    "lineOuts": 1
+                  },
+                  "fielding": {
+                    "gamesStarted": 1,
+                    "caughtStealing": 0,
+                    "stolenBases": 0,
+                    "stolenBasePercentage": ".---",
+                    "caughtStealingPercentage": ".---",
+                    "assists": 0,
+                    "putOuts": 1,
+                    "errors": 0,
+                    "chances": 1,
+                    "fielding": ".000",
+                    "passedBall": 0,
+                    "pickoffs": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "lines": {
+    "121578": [
+      {
+        "season": "1927",
+        "stat": {
+          "gamesPlayed": 151,
+          "homeRuns": 60,
+          "hits": 192,
+          "avg": ".356",
+          "atBats": 540,
+          "ops": "1.258"
+        },
+        "team": {
+          "id": 147,
+          "name": "New York Yankees"
+        }
+      }
+    ],
+    "660271": [
+      {
+        "season": "2024",
+        "stat": {
+          "gamesPlayed": 159,
+          "homeRuns": 54,
+          "hits": 197,
+          "avg": ".310",
+          "atBats": 636,
+          "ops": "1.036"
+        },
+        "team": {
+          "id": 119,
+          "name": "Los Angeles Dodgers"
+        }
+      }
+    ],
+    "665742": [
+      {
+        "season": "2022",
+        "stat": {
+          "gamesPlayed": 101,
+          "homeRuns": 21,
+          "hits": 84,
+          "avg": ".246",
+          "atBats": 342,
+          "ops": ".893"
+        },
+        "team": {
+          "id": 120,
+          "name": "Washington Nationals"
+        }
+      },
+      {
+        "season": "2022",
+        "stat": {
+          "gamesPlayed": 52,
+          "homeRuns": 6,
+          "hits": 43,
+          "avg": ".236",
+          "atBats": 182,
+          "ops": ".778"
+        },
+        "team": {
+          "id": 135,
+          "name": "San Diego Padres"
+        }
+      },
+      {
+        "season": "2022",
+        "stat": {
+          "gamesPlayed": 153,
+          "homeRuns": 27,
+          "hits": 127,
+          "avg": ".242",
+          "atBats": 524,
+          "ops": ".853"
+        }
+      }
+    ]
+  },
+  "playoffs": {
+    "121578": {
+      "gamesPlayed": 41,
+      "homeRuns": 15,
+      "hits": 42,
+      "avg": ".326",
+      "atBats": 129,
+      "slg": ".744"
+    },
+    "665742": {
+      "gamesPlayed": 43,
+      "homeRuns": 11,
+      "hits": 45,
+      "avg": ".281",
+      "atBats": 160,
+      "obp": ".389",
+      "slg": ".538",
+      "ops": ".927"
+    }
+  },
+  "playoffsRecorded": "2026-12-27"
+}

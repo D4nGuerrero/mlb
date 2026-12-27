@@ -30,8 +30,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check lint and baseball rules
+        run: |
+          npm run lint:gate
+          npm run test:app
+
       - name: Build
         run: npm run build
+
+      - name: Check built application in headless Chromium
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:smoke
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v4
