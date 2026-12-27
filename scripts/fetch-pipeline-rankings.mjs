@@ -93,6 +93,10 @@ async function main() {
       const job = jobs[index];
       try {
         const rows = await fetchSelection(job.slug, job.limit);
+        const ids = new Set(rows.map((row) => row?.playerEntity?.player?.id));
+        if (rows.length !== job.limit || ids.size !== job.limit || ids.has(undefined) || ids.has(null)) {
+          throw new Error('Incomplete or duplicate player records');
+        }
         selections[job.slug] = rows;
         process.stdout.write(`✓ ${job.slug} (${rows.length})\n`);
       } catch (err) {
@@ -104,9 +108,14 @@ async function main() {
 
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
-  if (!Object.keys(selections).length) {
-    console.error('No rankings fetched; aborting write.');
-    process.exit(1);
+  if (failures.length) {
+    const previous = fs.existsSync(OUT_FILE) && JSON.parse(fs.readFileSync(OUT_FILE, 'utf8'));
+    if (Number(previous?.season) !== SEASON ||
+        !jobs.every(({ slug, limit }) => previous.selections?.[slug]?.length === limit)) {
+      throw new Error('Incomplete Pipeline rankings and no complete snapshot for this season.');
+    }
+    console.warn('Keeping complete Pipeline snapshot from ' + previous.updatedAt);
+    return;
   }
 
   const payload = {

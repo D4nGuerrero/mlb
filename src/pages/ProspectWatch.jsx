@@ -850,29 +850,33 @@ async function fetchPipelineRankingsFromGraph(selectionSlug, limit = 30) {
   return payload.data?.getPlayerRankingsFromSelection ?? [];
 }
 
-async function fetchPipelineRankingsFromSnapshot(selectionSlug, limit = 30) {
-  const snapshot = await loadPipelineSnapshot();
+async function fetchPipelineRankingsFromSnapshot(selectionSlug, limit, sources) {
+  const snapshot = import.meta.env.DEV ? await loadPipelineSnapshot() :
+    await fetchJson(import.meta.env.BASE_URL + 'data/pipeline/' + selectionSlug + '.json', {
+      ttl: 300000, validate: (d) => d?.selections?.[selectionSlug]?.length === limit && !!d.updatedAt,
+    });
   if (Number(snapshot.season) !== CURRENT_SEASON) throw new Error('Rankings are unavailable for this season.');
   const rows = snapshot?.selections?.[selectionSlug];
   if (!Array.isArray(rows) || !rows.length) {
     throw new Error(`No snapshot rankings for ${selectionSlug}`);
   }
+  if (rows.length < limit) throw new Error('Incomplete rankings for ' + selectionSlug);
+  sources.add('Pipeline snapshot · ' + new Date(snapshot.updatedAt).toLocaleDateString());
   return rows.slice(0, limit);
 }
 
 /** Live via same-origin proxy when available; fall back to build-time snapshot (CORS-safe). */
-async function fetchPipelineRankings(selectionSlug, limit = 30) {
-  try {
-    return await fetchPipelineRankingsFromGraph(selectionSlug, limit);
-  } catch (liveError) {
+async function fetchPipelineRankings(selectionSlug, limit, sources) {
+  if (import.meta.env.DEV || import.meta.env.VITE_PIPELINE_PROXY === 'true') {
     try {
-      return await fetchPipelineRankingsFromSnapshot(selectionSlug, limit);
-    } catch {
-      throw liveError instanceof Error
-        ? liveError
-        : new Error('Failed to fetch Pipeline rankings');
-    }
+      const rows = await fetchPipelineRankingsFromGraph(selectionSlug, limit);
+      if (rows.length === limit) {
+        sources.add('Live Pipeline');
+        return rows;
+      }
+    } catch { /* Use the dated static selection below. */ }
   }
+  return fetchPipelineRankingsFromSnapshot(selectionSlug, limit, sources);
 }
 
 async function enrichRankedPeople(rankedRows) {
@@ -883,10 +887,10 @@ async function enrichRankedPeople(rankedRows) {
     return { peopleById: new Map(), teamSportById: new Map() };
   }
 
-  const peopleRes = await fetch(
+  const peopleData = await fetchJson(
     `https://statsapi.mlb.com/api/v1/people?personIds=${ids.join(',')}&hydrate=currentTeam,transactions`,
+    { ttl: 300000 },
   );
-  const peopleData = await peopleRes.json();
   const peopleById = new Map(
     (peopleData.people ?? []).map((person) => [Number(person.id), person]),
   );
@@ -904,8 +908,7 @@ async function enrichRankedPeople(rankedRows) {
     await Promise.all(
       teamIds.map(async (teamId) => {
         try {
-          const teamRes = await fetch(`https://statsapi.mlb.com/api/v1/teams/${teamId}`);
-          const teamData = await teamRes.json();
+          const teamData = await fetchJson(`https://statsapi.mlb.com/api/v1/teams/${teamId}`, { ttl: 300000 });
           const team = teamData.teams?.[0];
           if (team?.id) {
             teamSportById.set(Number(team.id), {
@@ -989,11 +992,11 @@ function mapPipelineRankingRow(row, peopleById, teamSportById, overallRankById, 
   };
 }
 
-async function loadOfficialOrgRankings(orgId) {
+async function loadOfficialOrgRankings(orgId, sources) {
   const top100Selection = `sel-pr-${CURRENT_SEASON}-top100`;
 
   if (isAllMlbOrg(orgId)) {
-    const top100Rows = await fetchPipelineRankings(top100Selection, 100);
+    const top100Rows = await fetchPipelineRankings(top100Selection, 100, sources);
     const overallRankById = new Map(
       top100Rows
         .map((row) => [Number(row?.playerEntity?.player?.id), Number(row.rank)])
@@ -1011,8 +1014,11 @@ async function loadOfficialOrgRankings(orgId) {
   const teamSelection = `sel-pr-${CURRENT_SEASON}-${teamSlug}`;
 
   const [teamRows, top100Rows] = await Promise.all([
-    fetchPipelineRankings(teamSelection, 30),
-    fetchPipelineRankings(top100Selection, 100).catch(() => []),
+    fetchPipelineRankings(teamSelection, 30, sources),
+    fetchPipelineRankings(top100Selection, 100, sources).catch(() => {
+      sources.add('Top 100 unavailable');
+      return [];
+    }),
   ]);
 
   const overallRankById = new Map(
@@ -2269,6 +2275,7 @@ export default function ProspectWatch() {
   const [prospectTableSort, setProspectTableSort] = useState({ key: 'score', direction: 'desc' });
   const [watchlist, setWatchlist] = useState(loadProspectWatchlist);
   const [notes, setNotes] = useState(loadProspectNotes);
+  const [rankingSource, setRankingSource] = useState('');
   const [rankings, setRankings] = useState([]);
   const [rankingsLoading, setRankingsLoading] = useState(false);
   const [rankingsError, setRankingsError] = useState(null);
@@ -2295,16 +2302,22 @@ export default function ProspectWatch() {
     localStorage.setItem(PROSPECT_NOTES_KEY, JSON.stringify(notes));
   }, [notes]);
 
+  const needsRankings = pageTab === 'rankings' || pageTab === 'favorites' || Boolean(previewPlayerId);
   useEffect(() => {
     let cancelled = false;
-
+    if (!needsRankings) return;
     async function loadRankings() {
+      setRankingSource('');
       setRankingsLoading(true);
       setRankingsError(null);
       setRankings([]);
       try {
-        const rows = await loadOfficialOrgRankings(orgId);
-        if (!cancelled) setRankings(rows);
+        const sources = new Set();
+        const rows = await loadOfficialOrgRankings(orgId, sources);
+        if (!cancelled) {
+          setRankings(rows);
+          setRankingSource([...sources].join(' · '));
+        }
       } catch (err) {
         if (!cancelled) {
           setRankings([]);
@@ -2319,7 +2332,7 @@ export default function ProspectWatch() {
     return () => {
       cancelled = true;
     };
-  }, [orgId]);
+  }, [orgId, needsRankings]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2402,10 +2415,10 @@ export default function ProspectWatch() {
         bucket.pitchers.forEach(register);
       });
     });
-    rankings.forEach(register);
+    if (needsRankings) rankings.forEach(register);
 
     return map;
-  }, [cards, rankings]);
+  }, [cards, rankings, needsRankings]);
 
   const selectProspectPlayer = (player) => {
     const id = Number(player?.id);
@@ -2750,6 +2763,8 @@ export default function ProspectWatch() {
         )}
 
         {pageTab === 'rankings' && (
+          <>
+          {rankingSource && <p className="mt-3 text-xs text-slate-400">{rankingSource}</p>}
           <RankingsPage
             org={selectedOrg}
             rankings={rankings}
@@ -2759,6 +2774,7 @@ export default function ProspectWatch() {
             isWatched={isWatched}
             onToggleWatch={toggleWatch}
           />
+          </>
         )}
 
         {pageTab === 'table' && (

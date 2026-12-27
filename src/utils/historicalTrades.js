@@ -9,7 +9,11 @@ async function loadHistoricalTradeRecords() {
         if (!res.ok) throw new Error('Unable to load historical trade data.');
         return res.json();
       })
-      .then((json) => json.records ?? []);
+      .then((json) => json.records ?? [])
+      .catch((error) => {
+        historicalTradesPromise = null;
+        throw error;
+      });
   }
   return historicalTradesPromise;
 }

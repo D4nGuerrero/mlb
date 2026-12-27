@@ -89,6 +89,8 @@ export default function PostseasonFactsView({
   sources,
   loading,
   error,
+  onRetry,
+  progress,
   range,
   onRangeChange,
   sort,
@@ -132,7 +134,7 @@ export default function PostseasonFactsView({
   }, [focusTeamId, rows]);
 
   if (loading && !sources.length) {
-    return <LoadingSpinner size="lg" py="py-24" label="Crunching October history…" />;
+    return <LoadingSpinner size="lg" py="py-24" label={`Loading October history · ${progress}`} />;
   }
 
   if (error && !sources.length) {
@@ -140,6 +142,7 @@ export default function PostseasonFactsView({
       <div className="rounded-3xl border border-red-500/30 bg-red-900/20 p-8 text-center text-red-300">
         <div className="font-bold">Could not load postseason facts.</div>
         <div className="mt-1 text-sm text-red-200/70">{error}</div>
+          <button type="button" className="mt-3 underline" onClick={onRetry}>Retry</button>
       </div>
     );
   }

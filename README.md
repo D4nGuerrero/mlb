@@ -67,7 +67,8 @@ cd mlb-stat-underground
 npm install
 
 # Fire it up (dev server on all interfaces)
-npm run dev
+npm run dev  # local access only
+# For a trusted LAN, explicitly use npm run dev:lan
 
 # Build for production
 npm run build
@@ -119,3 +120,7 @@ Private. Touch at your own risk. Or fork it and make it weirder.
 
 > Questions? Bugs? Existential baseball crises?
 > Open an issue. Or just stare at the live data until it makes sense.
+
+## Pipeline rankings
+
+Production builds serve dated rankings by organization from the static site. The prebuild keeps the last complete snapshot for the same season if the refresh fails. A new season requires a complete refresh. Set `VITE_PIPELINE_PROXY=true` only when the host provides the same-origin `/mlb-data-graph` proxy. Local development uses the Vite proxy.

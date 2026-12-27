@@ -1136,8 +1136,8 @@ export async function buildMiLBHighlightMap(summaryItems, { signal, gamePk, vide
   return Object.fromEntries(entries.filter(([, video]) => video));
 }
 
-export async function fetchGameContent(gamePk) {
-  const res = await fetch(`https://statsapi.mlb.com/api/v1/game/${gamePk}/content`);
+export async function fetchGameContent(gamePk, signal) {
+  const res = await fetch(`https://statsapi.mlb.com/api/v1/game/${gamePk}/content`, { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }

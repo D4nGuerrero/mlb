@@ -430,19 +430,31 @@ function RootingTeamLogo({
   );
 }
 
+function readFavoriteIds() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('mlbFavoriteTeams') ?? '[]');
+    return Array.isArray(saved) ? saved.map(Number).filter(Number.isSafeInteger) : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePreference(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // A full or disabled store should not prevent viewing the scoreboard.
+  }
+}
+
 export default function Scores() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [favoriteTeams, setFavoriteTeams] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('mlbFavoriteTeams') ?? '[]');
-    } catch {
-      return [];
-    }
-  });
+  const [favoriteTeams, setFavoriteTeams] = useState(readFavoriteIds);
   const [gamesMap, setGamesMap] = useState({});
   const [gamesErrorMap, setGamesErrorMap] = useState({});
   const gamesCacheRef = useRef({});
+  const retryDates = useRef(new Map());
   const fetchInflightRef = useRef(new Map());
   const lastResumeRefreshRef = useRef(0);
   const [, setLoadingDates] = useState(() => new Set());
@@ -530,6 +542,7 @@ export default function Scores() {
       return gamesCacheRef.current[cacheKey];
     }
 
+    if (!force && retryDates.current.get(cacheKey) > Date.now()) return [];
     const inflight = fetchInflightRef.current.get(cacheKey);
     if (inflight) return inflight;
 
@@ -541,6 +554,8 @@ export default function Scores() {
         );
         if (!res.ok) throw new Error(`Schedule ${res.status}`);
         const data = await res.json();
+        if (!Array.isArray(data.dates)) throw new Error('Invalid schedule');
+        retryDates.current.delete(cacheKey);
         const dayGames = data.dates?.[0]?.games || [];
         gamesCacheRef.current[cacheKey] = dayGames;
         setGamesMap((prev) => ({ ...prev, [cacheKey]: dayGames }));
@@ -557,6 +572,7 @@ export default function Scores() {
         return dayGames;
       } catch (err) {
         console.error(err);
+        retryDates.current.set(cacheKey, Date.now() + 5000);
         setGamesErrorMap((prev) => ({ ...prev, [cacheKey]: true }));
         // Do not cache a failed request as "no games"; PWA resumes can briefly
         // fail while the network reconnects, and that should not erase real games.
@@ -791,15 +807,15 @@ export default function Scores() {
   }, [showRootingInterests, scoreboardLeague, favoriteMlbTeamId, selectedDate]);
 
   useEffect(() => {
-    localStorage.setItem(VIEW_MODE_KEY, viewMode);
+    savePreference(VIEW_MODE_KEY, viewMode);
   }, [viewMode]);
 
   useEffect(() => {
-    localStorage.setItem(LEAGUE_LEVEL_STORAGE_KEY, scoreboardLeague);
+    savePreference(LEAGUE_LEVEL_STORAGE_KEY, scoreboardLeague);
   }, [scoreboardLeague]);
 
   useEffect(() => {
-    localStorage.setItem(SCOREBOARD_ROOTING_INTERESTS_KEY, String(showRootingInterests));
+    savePreference(SCOREBOARD_ROOTING_INTERESTS_KEY, String(showRootingInterests));
   }, [showRootingInterests]);
 
   useEffect(() => {
@@ -881,13 +897,7 @@ export default function Scores() {
 
   useEffect(() => {
     // When coming back from TeamPage, favorites may have changed.
-    const refreshFav = () => {
-      try {
-        setFavoriteTeams(JSON.parse(localStorage.getItem('mlbFavoriteTeams') ?? '[]'));
-      } catch {
-        setFavoriteTeams([]);
-      }
-    };
+    const refreshFav = () => setFavoriteTeams(readFavoriteIds);
     refreshFav();
     window.addEventListener('focus', refreshFav);
     return () => window.removeEventListener('focus', refreshFav);

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Component, Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { Routes, Route, NavLink, useLocation } from 'react-router-dom';
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react';
 import {
@@ -109,12 +109,12 @@ function useIsMobileLayout() {
 function navLinkClass({ isActive }, { bottom = false, isDark = true } = {}) {
   if (bottom) {
     return [
-      'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[10px] font-bold tracking-wide transition-colors',
+      'flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 px-0.5 py-1.5 text-[10px] font-bold transition-colors',
       isActive ? 'text-accent-300' : 'text-slate-500 active:text-slate-300',
     ].join(' ');
   }
   return [
-    'px-2.5 sm:px-4 py-2 rounded-xl sm:rounded-2xl text-sm font-medium flex items-center gap-x-1.5 transition-all',
+    'px-2 min-[360px]:px-2.5 sm:px-2 lg:px-4 py-2 rounded-xl sm:rounded-2xl text-sm font-medium flex items-center gap-x-1.5 transition-all',
     isActive
       ? isDark
         ? 'bg-white text-slate-900 shadow-sm'
@@ -128,8 +128,8 @@ function navLinkClass({ isActive }, { bottom = false, isDark = true } = {}) {
 function BrandMark({ isDark }) {
   return (
     <div className="flex items-center gap-x-2 sm:gap-x-3 flex-shrink-0">
-      <img src={assetUrl('logo.png')} alt="MLB Live Logo" className="w-9 h-9 sm:w-10 sm:h-10" />
-      <div className="hidden xs:block min-w-0">
+      <img src={assetUrl('icons/icon-512.png')} alt="MLB Live Logo" className="w-9 h-9 sm:w-10 sm:h-10" />
+      <div className="hidden lg:block min-w-0">
         <div className={`font-display text-xl sm:text-2xl tracking-tighter leading-none ${isDark ? '' : 'text-slate-900'}`}>
           MLB Live
         </div>
@@ -227,33 +227,23 @@ function TopNavBar({ showPrimaryLinks, moreActive, isDark }) {
       <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 overflow-hidden">
         <BrandMark isDark={isDark} />
 
-        {showPrimaryLinks ? (
-          <div className="flex min-w-0 items-center gap-x-1 sm:gap-x-2 overflow-x-auto scrollbar-none">
-            {PRIMARY_NAV.map(({ to, icon: Icon, label, end, customIcon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                aria-label={label}
-                end={end}
-                className={(state) => navLinkClass(state, { isDark })}
-              >
-                {customIcon ? <Icon className="w-4 h-4" /> : <Icon size={15} />}
-                <span className="hidden sm:inline">{label}</span>
-              </NavLink>
-            ))}
-            <MoreMenu placement="top" moreActive={moreActive} isDark={isDark} />
-          </div>
-        ) : (
-          <div className="hidden sm:flex px-3 py-1.5 bg-accent-500/10 text-accent-400 rounded-2xl border border-accent-500/30 text-xs items-center gap-x-1.5 flex-shrink-0">
-            <div className="w-1.5 h-1.5 bg-accent-400 rounded-full animate-pulse" />
-            LIVE DATA
-          </div>
-        )}
-
         {showPrimaryLinks && (
-          <div className="hidden lg:flex px-3 py-1.5 bg-accent-500/10 text-accent-400 rounded-2xl border border-accent-500/30 text-xs items-center gap-x-1.5 flex-shrink-0">
-            <div className="w-1.5 h-1.5 bg-accent-400 rounded-full animate-pulse" />
-            LIVE DATA
+          <div className="flex min-w-0 items-center gap-1 lg:gap-2">
+            <div className="flex min-w-0 items-center gap-1 overflow-x-auto lg:gap-2">
+              {PRIMARY_NAV.map(({ to, icon: Icon, label, end, customIcon }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  aria-label={label}
+                  end={end}
+                  className={(state) => navLinkClass(state, { isDark })}
+                >
+                  {customIcon ? <Icon className="w-4 h-4" /> : <Icon size={15} />}
+                  <span className="hidden sm:inline">{label}</span>
+                </NavLink>
+              ))}
+            </div>
+            <MoreMenu placement="top" moreActive={moreActive} isDark={isDark} />
           </div>
         )}
       </div>
@@ -286,6 +276,28 @@ function BottomNavBar({ moreActive, isDark }) {
       </div>
     </nav>
   );
+}
+
+class RouteBoundary extends Component {
+  state = { failed: false };
+
+  static getDerivedStateFromProps({ route }, state) {
+    return route === state.route ? null : { route, failed: false };
+  }
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div role="alert" className="p-8 text-center">
+        This page could not be displayed.{' '}
+        <button className="underline" onClick={() => this.setState({ failed: false })}>Try again</button>
+      </div>
+    );
+  }
 }
 
 function App() {
@@ -332,32 +344,34 @@ function App() {
         />
       )}
 
-      <Suspense fallback={<LoadingSpinner size="lg" py="py-16" />}>
-        <Routes>
-          <Route path="/" element={<Scores />} />
-          <Route path="/game/:gamePk" element={<GameDay />} />
-          <Route path="/stats" element={<StatsApp />} />
-          <Route path="/leaders" element={<StatLeaders />} />
-          <Route path="/standings" element={<Standings />} />
-          <Route path="/underground-baseball" element={<MovedGameRedirect />} />
-          <Route path="/simulator" element={<MovedGameRedirect />} />
-          <Route path="/games" element={<Games />} />
-          <Route path="/prospects" element={<ProspectWatch />} />
-          <Route path="/draft" element={<DraftTracker />} />
-          <Route path="/draft/:year" element={<DraftTracker />} />
-          <Route path="/postseason" element={<Postseason />} />
-          <Route path="/postseason/:year" element={<Postseason />} />
-          <Route path="/postseason/:year/:seriesId" element={<Postseason />} />
-          <Route path="/docs" element={<APIDocs />} />
-          <Route path="/debug" element={<Debug />} />
-          <Route path="/settings" element={<Settings />} />
-          <Route path="/player/:playerId" element={<PlayerPage />} />
-          <Route path="/team/:teamId" element={<TeamPage />} />
-        </Routes>
-      </Suspense>
+      <RouteBoundary route={location.pathname}>
+        <Suspense fallback={<LoadingSpinner size="lg" py="py-16" />}>
+          <Routes>
+            <Route path="/" element={<Scores />} />
+            <Route path="/game/:gamePk" element={<GameDay />} />
+            <Route path="/stats" element={<StatsApp />} />
+            <Route path="/leaders" element={<StatLeaders />} />
+            <Route path="/standings" element={<Standings />} />
+            <Route path="/underground-baseball" element={<MovedGameRedirect />} />
+            <Route path="/simulator" element={<MovedGameRedirect />} />
+            <Route path="/games" element={<Games />} />
+            <Route path="/prospects" element={<ProspectWatch />} />
+            <Route path="/draft" element={<DraftTracker />} />
+            <Route path="/draft/:year" element={<DraftTracker />} />
+            <Route path="/postseason" element={<Postseason />} />
+            <Route path="/postseason/:year" element={<Postseason />} />
+            <Route path="/postseason/:year/:seriesId" element={<Postseason />} />
+            <Route path="/docs" element={<APIDocs />} />
+            <Route path="/debug" element={<Debug />} />
+            <Route path="/settings" element={<Settings />} />
+            <Route path="/player/:playerId" element={<PlayerPage />} />
+            <Route path="/team/:teamId" element={<TeamPage />} />
+          </Routes>
+        </Suspense>
+      </RouteBoundary>
 
       {useBottomChrome && <BottomNavBar moreActive={moreActive} isDark={isDark} />}
-      <PwaUpdateToast />
+      <PwaUpdateToast bottomNav={useBottomChrome} />
     </div>
   );
 }

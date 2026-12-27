@@ -9,7 +9,7 @@ const VARIANTS = {
     transition: 'transition-all',
   },
   page: {
-    list: 'flex gap-1 border-b border-slate-700/60 overflow-x-auto  scrollbar-none',
+    list: 'flex gap-1 border-b border-slate-700/60 overflow-x-auto scrollbar-thin',
     tab: 'px-4 sm:px-5 py-2.5 sm:rounded-t-xl',
     // text-slate-100 (not text-white) so light-mode global overrides keep contrast
     active: 'bg-slate-800 text-slate-100 border-b-2 border-accent-400',
@@ -39,7 +39,7 @@ export default function TabBar({
 
   const tabClasses = (selected) =>
     [
-      `${styles.tab} text-xs sm:text-sm font-medium whitespace-nowrap flex-shrink-0 focus:outline-none`,
+      `${styles.tab} text-xs sm:text-sm font-medium whitespace-nowrap flex-shrink-0 focus-visible:outline focus-visible:-outline-offset-2`,
       styles.transition,
       selected ? styles.active : styles.inactive,
       tabClassName,
@@ -48,7 +48,7 @@ export default function TabBar({
   const wrapTrailing = Boolean(trailing);
   const listClass = [
     wrapTrailing && variant === 'page'
-      ? 'flex gap-1 overflow-x-auto scrollbar-none'
+      ? 'flex gap-1 overflow-x-auto scrollbar-thin'
       : styles.list,
     listClassName,
   ].filter(Boolean).join(' ');
@@ -56,7 +56,7 @@ export default function TabBar({
   const tabList = (
     <TabList className={listClass}>
       {tabs.map((tab) => (
-        <Tab key={tab.key} className={({ selected }) => tabClasses(selected)}>
+        <Tab key={tab.key} onFocus={(event) => event.currentTarget.scrollIntoView({ block: 'nearest', inline: 'nearest' })} className={({ selected }) => tabClasses(selected)}>
           {tab.label}
         </Tab>
       ))}
@@ -70,7 +70,7 @@ export default function TabBar({
         variant === 'page' ? 'border-b border-slate-700/60' : '',
       ].join(' ')}
     >
-      <div className="min-w-0 flex-1 overflow-x-auto scrollbar-none">{tabList}</div>
+      <div className="min-w-0 flex-1 overflow-x-auto scrollbar-thin">{tabList}</div>
       <div className="flex-shrink-0 flex items-center pl-2 pr-2 sm:pr-0">
         {trailing}
       </div>

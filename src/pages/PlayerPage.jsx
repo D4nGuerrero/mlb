@@ -4,12 +4,13 @@ import { playerHeadshotUrl, playerGenericHeadshotUrl, teamLogoUrl, playerHeroSho
 import TeamAbbrCell from '../components/TeamAbbrCell';
 import TeamLogoImg from '../components/TeamLogoImg';
 import { buildSeasonHonors, getActiveHonorBadges } from '../utils/seasonHonors';
-import { fetchPlayerSplitSections, SPLIT_DISPLAY_COLS, PITCHING_SPLIT_DISPLAY_COLS } from '../utils/playerSplits';
+import { NON_MLB_SPORTS, splitSports, fetchPlayerSplitSections, SPLIT_DISPLAY_COLS, PITCHING_SPLIT_DISPLAY_COLS } from '../utils/playerSplits';
 import { computeCareerTotalsRow, computeSeasonTotalsRow } from '../utils/careerTotals';
 import SeasonYearLabel from '../components/SeasonYearLabel';
 import { useWatchlist } from '../hooks/useWatchlist';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
-import { fetchStatsApiJson } from '../lib/mlb/client';
+import WatchlistWarning from '../components/WatchlistWarning';
+import { fetchJson, requestErrorMessage, fetchStatsApiJson } from '../lib/mlb/client';
 import { countryFlagUrl } from '../utils/countryFlags';
 import { getHistoricalTradeBundle, getHistoricalTradesForPlayer, isHistoricalTrade } from '../utils/historicalTrades';
 import { fetchOpposingBatterMatchups, formatMatchupStat } from '../utils/gamePreview';
@@ -187,19 +188,6 @@ const CAREER_GAME_TYPE_OPTIONS = [
   { value: 'S', label: 'Spring Training' },
 ];
 
-const MINOR_SPORT_IDS = [
-  11, // Triple-A
-  12, // Double-A
-  13, // High-A
-  14, // Single-A
-  16, // Rookie
-  17, // Winter Leagues
-  23, // Independent Leagues / Mexico bucket
-  31, // Nippon Professional Baseball
-  32, // Korean Baseball Organization
-  51, // International Baseball
-];
-
 const LOWER_IS_BETTER = new Set(['era', 'whip', 'losses', 'errors']);
 
 const HERO_TEXT_SHADOW = { textShadow: '0 1px 3px rgba(0,0,0,0.9), 0 2px 8px rgba(0,0,0,0.6)' };
@@ -308,7 +296,8 @@ const pitchCols = [
 ];
 
 const fieldCols = [
-  { key: 'gamesPlayed', label: 'G' },
+  { key: 'positionLabel', label: 'POS', format: 'text' },
+  { key: 'gamesPlayed', label: 'App' },
   { key: 'gamesStarted', label: 'GS' },
   { key: 'putOuts', label: 'PO' },
   { key: 'assists', label: 'A' },
@@ -930,6 +919,7 @@ function buildPlayerCareerRows(stats, group, {
           />
         ),
         team: sp.team,
+        positionLabel: group === 'fielding' ? (sp.position ?? sp.stat.position)?.abbreviation : undefined,
         stat: sp.stat,
       };
     })
@@ -977,9 +967,7 @@ function cellSortValue(key, row, col) {
   }
   const value = row[key] ?? row.stat?.[key];
   if (format === 'text') return String(value ?? '');
-  const n = parseStatValue(value);
-  if (n != null) return n;
-  return parseFloat(value) || 0;
+  return parseStatValue(value);
 }
 
 function comparePlayerRows(a, b, sortCol, sortDir, col) {
@@ -989,6 +977,7 @@ function comparePlayerRows(a, b, sortCol, sortDir, col) {
 
   const av = cellSortValue(sortCol, a, col);
   const bv = cellSortValue(sortCol, b, col);
+  if (av == null || bv == null) return (av == null) - (bv == null);
   let cmp;
   if (typeof av === 'string' && typeof bv === 'string') cmp = av.localeCompare(bv);
   else cmp = (Number(av) || 0) - (Number(bv) || 0);
@@ -1312,23 +1301,65 @@ function formatCell(value, format, row) {
   return value ?? '—';
 }
 
-async function fetchPlayerStats(playerId, params, level = 'mlb') {
+async function fetchPlayerStats(playerId, params, level, signal) {
   const base = `https://statsapi.mlb.com/api/v1/people/${playerId}/stats?${params}`;
+  const sports = level === 'mlb' ? [1] : Object.keys(NON_MLB_SPORTS).map(Number);
+  const responses = await Promise.all(sports.map(async (sportId) => {
+    const data = await fetchJson(`${base}&sportId=${sportId}`, { signal });
+    if (!Array.isArray(data?.stats)) throw new Error('Invalid player statistics');
+    return {
+      stats: data.stats.map((block) => ({
+        ...block,
+        splits: (block.splits ?? []).filter((row) =>
+          row.sport?.id == null ? sportId === 1 : Number(row.sport.id) === sportId),
+      })),
+    };
+  }));
+  return level === 'mlb' ? responses[0] : mergeMinorLeagueStats(responses);
+}
 
+// Match the render key before effects run, even on the first frame after a filter change.
+function usePlayerData(key, load) {
+  const [attempt, setAttempt] = useState(0);
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    if (!key) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    load(signal).then((data) => {
+      if (!signal.aborted) setResult({ key, attempt, data });
+    }).catch((error) => {
+      if (!signal.aborted) setResult({ key, attempt, error });
+    });
+    return () => controller.abort();
+  }, [key, attempt, load]);
 
-  
-  if (level === 'mlb') {
-    const res = await fetch(`${base}&sportId=1`);
-    return res.json();
-  }
+  const current = key && result?.key === key && result.attempt === attempt ? result : null;
+  return {
+    data: current?.data,
+    loading: Boolean(key && !current),
+    error: current?.error,
+    retry: () => setAttempt((n) => n + 1),
+  };
+}
 
-  const responses = await Promise.all(
-    MINOR_SPORT_IDS.map((sportId) =>
-      fetch(`${base}&sportId=${sportId}`).then((r) => r.json()),
-    ),
+function useSeasonStats(playerId, level, gameType) {
+  const load = useCallback(async (signal) => {
+    const params = `stats=yearByYear&group=hitting,pitching,fielding&hydrate=team&gameType=${gameType}`;
+    return (await fetchPlayerStats(playerId, params, level, signal)).stats;
+  }, [playerId, level, gameType]);
+  return usePlayerData(playerId && level && gameType && `${playerId}:${level}:${gameType}`, load);
+}
+
+function StatsStatus({ request, subject }) {
+  if (request.loading) return <LoadingSpinner size="md" py="py-8" label={`Loading ${subject}…`} />;
+  if (!request.error) return null;
+  return (
+    <div role="alert" className="p-4 text-center text-sm">
+      {requestErrorMessage(request.error, subject)}{' '}
+      <button type="button" className="underline" onClick={request.retry}>Retry</button>
+    </div>
   );
-
-  return mergeMinorLeagueStats(responses);
 }
 
 async function fetchPlayerDraftPick(playerId, draftYear, signal) {
@@ -1579,6 +1610,10 @@ function StatsTable({
         </thead>
         <tbody>
           {collapsibleSeasonGroups ? renderCollapsibleRows() : sortedRows.map((row, i) => renderRow(row, i))}
+          {footerRow && cols.some((col) => col.key === 'positionLabel') &&
+            [...new Set(rows.map((row) => row.positionLabel).filter(Boolean))].map((positionLabel) =>
+              renderRow({ ...computeCareerTotalsRow(rows.filter((row) => row.positionLabel === positionLabel), 'fielding'),
+                id: 'career-' + positionLabel, positionLabel }, positionLabel, { isFooter: true }))}
           {footerRow && renderRow(footerRow, 'footer', { isFooter: true })}
         </tbody>
       </table>
@@ -1993,6 +2028,7 @@ function PlayerTransactionsTab({ playerId, playerInfo }) {
   const savedTxnReturn = useMemo(() => readTxnSheetReturn(playerId), [playerId]);
   const [txns, setTxns] = useState([]);
   const [txnFilter, setTxnFilter] = useState('all');
+  const [requestedTrades, setRequestedTrades] = useState(false);
   const [usingProfileTransactions, setUsingProfileTransactions] = useState(false);
   const [yearsBack, setYearsBack] = useState(() => Math.max(
     TXN_INITIAL_YEARS,
@@ -2034,6 +2070,7 @@ function PlayerTransactionsTab({ playerId, playerInfo }) {
         const usingFallback = !sorted.length && fallbackTxns.length > 0;
         const displayTxns = sorted.length ? sorted : fallbackTxns;
         setTxns(displayTxns);
+        if (!displayTxns.length) setRequestedTrades(true);
         setUsingProfileTransactions(usingFallback);
 
         if (!savedTxnReturn?.txnKey || restoredTxnRef.current === savedTxnReturn.txnKey) return;
@@ -2050,7 +2087,10 @@ function PlayerTransactionsTab({ playerId, playerInfo }) {
           });
         }
       } catch {
-        if (!cancelled) setTxns([]);
+        if (!cancelled) {
+          setTxns([]);
+          setRequestedTrades(true);
+        }
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -2065,6 +2105,7 @@ function PlayerTransactionsTab({ playerId, playerInfo }) {
   }, [openTransaction, playerId, playerInfo, savedTxnReturn, yearsBack]);
 
   useEffect(() => {
+    if (!requestedTrades) return;
     setAllTradeTxns(null);
     setHistoricalTradeTxns([]);
     let cancelled = false;
@@ -2103,7 +2144,7 @@ function PlayerTransactionsTab({ playerId, playerInfo }) {
     return () => {
       cancelled = true;
     };
-  }, [playerId]);
+  }, [playerId, requestedTrades]);
 
   const canLoadMore = !usingProfileTransactions && yearsBack < TXN_MAX_YEARS;
   const oldestYear = txns.length
@@ -2132,7 +2173,7 @@ function PlayerTransactionsTab({ playerId, playerInfo }) {
   const visibleTxns = txnFilter === 'trades' ? tradeTxns : mergedTxns;
   const tradeCount = tradeTxns.length;
   const hiddenTradeCount = Math.max(0, tradeCount - txns.filter(isTradeTransaction).length);
-  const tradeLabel = tradeLookupLoading && allTradeTxns == null ? 'Trades…' : `Trades (${tradeCount})`;
+  const tradeLabel = !requestedTrades ? 'Trades' : tradeLookupLoading && allTradeTxns == null ? 'Trades…' : `Trades (${tradeCount})`;
   const showLoadMore = canLoadMore && txnFilter !== 'trades';
 
   if (!mergedTxns.length && !tradeTxns.length && !tradeLookupLoading) {
@@ -2149,7 +2190,10 @@ function PlayerTransactionsTab({ playerId, playerInfo }) {
         <div className="flex rounded-2xl border border-slate-700 bg-slate-800 p-1">
           <SegmentedControl
             value={txnFilter}
-            onChange={setTxnFilter}
+            onChange={(value) => {
+              if (value === 'trades') setRequestedTrades(true);
+              setTxnFilter(value);
+            }}
             size="sm"
             options={[
               { value: 'all', label: 'All' },
@@ -2425,112 +2469,57 @@ function GameLogTable({ cols, rows, logGroup, emptyMessage = 'No game logs avail
 
 function PlayerGameLogsPanel({
   playerId,
-  playerInfo,
   logLevel,
   logGroup,
   logSeason,
   gameLogCols,
 }) {
-  const [rows, setRows] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!playerId || !playerInfo) return undefined;
-
-    let cancelled = false;
-    const loadGameLogs = async () => {
-      const params = new URLSearchParams({
-        stats: 'gameLog',
-        season: String(logSeason),
-        group: logGroup,
-        gameType: 'R,P',
-      });
-
-      try {
-        const data = await fetchPlayerStats(playerId, params.toString(), logLevel);
-        let splits = data.stats?.find((s) => s.type?.displayName === 'gameLog')?.splits ?? [];
-        splits = annotatePitcherGameLogDecisions(splits, logGroup);
-        splits = [...splits].sort((a, b) => new Date(b.date) - new Date(a.date));
-
-        if (!cancelled) {
-          setRows(
-            splits.map((sp, i) => ({
-              id: `${sp.date}-${sp.game?.gamePk ?? i}`,
-              gamePk: sp.game?.gamePk,
-              date: sp.date,
-              team: sp.team,
-              opponent: sp.opponent,
-              isHome: sp.isHome,
-              stat: sp.stat,
-              ...sp.stat,
-            })),
-          );
-        }
-      } catch {
-        if (!cancelled) setRows([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    loadGameLogs();
-    return () => {
-      cancelled = true;
-    };
-  }, [logGroup, logLevel, logSeason, playerId, playerInfo]);
-
-  if (loading) {
-    return <LoadingSpinner size="md" py="py-12" />;
-  }
+  const load = useCallback(async (signal) => {
+    const params = new URLSearchParams({ stats: 'gameLog', season: logSeason, group: logGroup, gameType: 'R,P' });
+    const data = await fetchPlayerStats(playerId, params, logLevel, signal);
+    const splits = data.stats.find((s) => s.type?.displayName === 'gameLog')?.splits ?? [];
+    return annotatePitcherGameLogDecisions(splits, logGroup)
+      .sort((a, b) => new Date(b.date) - new Date(a.date))
+      .map((sp, i) => ({
+        id: `${sp.date}-${sp.game?.gamePk ?? i}`,
+        gamePk: sp.game?.gamePk,
+        date: sp.date,
+        team: sp.team,
+        opponent: sp.opponent,
+        isHome: sp.isHome,
+        stat: sp.stat,
+        ...sp.stat,
+      }));
+  }, [logGroup, logLevel, logSeason, playerId]);
+  const request = usePlayerData(`${playerId}:${logLevel}:${logGroup}:${logSeason}`, load);
+  if (!request.data) return <StatsStatus request={request} subject="game logs" />;
 
   return (
     <GameLogTable
       cols={gameLogCols}
-      rows={rows}
+      rows={request.data}
       logGroup={logGroup}
       emptyMessage={`No game logs for ${logSeason}.`}
     />
   );
 }
 
-function PlayerSplitsPanel({ playerId, playerInfo, splitLevel, splitGroup, splitSeason }) {
-  const [sections, setSections] = useState([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    if (!playerId || !playerInfo) return undefined;
-
-    let cancelled = false;
-    setLoading(true);
-    const loadSplits = async () => {
-      try {
-        const nextSections = await fetchPlayerSplitSections(playerId, splitSeason, splitLevel, splitGroup);
-        if (!cancelled) setSections(nextSections);
-      } catch {
-        if (!cancelled) setSections([]);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    loadSplits();
-    return () => {
-      cancelled = true;
-    };
-  }, [playerId, playerInfo, splitGroup, splitLevel, splitSeason]);
-
-  if (loading) {
-    return <LoadingSpinner size="md" py="py-12" />;
-  }
-
-  const cols = splitGroup === 'pitching' ? PITCHING_SPLIT_DISPLAY_COLS : SPLIT_DISPLAY_COLS;
+function PlayerSplitsPanel({ playerId, yearlyStats, splitLevel, splitGroup, splitSeason }) {
+  const load = useCallback(async (signal) => {
+    // Fetch only sports played that season. Keep separate lines when a player changed levels.
+    const sports = splitLevel === 'mlb' ? [1] : splitSports(yearlyStats, splitSeason, splitGroup);
+    const sections = await Promise.all(sports.map((sport) =>
+      fetchPlayerSplitSections(playerId, splitSeason, sport, splitGroup, signal)));
+    return sections.flat();
+  }, [playerId, yearlyStats, splitGroup, splitLevel, splitSeason]);
+  const request = usePlayerData(`${playerId}:${splitLevel}:${splitGroup}:${splitSeason}`, load);
+  if (!request.data) return <StatsStatus request={request} subject="splits" />;
   const label = splitGroup === 'pitching' ? 'pitching' : 'batting';
-
   return (
     <SplitsTable
-      cols={cols}
-      sections={sections}
-      emptyMessage={`No ${label} splits for ${splitSeason} regular season.`}
+      cols={splitGroup === 'pitching' ? PITCHING_SPLIT_DISPLAY_COLS : SPLIT_DISPLAY_COLS}
+      sections={request.data}
+      emptyMessage={`No ${label} splits for ${splitSeason} regular season at this level.`}
     />
   );
 }
@@ -2758,7 +2747,15 @@ function PlayerBvpTab({ playerInfo }) {
     }
   }, [currentIsPitcher, playerInfoId, scope]);
 
+  const opponentSearch = useRef(null);
+  const manualSelection = useRef(false);
+  useEffect(() => () => opponentSearch.current?.abort(), []);
+
   const handleSearch = async (event) => {
+    opponentSearch.current?.abort();
+    manualSelection.current = true;
+    const controller = new AbortController();
+    opponentSearch.current = controller;
     event?.preventDefault();
     const trimmed = query.trim();
     if (trimmed.length < 2) {
@@ -2775,9 +2772,11 @@ function PlayerBvpTab({ playerInfo }) {
           sportIds: BVP_SEARCH_SPORT_IDS,
           hydrate: 'currentTeam',
         },
+        signal: controller.signal,
         ttl: 5 * 60_000,
         retries: 1,
       });
+      if (controller.signal.aborted) return;
       const people = (data.people ?? [])
         .filter((person) => Number(person.id) !== Number(playerInfo?.id))
         .sort(bvpSearchSort(expectedOpponentPitcher));
@@ -2789,6 +2788,7 @@ function PlayerBvpTab({ playerInfo }) {
         message: mapped.length ? `${mapped.length} result${mapped.length === 1 ? '' : 's'} found.` : 'No players found.',
       });
     } catch {
+      if (controller.signal.aborted) return;
       setResults([]);
       setSearchState({ loading: false, message: 'Search failed. Try again.' });
     }
@@ -2843,7 +2843,7 @@ function PlayerBvpTab({ playerInfo }) {
           message: context ? '' : 'No upcoming MLB game found in the next two weeks.',
         });
 
-        if (!currentIsPitcher && context?.opposingProbable?.id) {
+        if (!manualSelection.current && !currentIsPitcher && context?.opposingProbable?.id) {
           const opponent = bvpPersonMetaWithTeam(context.opposingProbable, context.opponentTeam);
           setResults((current) => (
             current.some((row) => Number(row.id) === Number(opponent.id)) ? current : [opponent, ...current].slice(0, 8)
@@ -2908,7 +2908,13 @@ function PlayerBvpTab({ playerInfo }) {
             <i className="fa-solid fa-magnifying-glass pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-xs text-slate-600" aria-hidden />
             <input
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                manualSelection.current = true;
+                opponentSearch.current?.abort();
+                setSearchState({ loading: false, message: '' });
+                setResults([]);
+                setQuery(event.target.value);
+              }}
               placeholder={`Search ${opponentLabel}s...`}
               className="h-11 w-full rounded-2xl border border-slate-800 bg-slate-950/70 pl-9 pr-3 text-sm font-semibold text-slate-100 outline-none transition focus:border-blue-400/60 focus:ring-2 focus:ring-blue-500/15"
             />
@@ -3261,7 +3267,14 @@ function isoDateIsSameOrBefore(a, b) {
   return String(a ?? '') <= String(b ?? '');
 }
 
-function AwardPostseasonSeriesStats({ playerId, award, displayTeam }) {
+function AwardPostseasonSeriesStats(props) {
+  const [open, setOpen] = useState(false);
+  return open ? <AwardSeriesDetails {...props} /> : (
+    <button type="button" className="mt-2 text-xs text-accent-400 underline" onClick={() => setOpen(true)}>Show series stats</button>
+  );
+}
+
+function AwardSeriesDetails({ playerId, award, displayTeam }) {
   const group = isPitchingAward(award) ? 'pitching' : 'hitting';
   const gameType = awardPostseasonGameType(award);
   const [state, setState] = useState({ loading: Boolean(playerId && gameType), stat: null, rangeLabel: '' });
@@ -3434,12 +3447,13 @@ function pickDateRangeStat(stats, group) {
 }
 
 function AwardDateRangeStats({ playerId, award }) {
+  const [open, setOpen] = useState(false);
   const range = useMemo(() => rewardDateRange(award), [award]);
   const [loading, setLoading] = useState(Boolean(range));
   const [stat, setStat] = useState(null);
 
   useEffect(() => {
-    if (!playerId || !range) return undefined;
+    if (!open || !playerId || !range) return undefined;
 
     let cancelled = false;
     const params = new URLSearchParams({
@@ -3466,9 +3480,10 @@ function AwardDateRangeStats({ playerId, award }) {
     return () => {
       cancelled = true;
     };
-  }, [award, playerId, range]);
+  }, [award, playerId, range, open]);
 
   if (!range) return null;
+  if (!open) return <button type="button" className="mt-2 text-xs text-accent-400 underline" onClick={() => setOpen(true)}>Show period stats</button>;
 
   const isPitcherAward = isPitchingAward(award);
   const items = isPitcherAward
@@ -3715,9 +3730,7 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
   const restoredFromHistoryRef = useRef(restoredFromHistory);
   const [playerInfo, setPlayerInfo] = useState(null);
   const [draftPick, setDraftPick] = useState(null);
-  const [yearByYear, setYearByYear] = useState(null);
-  const [postseasonYearByYear, setPostseasonYearByYear] = useState(null);
-  const [yearByYearByLevel, setYearByYearByLevel] = useState({});
+  const [bioAttempt, setBioAttempt] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
 
@@ -3737,7 +3750,7 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
   const [splitGroup, setSplitGroup] = useState(initialViewState.splitGroup ?? 'hitting');
   const [splitSeason, setSplitSeason] = useState(initialViewState.splitSeason);
   const [activeTab, setActiveTab] = useState(initialViewState.activeTab);
-  const { watchlist, isWatching, removeFromWatchlist, upsertWatchlistEntry } = useWatchlist();
+  const { watchlist, isWatching, removeFromWatchlist, upsertWatchlistEntry, storageError, resetStorage } = useWatchlist();
   const [watchAnimating, setWatchAnimating] = useState(false);
 
   const isPitcher = isPitcherPosition(playerInfo?.primaryPosition?.abbreviation);
@@ -3759,6 +3772,8 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
   }, []);
 
   useEffect(() => {
+    playerViewStateCache.delete(locationKey);
+    if (playerViewStateCache.size >= 50) playerViewStateCache.delete(playerViewStateCache.keys().next().value);
     playerViewStateCache.set(locationKey, {
       activeTab,
       careerLevel,
@@ -3789,15 +3804,23 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
   const displayCols =
     careerGroup === 'pitching' ? pitchCols : careerGroup === 'fielding' ? fieldCols : hitCols;
   const gameLogCols = logGroup === 'pitching' ? gameLogPitchCols : gameLogHitCols;
-  const fallbackSeasonOptions = fallbackSeasonOptionsForPlayer(playerInfo);
-  const logSeasonOptions =
-    seasonOptionsFromYearByYear(yearByYearByLevel[logLevel], logGroup).length
-      ? seasonOptionsFromYearByYear(yearByYearByLevel[logLevel], logGroup)
-      : fallbackSeasonOptions;
-  const splitSeasonOptions =
-    seasonOptionsFromYearByYear(yearByYearByLevel[splitLevel], splitGroup).length
-      ? seasonOptionsFromYearByYear(yearByYearByLevel[splitLevel], splitGroup)
-      : fallbackSeasonOptions;
+  const readyId = playerInfo?.id;
+  const isMinorsProfile = isMinorsPlayerProfile(playerInfo);
+  const needsMinors = isMinorsProfile || [careerLevel, logLevel, splitLevel].includes('minors');
+  const mlb = useSeasonStats(readyId, 'mlb', 'R');
+  const minors = useSeasonStats(readyId, needsMinors ? 'minors' : null, 'R');
+  const regular = { mlb, minors };
+  const other = useSeasonStats(readyId, careerLevel, careerGameType === 'R' ? null : careerGameType);
+  const career = careerGameType === 'R' ? regular[careerLevel] : other;
+  const postseason = useSeasonStats(readyId, careerLevel, 'P');
+  const yearByYear = career.data;
+  const postseasonYearByYear = postseason.data;
+  const seasons = (level, group) => {
+    const options = seasonOptionsFromYearByYear(regular[level].data, group);
+    return options.length ? options : fallbackSeasonOptionsForPlayer(playerInfo);
+  };
+  const logSeasonOptions = seasons(logLevel, logGroup);
+  const splitSeasonOptions = seasons(splitLevel, splitGroup);
   const resolvedLogSeason = resolveSeasonValue(logSeason, logSeasonOptions);
   const resolvedSplitSeason = resolveSeasonValue(splitSeason, splitSeasonOptions);
 
@@ -3811,6 +3834,7 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
       try {
         const bioData = await fetchStatsApiJson(`/api/v1/people/${playerId}`, {
           query: { hydrate: 'currentTeam(team),awards,rosterEntries,education,transactions,relatives(person)' },
+          validate: (data) => Number(data?.people?.[0]?.id) === Number(playerId),
           signal: controller.signal,
           ttl: 5 * 60_000,
           retries: 1,
@@ -3818,6 +3842,7 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
         if (cancelled) return;
 
         const player = bioData.people?.[0] || null;
+        if (!player || Number(player.id) !== Number(playerId)) throw new Error('Player unavailable');
         setPlayerInfo(player);
         setDraftPick(null);
         if (player?.draftYear) {
@@ -3852,57 +3877,7 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
       cancelled = true;
       controller.abort();
     };
-  }, [playerId]);
-
-  useEffect(() => {
-    if (!playerId || !playerInfo) return;
-    const params = `stats=yearByYear&group=hitting,pitching,fielding&hydrate=team&gameType=${careerGameType}`;
-    fetchPlayerStats(playerId, params, careerLevel).then((data) => {
-      const stats = data.stats || [];
-      setYearByYear(stats);
-    });
-  }, [playerId, playerInfo, careerLevel, careerGameType]);
-
-  useEffect(() => {
-    if (!playerId || !playerInfo) return;
-    const params = 'stats=yearByYear&group=hitting,pitching,fielding&hydrate=team&gameType=P';
-    fetchPlayerStats(playerId, params, careerLevel).then((data) => {
-      setPostseasonYearByYear(data.stats || []);
-    }).catch(() => {
-      setPostseasonYearByYear([]);
-    });
-  }, [playerId, playerInfo, careerLevel]);
-
-  useEffect(() => {
-    if (!playerId || !playerInfo) return;
-    const neededLevels = [...new Set(['mlb', logLevel, splitLevel])].filter(
-      (level) => level && !yearByYearByLevel[level],
-    );
-    if (!neededLevels.length) return;
-
-    let cancelled = false;
-    const params = 'stats=yearByYear&group=hitting,pitching,fielding&hydrate=team&gameType=R';
-
-    Promise.all(
-      neededLevels.map(async (level) => {
-        const data = await fetchPlayerStats(playerId, params, level);
-        return [level, data.stats || []];
-      }),
-    ).then((entries) => {
-      if (cancelled) return;
-      setYearByYearByLevel((prev) => {
-        const next = { ...prev };
-        for (const [level, stats] of entries) next[level] = stats;
-        return next;
-      });
-    }).catch(() => {
-      // Season options are a convenience; panels still show their own empty/error states.
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [logLevel, playerId, playerInfo, splitLevel, yearByYearByLevel]);
+  }, [playerId, bioAttempt]);
 
   const toggleWatchlist = useCallback(() => {
     if (!playerInfo) return;
@@ -3937,7 +3912,7 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
       includeHonors: careerLevel === 'mlb',
     });
 
-    if (careerLevel !== 'minors') return rows;
+    if (careerLevel !== 'minors' || statGroup === 'fielding') return rows;
 
     return injectMinorsSeasonTotals(rows, statGroup, (season) => (
       <SeasonYearLabel season={season} />
@@ -3959,7 +3934,6 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
   const careerSeasonCountLabel = `${careerSeasonCount} ${careerSeasonCount === 1 ? 'Season' : 'Seasons'}${
     playerInfo?.active === false ? ' total' : ' so far'
   }`;
-  const isMinorsProfile = isMinorsPlayerProfile(playerInfo);
   const useMostPlayedTeam = shouldUseMostPlayedTeam(playerInfo);
   const retiredTeamOverride = retiredPlayerTeamOverride(playerInfo?.id);
   const primaryCareerTeam = retiredTeamOverride ?? (useMostPlayedTeam ? getMostPlayedTeam(careerRows) : null);
@@ -3970,20 +3944,17 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
   const playerImageOptions = isMinorsProfile ? { level: 'minors' } : undefined;
   const currentTeamLogoOptions = isMinorsProfile ? { level: 'minors' } : undefined;
   const heroBgClass = playerHeroBackgroundClass(playerInfo?.id);
-  const regularMlbYearByYear =
-    yearByYearByLevel.mlb ??
-    (careerLevel === 'mlb' && careerGameType === 'R' ? yearByYear : null);
-  const regularMinorsYearByYear =
-    yearByYearByLevel.minors ??
-    (careerLevel === 'minors' && careerGameType === 'R' ? yearByYear : null);
+  const regularMlbYearByYear = mlb.data;
+  const regularMinorsYearByYear = minors.data;
+  const mlbPlayoffs = careerLevel === 'mlb' ? postseasonYearByYear : null;
   const awardSeasonRowsByGroup = {
     regular: {
       hitting: buildPlayerCareerRows(regularMlbYearByYear, 'hitting', { careerLevel: 'mlb' }),
       pitching: buildPlayerCareerRows(regularMlbYearByYear, 'pitching', { careerLevel: 'mlb' }),
     },
     postseason: {
-      hitting: buildPlayerCareerRows(postseasonYearByYear, 'hitting', { careerLevel: 'mlb' }),
-      pitching: buildPlayerCareerRows(postseasonYearByYear, 'pitching', { careerLevel: 'mlb' }),
+      hitting: buildPlayerCareerRows(mlbPlayoffs, 'hitting', { careerLevel: 'mlb' }),
+      pitching: buildPlayerCareerRows(mlbPlayoffs, 'pitching', { careerLevel: 'mlb' }),
     },
   };
   const awardTeamRows = (() => {
@@ -3995,7 +3966,7 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
       careerLevel: 'mlb',
     });
   })();
-  const summaryStatsLevel = isMinorsProfile && regularMinorsYearByYear ? 'minors' : 'mlb';
+  const summaryStatsLevel = isMinorsProfile ? 'minors' : 'mlb';
   const summaryStats = summaryStatsLevel === 'minors' ? regularMinorsYearByYear : regularMlbYearByYear;
 
   const PLAYER_TABS = [
@@ -4012,7 +3983,17 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
  
       {isLoading && <LoadingSpinner size="lg" py="py-20" />}
 
-      {error && <div className="text-center py-20 text-slate-500">{error}</div>}
+      {error && (
+        <div role="alert" className="text-center py-20">
+          {error}{' '}
+          <button type="button" className="underline" onClick={() => {
+            setError(null);
+            setIsLoading(true);
+            setBioAttempt((n) => n + 1);
+          }}>Retry</button>
+        </div>
+      )}
+      <WatchlistWarning error={storageError} onReset={resetStorage} />
 
       {!isLoading && !error && playerInfo && (
 
@@ -4022,7 +4003,9 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
           <div
             className={`player-hero-on-photo relative h-[200px] sm:h-[300px] bg-cover  ${heroBgClass} overflow-hidden px-5 sm:px-8 py-6 sm:py-8 flex flex-col justify-end`}
             style={{
-              backgroundImage: `url(${playerHeroShotUrl(playerId, playerImageOptions)})`,
+              '--hero-small': `url(${playerHeroShotUrl(playerId, { ...playerImageOptions, width: 960 })})`,
+              '--hero-medium': `url(${playerHeroShotUrl(playerId, { ...playerImageOptions, width: 1500 })})`,
+              '--hero-large': `url(${playerHeroShotUrl(playerId, playerImageOptions)})`,
             
             }}
           >
@@ -4091,12 +4074,15 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
             </div>
           </div>
 
-          <PlayerStatSummaryCard
+          {!summaryStats && (activeTab !== 'career' || regular[summaryStatsLevel] !== career) && (
+            <StatsStatus request={regular[summaryStatsLevel]} subject="regular season stats" />
+          )}
+          {summaryStats && <PlayerStatSummaryCard
             playerInfo={playerInfo}
             isPitcher={isPitcher}
             stats={summaryStats}
             levelLabel={summaryStatsLevel === 'minors' ? 'MINORS' : ''}
-          />
+          />}
 
           <PlayerBioInfo playerInfo={playerInfo} draftPick={draftPick} />
 
@@ -4136,7 +4122,7 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
                         />
                         <div className="inline-flex items-center gap-1.5 px-1 text-xs font-black uppercase tracking-wide text-slate-500">
                           <i className="fa-solid fa-calendar-days text-[10px] text-emerald-300" aria-hidden />
-                          <span>{careerSeasonCountLabel}</span>
+                          <span>{career.data ? careerSeasonCountLabel : career.loading ? 'Loading' : 'Unavailable'}</span>
                         </div>
                         {careerLevel === 'minors' && (
                           <button
@@ -4152,17 +4138,19 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
                           </button>
                         )}
                       </div>
-                      <StatsTable
+                      <StatsStatus request={career} subject="career stats" />
+                      {career.data && <StatsTable
                         key={`career-${careerLevel}-${careerGroup}-${careerGameType}-${careerSeasonGroupsExpanded ? 'expanded' : 'collapsed'}`}
                         cols={displayCols}
                         rows={careerRows}
                         labelKey="season"
                         highlightCareerHighs
                         footerRow={careerTotalsRow}
-                        collapsibleSeasonGroups={careerLevel === 'minors'}
+                        collapsibleSeasonGroups={careerLevel === 'minors' && statGroup !== 'fielding'}
                         expandAllSeasonGroups={careerSeasonGroupsExpanded}
                         emptyMessage="No career stats available for this selection."
-                      />
+                      />}
+                      <StatsStatus request={postseason} subject="postseason stats" />
                       {postseasonRows.length > 0 && (
                         <section className="mt-6">
                           <div className="mb-2 px-2 sm:px-0">
@@ -4199,15 +4187,15 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
                         onGroupChange={handleLogGroupChange}
                         hidePeriod
                       />
-                      <PlayerGameLogsPanel
+                      <StatsStatus request={regular[logLevel]} subject="game log seasons" />
+                      {regular[logLevel].data && <PlayerGameLogsPanel
                         key={`${playerId}:${logLevel}:${logGroup}:${resolvedLogSeason}`}
                         playerId={playerId}
-                        playerInfo={playerInfo}
                         logLevel={logLevel}
                         logGroup={logGroup}
                         logSeason={resolvedLogSeason}
                         gameLogCols={gameLogCols}
-                      />
+                      />}
                     </>
                   );
                 }
@@ -4234,14 +4222,15 @@ function PlayerPageContent({ playerId, locationKey, initialViewState, restoredFr
                         onGroupChange={handleSplitGroupChange}
                         hidePeriod
                       />
-                      <PlayerSplitsPanel
+                      <StatsStatus request={regular[splitLevel]} subject="split seasons" />
+                      {regular[splitLevel].data && <PlayerSplitsPanel
                         key={`${playerId}:${splitLevel}:${splitGroup}:${resolvedSplitSeason}`}
                         playerId={playerId}
-                        playerInfo={playerInfo}
+                        yearlyStats={regular[splitLevel].data}
                         splitLevel={splitLevel}
                         splitGroup={splitGroup}
                         splitSeason={resolvedSplitSeason}
-                      />
+                      />}
                     </>
                   );
                 }

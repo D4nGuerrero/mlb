@@ -8,7 +8,11 @@ function resolveInitialValue(initialValue) {
 
 function getStorage(storageType) {
   if (typeof window === 'undefined') return null;
-  return storageType === 'session' ? window.sessionStorage : window.localStorage;
+  try {
+    return storageType === 'session' ? window.sessionStorage : window.localStorage;
+  } catch {
+    return null;
+  }
 }
 
 function readStoredValue(storageType, key, initialValue, parse) {

@@ -1101,6 +1101,8 @@ export default function Postseason() {
           sources={facts.sources}
           loading={facts.loading}
           error={facts.error}
+          onRetry={facts.retry}
+          progress={`${facts.completed ?? 0} of ${facts.total} teams`}
           range={factsRange}
           onRangeChange={setFactsRange}
           sort={factsSort}

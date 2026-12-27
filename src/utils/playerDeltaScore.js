@@ -1,3 +1,5 @@
+import { fetchJson } from '../lib/mlb/client.js';
+
 /** Role-adjusted YoY value score: 0 ≈ same, + = better, − = worse. */
 
 const NEUTRAL_THRESHOLD = 5;
@@ -7,6 +9,7 @@ export const PREVIOUS_SEASON = String(Number(CURRENT_SEASON) - 1);
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 const toNum = (value) => {
+  if (value == null || String(value).trim() === '') return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 };
@@ -115,10 +118,10 @@ export function computeHitterSeasonValue({ year, sab, cast }) {
   const strikeoutRate = ratePct(year?.strikeOuts, year?.plateAppearances);
   const walkRate = ratePct(year?.baseOnBalls, year?.plateAppearances);
   const discipline = strikeoutRate == null || walkRate == null ? null : walkRate - strikeoutRate;
-  const sb = toNum(year?.stolenBases) ?? 0;
-  const cs = toNum(year?.caughtStealing) ?? 0;
-  const speedRuns = pa ? ((sb * 0.2 - cs * 0.4) / pa) * 600 : null;
-  const warPer600 = pa ? ((toNum(sab?.war) ?? 0) / pa) * 600 : null;
+  const sb = toNum(year?.stolenBases);
+  const cs = toNum(year?.caughtStealing);
+  const speedRuns = pa && sb != null && cs != null ? ((sb * 0.2 - cs * 0.4) / pa) * 600 : null;
+  const warPer600 = pa && toNum(sab?.war) != null ? (Number(sab.war) / pa) * 600 : null;
 
   const quality = weightedRawMean([
     { value: normVsAverage(sab?.wRcPlus, 100, 35), weight: 0.26 },
@@ -141,7 +144,7 @@ export function computePitcherSeasonValue({ year, sab }) {
   const k9 = toNum(year?.strikeoutsPer9Inn) ?? perNine(year?.strikeOuts, ip);
   const bb9 = toNum(year?.walksPer9Inn) ?? perNine(year?.baseOnBalls, ip);
   const hr9 = perNine(year?.homeRuns, ip);
-  const warPer180 = ip ? ((toNum(sab?.war) ?? 0) / ip) * 180 : null;
+  const warPer180 = ip && toNum(sab?.war) != null ? (Number(sab.war) / ip) * 180 : null;
 
   const quality = weightedRawMean([
     { value: normVsAverage(sab?.xfip ?? sab?.fip ?? year?.era, 4.1, 0.9, true), weight: 0.26 },
@@ -254,51 +257,63 @@ export function computePlayerImpactRating(player) {
   };
 }
 
-export async function fetchPlayerSabermetrics(playerId, season, group) {
+async function fetchSabermetrics(ids, season, group, signal) {
   const hydrate = encodeURIComponent(`stats(type=sabermetrics,season=${season},group=${group})`);
+  const sorted = [...new Set(ids)].sort((a, b) => a - b);
+  const url = 'https://statsapi.mlb.com/api/v1/people?personIds=' + sorted.join(',') + '&hydrate=' + hydrate;
   try {
-    const res = await fetch(`https://statsapi.mlb.com/api/v1/people/${playerId}?hydrate=${hydrate}`);
-    if (!res.ok) return null;
-    const data = await res.json();
-    const block = data.people?.[0]?.stats?.find(
-      (s) => s.type?.displayName === 'sabermetrics'
-        && s.group?.displayName?.toLowerCase() === group,
-    );
-    return block?.splits?.[0]?.stat ?? null;
+    const { people } = await fetchJson(url, {
+      signal, ttl: 300000, validate: (body) => Array.isArray(body?.people),
+      cacheable: (body) => sorted.every((id) => body.people.some((p) => p.id === Number(id))),
+    });
+    return new Map(people.map((person) => {
+      const block = person.stats?.find((item) => item.type?.displayName === 'sabermetrics'
+        && item.group?.displayName?.toLowerCase() === group);
+      return [person.id, block?.splits?.[0]?.stat ?? null];
+    }));
   } catch {
-    return null;
+    signal?.throwIfAborted();
+    return new Map();
   }
 }
 
-export async function fetchPlayerStatcastBatting(playerId, season) {
+export async function fetchPlayerStatcastBatting(playerId, season, signal) {
   const hydrate = encodeURIComponent(`stats(type=statcastBatting,season=${season},group=hitting)`);
   try {
-    const res = await fetch(`https://statsapi.mlb.com/api/v1/people/${playerId}?hydrate=${hydrate}`);
-    if (!res.ok) return null;
-    const data = await res.json();
+    const data = await fetchJson(`https://statsapi.mlb.com/api/v1/people/${playerId}?hydrate=${hydrate}`, {
+      signal, ttl: 300000, validate: (body) => Number(body?.people?.[0]?.id) === Number(playerId),
+    });
     const block = data.people?.[0]?.stats?.find((s) => s.type?.displayName === 'statcastBatting');
     return block?.splits?.[0]?.stat ?? null;
   } catch {
+    signal?.throwIfAborted();
     return null;
   }
 }
 
 export async function enrichMoversWithDeltaScores(movers, signal) {
-  const batchSize = 6;
+  const batchSize = 3;
   const enriched = [];
 
   for (let i = 0; i < movers.length; i += batchSize) {
     signal?.throwIfAborted();
     const batch = movers.slice(i, i + batchSize);
+    const metrics = new Map();
+    for (const group of new Set(batch.map((player) => player.group))) {
+      const ids = batch.filter((player) => player.group === group).map((player) => player.playerId);
+      metrics.set(group, [PREVIOUS_SEASON, CURRENT_SEASON].map((season) =>
+        fetchSabermetrics(ids, season, group, signal)));
+    }
     const scored = await Promise.all(
       batch.map(async (mover) => {
-        const [prevSab, currSab, prevCast, currCast] = await Promise.all([
-          fetchPlayerSabermetrics(mover.playerId, PREVIOUS_SEASON, mover.group),
-          fetchPlayerSabermetrics(mover.playerId, CURRENT_SEASON, mover.group),
-          mover.group === 'hitting' ? fetchPlayerStatcastBatting(mover.playerId, PREVIOUS_SEASON) : null,
-          mover.group === 'hitting' ? fetchPlayerStatcastBatting(mover.playerId, CURRENT_SEASON) : null,
+        const [previous, current, prevCast, currCast] = await Promise.all([
+          ...metrics.get(mover.group),
+          mover.group === 'hitting' ? fetchPlayerStatcastBatting(mover.playerId, PREVIOUS_SEASON, signal) : null,
+          mover.group === 'hitting' ? fetchPlayerStatcastBatting(mover.playerId, CURRENT_SEASON, signal) : null,
         ]);
 
+        const prevSab = previous.get(Number(mover.playerId)) ?? null;
+        const currSab = current.get(Number(mover.playerId)) ?? null;
         const payload = {
           ...mover,
           sabermetricsPrev: prevSab,
@@ -309,6 +324,7 @@ export async function enrichMoversWithDeltaScores(movers, signal) {
         const impact = computePlayerImpactRating(payload);
         return {
           ...payload,
+          limitedMetrics: !prevSab || !currSab || (mover.group === 'hitting' && (!prevCast || !currCast)),
           ...impact,
           legacyDeltaScore: computePlayerDeltaScore(payload),
           scoreTone: getScoreTone(impact.deltaScore),

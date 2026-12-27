@@ -2,40 +2,34 @@ import { useEffect, useRef, useState } from 'react';
 import { fetchGameContent } from '../../../utils/gameContent';
 
 export function useGameContent(gamePk, scoringCount) {
-  const [gameContent, setGameContent] = useState(null);
-  const scoringPlaysCountRef = useRef(-1);
+  const [result, setResult] = useState(null);
+  const baseline = useRef(null);
+  const active = useRef(null);
 
-  useEffect(() => {
-    if (!gamePk) return undefined;
-
-    let cancelled = false;
-    fetchGameContent(gamePk)
-      .then((content) => {
-        if (!cancelled) setGameContent(content);
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
+  useEffect(() => () => {
+    active.current?.abort();
+    active.current = null;
+    baseline.current = null;
   }, [gamePk]);
 
   useEffect(() => {
-    if (!gamePk || scoringCount == null) return;
-    if (scoringCount === scoringPlaysCountRef.current) return;
+    if (!gamePk) return;
+    const previous = baseline.current;
+    if (scoringCount != null) baseline.current = scoringCount;
+    // Initial feed hydration establishes the score without reloading highlights.
+    if (active.current && (previous == null || scoringCount == null || previous === scoringCount)) return;
 
-    scoringPlaysCountRef.current = scoringCount;
-    let cancelled = false;
-    fetchGameContent(gamePk)
+    active.current?.abort();
+    const controller = new AbortController();
+    active.current = controller;
+    fetchGameContent(gamePk, controller.signal)
       .then((content) => {
-        if (!cancelled) setGameContent(content);
+        if (!controller.signal.aborted) setResult({ gamePk, content });
       })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
+      .catch(() => {
+        if (active.current === controller) active.current = null;
+      });
   }, [gamePk, scoringCount]);
 
-  return { gameContent, setGameContent };
+  return { gameContent: result?.gamePk === gamePk ? result.content : null };
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
+import { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from 'react';
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react';
 import { BaseballSpinner } from '../../../components/ui';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
@@ -34,8 +34,8 @@ import { lineupsAvailable } from '../../../utils/gameLineups';
 import { mergeLiveFeed, isValidLiveFeed, compareTimecodes } from '../../../utils/liveFeedMerge';
 import { assetUrl } from '../../../utils/baseUrl.js';
 import LiveRecentPlaysTimeline from '../../../components/LiveRecentPlaysTimeline';
-import LiveAtBatVisual from '../../../components/LiveAtBatVisual';
-import PitchCanvas from '../../../components/PitchCanvas';
+const LiveAtBatVisual = lazy(() => import('../../../components/LiveAtBatVisual'));
+const PitchCanvas = lazy(() => import('../../../components/PitchCanvas'));
 import ScoresListGameRow from '../../../components/ScoresListGameRow';
 import {
   BaseDiamondIndicator,
@@ -214,11 +214,14 @@ function GameChatStackedLinks({ links = [], className = '' }) {
   );
 }
 
-async function fetchLiveGameFeed(gamePk, { retries = 2 } = {}) {
+async function fetchLiveGameFeed(gamePk, { retries = 2, signal } = {}) {
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     try {
-      const res = await fetch(`https://statsapi.mlb.com/api/v1.1/game/${gamePk}/feed/live`);
+      const timeout = AbortSignal.timeout(15000);
+      const res = await fetch(`https://statsapi.mlb.com/api/v1.1/game/${gamePk}/feed/live`, {
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       if (!isValidLiveFeed(data)) throw new Error('Invalid live feed');
@@ -1231,24 +1234,26 @@ function PitcherPitchMapSheet({ pitcher, team, onClose, gamePk, onOpenPlay }) {
 
         <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden rounded-2xl bg-slate-950/45 p-1.5 sm:p-2">
           <div className="relative max-h-full w-full max-w-[min(100%,calc((94vh-12rem)*1.633))]">
-            <PitchCanvas
-              playEvents={canvasPitchEvents}
-              cropPlayEvents={pitchEvents}
-              szTop={szTop}
-              szBot={szBot}
-              gamePk={gamePk ? `${gamePk}:${pitcher?.id}:pitch-map` : null}
-              viewMode="strikeZone"
-              width={980}
-              height={600}
-              responsive
-              showPitchTrails={false}
-              usePurpleInPlayOuts
-              preserveCropAspect
-              disablePitchAnimation
-              showCalledStrikeMarker={false}
-              focusPitchNumber={previewPitchNumber}
-              className="mx-auto w-full"
-            />
+            <Suspense fallback={<div role="status" className="grid aspect-video w-full place-items-center text-sm text-slate-400">Loading pitch view…</div>}>
+              <PitchCanvas
+                playEvents={canvasPitchEvents}
+                cropPlayEvents={pitchEvents}
+                szTop={szTop}
+                szBot={szBot}
+                gamePk={gamePk ? `${gamePk}:${pitcher?.id}:pitch-map` : null}
+                viewMode="strikeZone"
+                width={980}
+                height={600}
+                responsive
+                showPitchTrails={false}
+                usePurpleInPlayOuts
+                preserveCropAspect
+                disablePitchAnimation
+                showCalledStrikeMarker={false}
+                focusPitchNumber={previewPitchNumber}
+                className="mx-auto w-full"
+              />
+            </Suspense>
           </div>
           {!canvasPitchEvents.length && (
             <div className="pointer-events-none absolute inset-3 flex items-center justify-center rounded-2xl border border-dashed border-slate-600/80 bg-slate-950/75 px-4 text-center shadow-inner shadow-black/60 backdrop-blur-sm">
@@ -2924,12 +2929,14 @@ function GamePageContent({ gamePk, navigate, location }) {
   const pitcherId = feed?.liveData?.linescore?.defense?.pitcher?.id;
   const activeStripDate = stripDate ?? officialDate;
   const { daySchedule, dayScheduleLoading, refreshDaySchedule } = useDaySchedule(activeStripDate, dedupeDaySchedule, gameSportId);
-  const { gameContent } = useGameContent(gamePk, scoringCount);
+  const { gameContent } = useGameContent(gamePk, feed?.liveData?.plays?.scoringPlays?.length);
   const { previewLineups, previewLineupsLoading } = usePreviewLineups(
     gamePk,
     feed?.gameData?.status?.abstractGameState,
   );
-  const { visibleVsStats } = useVsStats(batterId, pitcherId);
+  const { visibleVsStats } = useVsStats(
+    batterId, pitcherId, feed?.gameData?.game?.season ?? officialDate?.slice(0, 4),
+  );
   const getPlayBadge = useCallback(
     (eventType, context = null) => buildPlayBadge(eventType, context, eventTypesByCode),
     [eventTypesByCode],
@@ -2975,10 +2982,19 @@ function GamePageContent({ gamePk, navigate, location }) {
     setStripDate((current) => addDaysToDateString(current ?? officialDate, days));
   }, [officialDate]);
 
+  const fullRequest = useRef(null);
+  useEffect(() => () => {
+    fullRequest.current?.abort();
+    fullRequest.current = null;
+  }, [gamePk]);
+
   const refreshLiveFeed = useCallback(async ({ allowSetError = false } = {}) => {
-    if (!gamePk) return false;
+    if (!gamePk || fullRequest.current) return false;
+    const controller = new AbortController();
+    fullRequest.current = controller;
     try {
-      const data = await fetchLiveGameFeed(gamePk);
+      const data = await fetchLiveGameFeed(gamePk, { signal: controller.signal });
+      controller.signal.throwIfAborted();
       setFeed((prev) => {
         const nextTc = data.metaData?.timeStamp;
         if (
@@ -2998,8 +3014,10 @@ function GamePageContent({ gamePk, navigate, location }) {
       setError(null);
       return true;
     } catch (err) {
-      if (allowSetError) setError(err.message);
+      if (allowSetError && !controller.signal.aborted) setError(err.message);
       return false;
+    } finally {
+      if (fullRequest.current === controller) fullRequest.current = null;
     }
   }, [gamePk]);
 
@@ -3076,23 +3094,29 @@ function GamePageContent({ gamePk, navigate, location }) {
   useEffect(() => {
     if (!gamePk || feed?.gameData?.status?.abstractGameState !== 'Live') return;
 
+    const controller = new AbortController();
+    let busy = false;
     const pollDiff = async () => {
       const tc = feedTimecodeRef.current;
-      if (!tc) return;
+      if (!tc || busy) return;
+      busy = true;
       try {
         const res = await fetch(
           `https://ws.statsapi.mlb.com/api/v1.1/game/${gamePk}/feed/live/diffPatch?language=en&startTimecode=${tc}`,
+          { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]) },
         );
         if (res.status === 204 || !res.ok) return;
         const data = await res.json();
-        applyFeedPatch(data);
+        if (!controller.signal.aborted && feedTimecodeRef.current === tc) applyFeedPatch(data);
       } catch {
         /* backup poll — WS remains primary */
+      } finally {
+        busy = false;
       }
     };
 
     const id = setInterval(pollDiff, LIVE_DIFF_POLL_MS);
-    return () => clearInterval(id);
+    return () => { controller.abort(); clearInterval(id); };
   }, [gamePk, feed?.gameData?.status?.abstractGameState, applyFeedPatch]);
 
   useEffect(() => {
@@ -3106,13 +3130,15 @@ function GamePageContent({ gamePk, navigate, location }) {
   useEffect(() => {
     if (!gamePk) return undefined;
 
+    let followUp;
     const reconnectAndRefresh = () => {
+      window.clearTimeout(followUp);
       setWsReconnectKey((key) => key + 1);
       void refreshLiveFeed();
       // Mobile browsers can fire resume events before network/websocket state is
       // fully thawed. A short follow-up refresh catches pitches that landed
       // while the tab/app was suspended without requiring a manual page reload.
-      window.setTimeout(() => { void refreshLiveFeed(); }, 900);
+      followUp = window.setTimeout(() => { void refreshLiveFeed(); }, 900);
     };
 
     const onVisibilityChange = () => {
@@ -3128,6 +3154,7 @@ function GamePageContent({ gamePk, navigate, location }) {
     window.addEventListener('pageshow', onPageShow);
     window.addEventListener('online', reconnectAndRefresh);
     return () => {
+      window.clearTimeout(followUp);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('focus', reconnectAndRefresh);
       window.removeEventListener('pageshow', onPageShow);
@@ -3623,29 +3650,31 @@ function GamePageContent({ gamePk, navigate, location }) {
       </div>
 
       <div className="xl:flex-1 xl:min-h-0 xl:overflow-hidden xl:flex xl:items-center xl:justify-center">
-        <LiveAtBatVisual
-          venueId={venueId}
-          exteriorFailed={exteriorFailed}
-          gameDateTime={isLiveForBackdrop ? backdropClock : gd.datetime?.dateTime}
-          currentPlay={currentPlay}
-          playEvents={allPitchEvents}
-          szTop={szTop}
-          szBot={szBot}
-          gamePk={gamePk}
-          batSide={batSide}
-          batterIsAway={batterIsAway}
-          batterTeamId={batterIsAway ? away.id : home.id}
-          season={previewSeason}
-          onRecentRowReady={revealLiveRecentRow}
-          baseballModelUrl={assetUrl('baseball-centered.glb')}
-          singleFieldImageUrl={singleFieldImageUrl}
-          strikeZoneTopImageUrl={strikeZoneTopImageUrl}
-          showHotZones
-          usePurpleInPlayOuts={usePurpleInPlayOuts}
-          immersiveField
-          animateLatestPitchOnHydrate
-          className="xl:h-full xl:min-h-0 xl:w-[calc(100%+10rem)] xl:max-w-none 2xl:w-[calc(100%+14rem)]"
-        />
+        <Suspense fallback={<div role="status" className="grid aspect-video w-full place-items-center text-sm text-slate-400">Loading pitch view…</div>}>
+          <LiveAtBatVisual
+            venueId={venueId}
+            exteriorFailed={exteriorFailed}
+            gameDateTime={isLiveForBackdrop ? backdropClock : gd.datetime?.dateTime}
+            currentPlay={currentPlay}
+            playEvents={allPitchEvents}
+            szTop={szTop}
+            szBot={szBot}
+            gamePk={gamePk}
+            batSide={batSide}
+            batterIsAway={batterIsAway}
+            batterTeamId={batterIsAway ? away.id : home.id}
+            season={previewSeason}
+            onRecentRowReady={revealLiveRecentRow}
+            baseballModelUrl={assetUrl('baseball-centered.glb')}
+            singleFieldImageUrl={singleFieldImageUrl}
+            strikeZoneTopImageUrl={strikeZoneTopImageUrl}
+            showHotZones
+            usePurpleInPlayOuts={usePurpleInPlayOuts}
+            immersiveField
+            animateLatestPitchOnHydrate
+            className="xl:h-full xl:min-h-0 xl:w-[calc(100%+10rem)] xl:max-w-none 2xl:w-[calc(100%+14rem)]"
+          />
+        </Suspense>
       </div>
 
       <LiveMatchupStrip

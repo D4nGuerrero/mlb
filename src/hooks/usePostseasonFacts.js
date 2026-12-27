@@ -12,8 +12,6 @@ import { buildTeamFactSource } from '../utils/postseasonFacts';
 const FACTS_TTL_MS = 6 * 60 * 60 * 1000;
 const TEAM_IDS = mlbTeams.map((team) => team.id);
 
-let moduleCache = { at: 0, sources: null };
-
 function fetchRoundYears(teamId, gameType, signal) {
   return fetchStatsApiJson(`/api/v1/teams/${teamId}/stats`, {
     query: {
@@ -25,9 +23,11 @@ function fetchRoundYears(teamId, gameType, signal) {
     ttl: FACTS_TTL_MS,
     retries: 1,
     signal,
-  }).catch((err) => {
-    if (err?.name === 'AbortError') throw err;
-    return null;
+    validate: (payload) => Array.isArray(payload?.stats) && payload.stats.every((block) => Array.isArray(block.splits)),
+  }).catch((error) => {
+    // MLB reports “Object not found” for a club that never played this round.
+    if (gameType !== 'P' && error.status === 404 && error.messageNumber === 10) return { stats: [] };
+    throw error;
   });
 }
 
@@ -66,106 +66,64 @@ function mergeLiveAppearance(source, live) {
 }
 
 export function usePostseasonFacts(enabled = true) {
-  const [state, setState] = useState(() => (
-    moduleCache.sources
-      ? { sources: moduleCache.sources, loading: false, error: null }
-      : { sources: [], loading: Boolean(enabled), error: null }
-  ));
+  const [attempt, setAttempt] = useState(0);
+  const [state, setState] = useState({ sources: [], loading: true });
 
   useEffect(() => {
-    if (!enabled && !moduleCache.sources) return undefined;
-
-    const fresh = moduleCache.sources && (Date.now() - moduleCache.at) < FACTS_TTL_MS;
-    if (fresh) {
-      setState({ sources: moduleCache.sources, loading: false, error: null });
-      return undefined;
-    }
-
-    setState((prev) => ({
-      sources: prev.sources,
-      loading: !prev.sources.length,
-      error: null,
-    }));
-
+    if (!enabled) return;
     const controller = new AbortController();
-    let active = true;
-
+    const { signal } = controller;
+    // Successful team/round responses have individual TTLs. Never cache a partial leaderboard.
     const load = async () => {
+      setState({ sources: [], loading: true });
       try {
         const champPayload = await fetchStatsApiJson('/api/v1/awards/WSCHAMP/recipients', {
           query: { fields: 'awards,season,team,id' },
           ttl: FACTS_TTL_MS,
           retries: 1,
-          signal: controller.signal,
-        }).catch(() => null);
-        const titlesByTeam = champPayload ? parseAllWsChampByTeam(champPayload) : new Map();
-
-        const paint = (sources) => {
-          if (!active) return;
-          moduleCache = { at: Date.now(), sources };
-          setState({ sources, loading: false, error: null });
-        };
-
-        const byTeamType = {};
-        const firstPass = await mapPool(TEAM_IDS, 8, async (teamId) => {
-          const payload = await fetchRoundYears(teamId, 'P', controller.signal);
-          byTeamType[teamId] = { P: payload };
-          return buildTeamFactSource(teamId, byTeamType[teamId], titlesByTeam.get(teamId) ?? new Set());
+          signal,
+          validate: (data) => Boolean(data?.awards?.length),
         });
-        paint(firstPass);
-
-        const remaining = ['W', 'L', 'D', 'F'];
-        const full = await mapPool(TEAM_IDS, 8, async (teamId) => {
-          const extra = await Promise.all(
-            remaining.map((type) => fetchRoundYears(teamId, type, controller.signal)),
-          );
-          extra.forEach((payload, index) => {
-            byTeamType[teamId][remaining[index]] = payload;
-          });
-          return buildTeamFactSource(teamId, byTeamType[teamId], titlesByTeam.get(teamId) ?? new Set());
-        });
-        const sources = full;
-
-        try {
-          const current = await fetchStatsApiJson('/api/v1/schedule/postseason/series', {
-            query: {
-              season: String(CURRENT_CALENDAR_YEAR),
-              sportId: 1,
-              hydrate: 'team',
-            },
-            ttl: 8_000,
-            retries: 1,
-            signal: controller.signal,
-          });
-          const bracket = normalizePostseasonPayload(current, CURRENT_CALENDAR_YEAR);
-          for (let i = 0; i < sources.length; i += 1) {
-            const live = appearanceFromBracket(bracket, sources[i].teamId);
-            if (live) sources[i] = mergeLiveAppearance(sources[i], live);
+        const titlesByTeam = parseAllWsChampByTeam(champPayload);
+        if (!titlesByTeam.size) throw new Error('Missing championship history');
+        const types = ['P', 'W', 'L', 'D', 'F'];
+        let completed = 0;
+        const sources = await mapPool(TEAM_IDS, 8, async (teamId) => {
+          signal.throwIfAborted();
+          const byType = {};
+          for (const type of types) {
+            const payload = await fetchRoundYears(teamId, type, signal);
+            if (type === 'W' && titlesByTeam.has(teamId) && !payload.stats[0]?.splits?.length) {
+              throw new Error('Missing World Series history for a champion');
+            }
+            byType[type] = payload;
           }
-        } catch (err) {
-          if (err?.name === 'AbortError') return;
-        }
+          signal.throwIfAborted();
+          setState({ sources: [], loading: true, completed: ++completed });
+          return buildTeamFactSource(teamId, byType, titlesByTeam.get(teamId) ?? new Set());
+        });
 
-        if (!active) return;
-        moduleCache = { at: Date.now(), sources };
-        setState({ sources, loading: false, error: null });
-      } catch (err) {
-        if (err?.name === 'AbortError') return;
-        if (!active) return;
-        setState((prev) => ({
-          sources: prev.sources,
-          loading: false,
-          error: err?.message || 'Failed to load October facts',
-        }));
+        const current = await fetchStatsApiJson('/api/v1/schedule/postseason/series', {
+          query: { season: String(CURRENT_CALENDAR_YEAR), sportId: 1, hydrate: 'team' },
+          ttl: 8_000,
+          validate: (data) => Array.isArray(data?.series),
+          retries: 1,
+          signal,
+        });
+        const bracket = normalizePostseasonPayload(current, CURRENT_CALENDAR_YEAR);
+        const merged = sources.map((source) =>
+          mergeLiveAppearance(source, appearanceFromBracket(bracket, source.teamId)));
+        if (!signal.aborted) setState({ sources: merged, loading: false });
+      } catch {
+        if (signal.aborted) return;
+        controller.abort();
+        setState({ sources: [], loading: false, error: 'Some team or round data is unavailable.' });
       }
     };
 
     void load();
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [enabled]);
+    return () => controller.abort();
+  }, [enabled, attempt]);
 
-  return state;
+  return { ...state, total: TEAM_IDS.length, retry: () => setAttempt((n) => n + 1) };
 }

@@ -81,15 +81,34 @@ const ParamRow = ({ name, type, req, desc }) => (
 );
 
 // ─── COLLAPSIBLE ENDPOINT CARD ─────────────────────────────────────────────
-const EndpointCard = ({ method = 'GET', path, summary, description, params, example, response, notes }) => {
-  const [copied, setCopied] = useState(false);
-  const fullUrl = example?.startsWith('http') ? example : `https://statsapi.mlb.com/api${example ?? path}`;
+function CopyEndpoint({ url }) {
+  const [status, setStatus] = useState('Copy');
+  const timer = useRef();
+  useEffect(() => () => clearTimeout(timer.current), []);
 
-  const copy = () => {
-    navigator.clipboard.writeText(fullUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  const copy = async () => {
+    clearTimeout(timer.current);
+    setStatus('Copying…');
+    try {
+      await navigator.clipboard.writeText(url);
+      setStatus('Copied');
+    } catch {
+      setStatus('Copy failed');
+    }
+    timer.current = setTimeout(() => setStatus('Copy'), 2000);
   };
+
+  return (
+    <button type="button" onClick={copy} disabled={status === 'Copying…'}
+      aria-live="polite" title={url}
+      className="flex-shrink-0 text-xs px-3 py-1 rounded-lg font-semibold bg-slate-700 hover:bg-slate-600 text-slate-100">
+      {status}
+    </button>
+  );
+}
+
+const EndpointCard = ({ method = 'GET', path, summary, description, params, example, response, notes }) => {
+  const fullUrl = example?.startsWith('http') ? example : `https://statsapi.mlb.com/api${example ?? path}`;
 
   const methodColor = {
     GET: `bg-accent-500/15 text-accent-400 border border-accent-500/30`,
@@ -117,16 +136,7 @@ const EndpointCard = ({ method = 'GET', path, summary, description, params, exam
           {/* Example URL + copy */}
           <div className="bg-slate-950 border border-slate-700 rounded-xl p-3 flex items-start gap-2">
             <code className="text-xs text-blue-300 font-mono flex-1 break-all">{fullUrl}</code>
-            <button
-              onClick={copy}
-              className={`flex-shrink-0 text-[11px] px-3 py-1 rounded-lg font-semibold transition-all ${
-                copied
-                  ? `bg-accent-500 text-white`
-                  : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
-              }`}
-            >
-              {copied ? '✓ Copied' : 'Copy'}
-            </button>
+            <CopyEndpoint url={fullUrl} />
           </div>
 
           {/* Params */}
@@ -244,7 +254,7 @@ export default function APIDocs() {
     grouped.push({ type: 'item', ...item });
   });
 
-  const SidebarContent = () => (
+  const sidebarContent = (
     <nav className="space-y-0.5 text-sm">
       {grouped.map((item, i) =>
         item.type === 'group' ? (
@@ -277,7 +287,7 @@ export default function APIDocs() {
           <div className={`text-xs text-accent-400 mt-0.5`}>v1.0 · No Authentication Required</div>
         </div>
         <div className="px-3 flex-1 overflow-y-auto">
-          <SidebarContent />
+          {sidebarContent}
         </div>
       </aside>
 
@@ -306,7 +316,7 @@ export default function APIDocs() {
           </button>
         </div>
         <div className="flex-1 overflow-y-auto px-3 py-2">
-          <SidebarContent />
+          {sidebarContent}
         </div>
       </aside>
 
@@ -400,27 +410,14 @@ export default function APIDocs() {
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {CONFIG_ENDPOINTS.map(({ path, desc }) => {
-                const [copied, setCopied] = useState(false);
                 const url = `https://statsapi.mlb.com/api${path}`;
-                const copy = () => {
-                  navigator.clipboard.writeText(url);
-                  setCopied(true);
-                  setTimeout(() => setCopied(false), 1200);
-                };
                 return (
                   <div key={path} className="bg-slate-900 border border-slate-700 rounded-2xl p-3 flex items-start gap-2 group">
                     <div className="flex-1 min-w-0">
                       <code className={`text-accent-400 text-xs font-mono block truncate`}>{path}</code>
                       <span className="text-[11px] text-slate-500 mt-0.5 block">{desc}</span>
                     </div>
-                    <button
-                      onClick={copy}
-                      className={`flex-shrink-0 text-[10px] px-2.5 py-1 rounded-lg font-semibold transition-all opacity-0 group-hover:opacity-100 ${
-                        copied ? `bg-accent-500 text-white` : 'bg-slate-700 hover:bg-slate-600 text-slate-300'
-                      }`}
-                    >
-                      {copied ? '✓' : 'Copy'}
-                    </button>
+                    <CopyEndpoint url={url} />
                   </div>
                 );
               })}

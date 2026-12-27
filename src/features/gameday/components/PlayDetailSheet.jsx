@@ -1,6 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useRef } from 'react';
 import { Modal } from '../../../components/ui';
-import LiveAtBatVisual from '../../../components/LiveAtBatVisual';
+const LiveAtBatVisual = lazy(() => import('../../../components/LiveAtBatVisual'));
 import {
   formatPitchDescriptionWithAbsContext,
   isAtBatPitchSequenceEvent,
@@ -255,29 +255,31 @@ export default function PlayDetailSheet({
           {pitches.length > 0 && (
             <div className="grid gap-4 md:grid-cols-[minmax(16rem,0.95fr)_minmax(0,1fr)]">
               <div className="overflow-hidden rounded-xl border border-slate-700/50 bg-slate-900/70 md:min-h-[20rem]">
-                <LiveAtBatVisual
-                  venueId={venueId}
-                  exteriorFailed={exteriorFailed}
-                  gameDateTime={gameDateTime}
-                  currentPlay={play}
-                  playEvents={playEventsWithContext}
-                  szTop={szT}
-                  szBot={szB}
-                  gamePk={gamePk}
-                  batSide={batSide}
-                  batterIsAway={batterIsAway}
-                  batterTeamId={batterTeamId}
-                  season={season}
-                  showPitchTrails={showPitchTrails}
-                  showPitchToast={false}
-                  usePurpleInPlayOuts
-                  baseballModelUrl={baseballModelUrl}
-                  singleFieldImageUrl={singleFieldImageUrl}
-                  strikeZoneTopImageUrl={strikeZoneTopImageUrl}
-                  fieldZoom={3}
-                  fieldZoomFocusX={51.6}
-                  className="rounded-none border-0 md:h-full md:min-h-[20rem]"
-                />
+                <Suspense fallback={<div role="status" className="grid aspect-video w-full place-items-center text-sm text-slate-400">Loading pitch view…</div>}>
+                  <LiveAtBatVisual
+                    venueId={venueId}
+                    exteriorFailed={exteriorFailed}
+                    gameDateTime={gameDateTime}
+                    currentPlay={play}
+                    playEvents={playEventsWithContext}
+                    szTop={szT}
+                    szBot={szB}
+                    gamePk={gamePk}
+                    batSide={batSide}
+                    batterIsAway={batterIsAway}
+                    batterTeamId={batterTeamId}
+                    season={season}
+                    showPitchTrails={showPitchTrails}
+                    showPitchToast={false}
+                    usePurpleInPlayOuts
+                    baseballModelUrl={baseballModelUrl}
+                    singleFieldImageUrl={singleFieldImageUrl}
+                    strikeZoneTopImageUrl={strikeZoneTopImageUrl}
+                    fieldZoom={3}
+                    fieldZoomFocusX={51.6}
+                    className="rounded-none border-0 md:h-full md:min-h-[20rem]"
+                  />
+                </Suspense>
               </div>
 
               <div className="min-w-0">

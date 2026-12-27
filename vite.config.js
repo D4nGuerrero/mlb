@@ -1,4 +1,4 @@
-import { copyFileSync } from 'node:fs'
+import { readFileSync, copyFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -51,6 +51,20 @@ const mlbDataGraphProxy = {
 export default defineConfig({
   base,
   plugins: [
+    {
+      name: 'pipeline-selections',
+      apply: 'build',
+      buildStart() {
+        const { season, updatedAt, selections } = JSON.parse(readFileSync('public/data/pipeline-rankings.json', 'utf8'))
+        for (const [slug, rows] of Object.entries(selections)) {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'data/pipeline/' + slug + '.json',
+            source: JSON.stringify({ season, updatedAt, selections: { [slug]: rows } }),
+          })
+        }
+      },
+    },
     react(),
     {
       name: 'android-launch-icon',

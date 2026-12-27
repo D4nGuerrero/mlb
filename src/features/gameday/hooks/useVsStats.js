@@ -1,45 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { fetchStatsApiJson } from '../../../lib/mlb/client';
 
-export function useVsStats(batterId, pitcherId) {
-  const [vsStats, setVsStats] = useState(null);
-  const [vsStatsByMatchup, setVsStatsByMatchup] = useState({});
-  const vsStatsCacheRef = useRef({});
+export function useVsStats(batterId, pitcherId, season) {
+  const [matchup, setMatchup] = useState(null);
+  const key = batterId && pitcherId && season ? `${season}:${batterId}:${pitcherId}` : null;
 
   useEffect(() => {
-    if (!batterId || !pitcherId) return undefined;
+    if (!key) return;
+    const controller = new AbortController();
+    fetchStatsApiJson(`/api/v1/people/${batterId}`, {
+      query: { hydrate: `stats(group=batting,type=vsPlayerTotal,opposingPlayerId=${pitcherId},season=${season})` },
+      signal: controller.signal,
+      ttl: 60_000,
+    }).then((data) => {
+      const block = data.people?.[0]?.stats?.find((s) =>
+        ['vsPlayerTotal', 'vsPlayer'].includes(s.type?.displayName));
+      const stat = block?.splits?.[0]?.stat ?? null;
+      if (!controller.signal.aborted) setMatchup({ key, stat });
+    }).catch(() => {
+      if (!controller.signal.aborted) setMatchup({ key, stat: null });
+    });
+    return () => controller.abort();
+  }, [batterId, pitcherId, season, key]);
 
-    const key = `${batterId}-${pitcherId}`;
-    if (vsStatsCacheRef.current[key] !== undefined) return undefined;
-
-    const season = new Date().getFullYear();
-    fetch(
-      `https://statsapi.mlb.com/api/v1/people/${batterId}?hydrate=stats(group=batting,type=vsPlayerTotal,opposingPlayerId=${pitcherId},season=${season})`,
-    )
-      .then((r) => r.json())
-      .then((data) => {
-        const stat =
-          data.people?.[0]?.stats?.find(
-            (s) =>
-              s.type?.displayName === 'vsPlayerTotal' ||
-              s.type?.displayName === 'vsPlayer',
-          )?.splits?.[0]?.stat || null;
-        vsStatsCacheRef.current[key] = stat;
-        setVsStatsByMatchup((prev) => ({ ...prev, [key]: stat }));
-        setVsStats(stat);
-      })
-      .catch(() => {
-        vsStatsCacheRef.current[key] = null;
-        setVsStatsByMatchup((prev) => ({ ...prev, [key]: null }));
-        setVsStats(null);
-      });
-
-    return undefined;
-  }, [batterId, pitcherId]);
-
-  const vsStatsKey = batterId && pitcherId ? `${batterId}-${pitcherId}` : null;
-  const visibleVsStats = vsStatsKey
-    ? (vsStatsByMatchup[vsStatsKey] ?? vsStats)
-    : null;
-
-  return { visibleVsStats };
+  return { visibleVsStats: key && matchup?.key === key ? matchup.stat : null };
 }

@@ -525,6 +525,8 @@ function DraftPickRow({ pick, highlighted, rowRef }) {
   );
 }
 
+const PAGE_SIZE = 30;
+
 export default function DraftTracker() {
   const navigate = useNavigate();
   const { year: yearParam } = useParams();
@@ -616,6 +618,36 @@ export default function DraftTracker() {
     }
     return ordered;
   }, [filteredPicks, data]);
+
+  const [selection, setSelection] = useState(null);
+  const pageCount = Math.ceil(filteredPicks.length / PAGE_SIZE);
+  const highlightedIndex = highlightPlayerId
+    ? picksByRound.flatMap(([, picks]) => picks).findIndex((pick) => Number(pick.personId) === highlightPlayerId)
+    : -1;
+  const page = selection?.rows === filteredPicks && selection.player === highlightPlayerId
+    ? selection.page : Math.max(0, Math.floor(highlightedIndex / PAGE_SIZE));
+  const start = page * PAGE_SIZE;
+  let offset = 0;
+  const visibleRounds = picksByRound.flatMap(([round, picks]) => {
+    const from = offset;
+    offset += picks.length;
+    if (offset <= start || from >= start + PAGE_SIZE) return [];
+    return [[round, picks.slice(Math.max(0, start - from), start + PAGE_SIZE - from), picks.length]];
+  });
+  const pagination = pageCount > 1 && (
+    <nav aria-label="Draft pages" className="flex items-center gap-2 text-xs text-slate-300">
+      {[-1, 1].map((delta) => (
+        <button key={delta} type="button" disabled={page + delta < 0 || page + delta >= pageCount}
+          className="rounded-lg bg-slate-800 px-3 py-2 disabled:opacity-40"
+          onClick={() => {
+            setSelection({ rows: filteredPicks, player: highlightPlayerId, page: page + delta });
+            document.getElementById('draft-results')?.scrollIntoView({ block: 'start' });
+          }}>
+          {delta < 0 ? 'Previous' : 'Next'}
+        </button>
+      ))}
+    </nav>
+  );
 
   const firstOverall = data?.picks?.[0] ?? null;
   const teamCount = useMemo(() => {
@@ -851,17 +883,14 @@ export default function DraftTracker() {
 
       {!loading && !error && picksByRound.length > 0 && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2 px-1 text-xs text-slate-500">
-            <span>
-              Showing <span className="font-bold text-slate-300">{filteredPicks.length}</span>
-              {filteredPicks.length !== data.picks.length && (
-                <> of {data.picks.length}</>
-              )}
-              {' '}picks
+          <div id="draft-results" className="flex scroll-mt-28 flex-wrap items-center justify-between gap-2 px-1 text-xs text-slate-400">
+            <span aria-live="polite">
+              {start + 1}&ndash;{Math.min(start + PAGE_SIZE, filteredPicks.length)} of {filteredPicks.length} picks
             </span>
+            {pagination}
           </div>
 
-          {picksByRound.map(([round, picks]) => (
+          {visibleRounds.map(([round, picks, total]) => (
             <section
               key={round}
               className="rounded-2xl border border-slate-800 bg-slate-900/80 shadow-lg shadow-black/10"
@@ -871,7 +900,7 @@ export default function DraftTracker() {
                 viewport sticky under the nav. Rounding when stuck is toggled via
                 IntersectionObserver on a 1px sentinel instead.
               */}
-              <StickyRoundHeader round={round} pickCount={picks.length} />
+              <StickyRoundHeader round={round} pickCount={total} />
               <div className="overflow-hidden rounded-b-2xl">
                 {picks.map((pick) => {
                   const highlighted = highlightPlayerId != null && Number(pick.personId) === highlightPlayerId;
@@ -887,6 +916,7 @@ export default function DraftTracker() {
               </div>
             </section>
           ))}
+          {pagination}
         </div>
       )}
     </div>

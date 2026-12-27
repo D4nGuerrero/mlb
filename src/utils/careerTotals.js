@@ -22,7 +22,20 @@ function getStat(row) {
 }
 
 function sumField(rows, key) {
+  if (rows.some((row) => {
+    const value = getStat(row)[key];
+    return value == null || String(value).trim() === '' || !Number.isFinite(Number(value));
+  })) return null;
   return rows.reduce((acc, row) => acc + (Number(getStat(row)[key]) || 0), 0);
+}
+
+// Round integer ratios half up before formatting (86 / 160 is .538).
+function rate(numerator, denominator, digits = 3) {
+  if (numerator == null || !(denominator > 0)) return null;
+  const scale = 10 ** digits;
+  const units = Math.floor((2 * numerator * scale + denominator) / (2 * denominator));
+  const text = (units / scale).toFixed(digits);
+  return digits === 3 ? text.replace(/^0/, '') : text;
 }
 
 function ipToOuts(ip) {
@@ -47,18 +60,13 @@ function computeTotalsFromStints(stintRows, group) {
     const bb = totals.baseOnBalls;
     const hbp = totals.hitByPitch;
     const sf = totals.sacFlies;
-    const singles = h - totals.doubles - totals.triples - totals.homeRuns;
-    const obpDenom = ab + bb + hbp + sf;
-    const slgDenom = ab;
-
-    const avg = ab > 0 ? (h / ab).toFixed(3).replace(/^0/, '') : '.000';
-    const obp = obpDenom > 0 ? ((h + bb + hbp) / obpDenom).toFixed(3).replace(/^0/, '') : '.000';
-    const slg = slgDenom > 0
-      ? ((singles + 2 * totals.doubles + 3 * totals.triples + 4 * totals.homeRuns) / slgDenom)
-          .toFixed(3)
-          .replace(/^0/, '')
-      : '.000';
-    const ops = (parseFloat(obp) + parseFloat(slg)).toFixed(3).replace(/^0/, '');
+    const bases = [h, totals.doubles, totals.triples, totals.homeRuns].includes(null)
+      ? null : h + totals.doubles + 2 * totals.triples + 3 * totals.homeRuns;
+    const denom = [ab, bb, hbp, sf].includes(null) ? null : ab + bb + hbp + sf;
+    const avg = rate(h, ab);
+    const obp = rate(h == null ? null : h + bb + hbp, denom);
+    const slg = rate(bases, ab);
+    const ops = obp && slg ? rate((h + bb + hbp) * ab + bases * denom, denom * ab) : null;
 
     return {
       stat: { ...totals, avg, obp, slg, ops },
@@ -72,35 +80,23 @@ function computeTotalsFromStints(stintRows, group) {
 
   if (group === 'pitching') {
     const totals = Object.fromEntries(PITCHING_SUM_KEYS.map((k) => [k, sumField(stintRows, k)]));
-    const totalOuts = stintRows.reduce((acc, row) => acc + ipToOuts(getStat(row).inningsPitched), 0);
-    const ip = outsToIp(totalOuts);
-    const er = totals.earnedRuns;
-    const ipFloat = totalOuts / 3;
-    return {
-      stat: {
-        ...totals,
-        inningsPitched: ip,
-        era: ipFloat > 0 ? ((er * 9) / ipFloat).toFixed(2) : '0.00',
-        whip: ipFloat > 0 ? ((totals.hits + totals.baseOnBalls) / ipFloat).toFixed(2) : '0.00',
-      },
+    const valid = stintRows.every((row) => /^\d+(?:\.[012])?$/.test(String(getStat(row).inningsPitched)));
+    const outs = valid ? stintRows.reduce((acc, row) => acc + ipToOuts(getStat(row).inningsPitched), 0) : null;
+    const stat = {
       ...totals,
-      inningsPitched: ip,
-      era: ipFloat > 0 ? ((er * 9) / ipFloat).toFixed(2) : '0.00',
-      whip: ipFloat > 0 ? ((totals.hits + totals.baseOnBalls) / ipFloat).toFixed(2) : '0.00',
+      inningsPitched: valid ? outsToIp(outs) : null,
+      era: rate(totals.earnedRuns == null ? null : totals.earnedRuns * 27, outs, 2),
+      whip: rate(totals.hits == null || totals.baseOnBalls == null ? null : (totals.hits + totals.baseOnBalls) * 3, outs, 2),
     };
+    return { stat, ...stat };
   }
 
   if (group === 'fielding') {
     const totals = Object.fromEntries(FIELDING_SUM_KEYS.map((k) => [k, sumField(stintRows, k)]));
-    const tc = totals.chances || totals.putOuts + totals.assists + totals.errors;
-    return {
-      stat: {
-        ...totals,
-        fielding: tc > 0 ? ((tc - totals.errors) / tc).toFixed(3) : '.000',
-      },
-      ...totals,
-      fielding: tc > 0 ? ((tc - totals.errors) / tc).toFixed(3) : '.000',
-    };
+    const tc = totals.chances ?? ([totals.putOuts, totals.assists, totals.errors].includes(null)
+      ? null : totals.putOuts + totals.assists + totals.errors);
+    const stat = { ...totals, fielding: rate(totals.errors == null ? null : tc - totals.errors, tc) };
+    return { stat, ...stat };
   }
 
   return null;
@@ -123,7 +119,16 @@ export function computeSeasonTotalsRow(stintRows, group, season) {
 }
 
 export function computeCareerTotalsRow(rows, group) {
-  const stintRows = rows?.filter((row) => !isSeasonTotalRow(row)) ?? [];
+  const seasons = new Map();
+  for (const row of rows ?? []) {
+    const key = [row.season, row.positionLabel].join('/');
+    if (!seasons.has(key)) seasons.set(key, []);
+    seasons.get(key).push(row);
+  }
+  const stintRows = [...seasons.values()].flatMap((season) => {
+    const teams = season.filter((row) => !isSeasonTotalRow(row));
+    return teams.length ? teams : season.slice(0, 1);
+  });
   if (!stintRows.length) return null;
 
   const computed = computeTotalsFromStints(stintRows, group);

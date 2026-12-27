@@ -1,4 +1,11 @@
-import { useState, useEffect, useRef } from 'react';
+import { fetchPreviewPeople, PREVIEW_BATCH_SIZE } from '../utils/previewBatch';
+import { fetchStatsApiJson, requestErrorMessage } from '../lib/mlb/client';
+import { useWatchlist } from '../hooks/useWatchlist';
+import WatchlistWarning from '../components/WatchlistWarning';
+import { refreshEntries } from '../utils/watchlist';
+import { extractStatPreview, statChange } from '../utils/playerPreview';
+import { recentDates } from '../utils/dateRange';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   mlbTeams,
@@ -135,16 +142,7 @@ function restoredNumber(value, fallback) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-// sportId    Level     Common Leagues1
-// 1        Triple-A    AAA
-// 12       Double-A    AA
-// 13       High-A      A+
-// 14       Single-A    A (Low-A)
-// 16       Rookie      DSL, AZL, GCL, FCL, etc.
-
 // ─── Pure helpers ─────────────────────────────────────────────────────────
-const CURRENT_SEASON = new Date().getFullYear();
-
 const getGamesPlayed = (person) => {
   let maxSeason = 0;
   let maxCareer = 0;
@@ -177,8 +175,13 @@ const isMlbPerson = (person) =>
 const isCurrentMlbPerson = (person) =>
   MLB_TEAM_ID_SET.has(Number(person.currentTeam?.id));
 
-const sortSearchResults = (people) =>
-  [...people].sort((a, b) => {
+const normalizeName = (name) => name.normalize('NFD').replace(/\p{M}/gu, '').replace(/[’']/g, '').toLowerCase();
+
+function sortSearchResults(people, query) {
+  const exact = normalizeName(query);
+  return [...people].sort((a, b) => {
+    const exactDiff = Number(normalizeName(b.fullName) === exact) - Number(normalizeName(a.fullName) === exact);
+    if (exactDiff) return exactDiff;
     const currentMlbDiff = Number(isCurrentMlbPerson(b)) - Number(isCurrentMlbPerson(a));
     if (currentMlbDiff !== 0) return currentMlbDiff;
     const mlbDiff = Number(isMlbPerson(b)) - Number(isMlbPerson(a));
@@ -190,59 +193,7 @@ const sortSearchResults = (people) =>
     if (gpDiff !== 0) return gpDiff;
     return (a.fullName ?? '').localeCompare(b.fullName ?? '');
   });
-
-const sortMappedSearchResults = (players) =>
-  [...players].sort((a, b) => {
-    const currentMlbDiff = Number(b.isCurrentMlb) - Number(a.isCurrentMlb);
-    if (currentMlbDiff !== 0) return currentMlbDiff;
-    const mlbDiff = Number(b.isMlb) - Number(a.isMlb);
-    if (mlbDiff !== 0) return mlbDiff;
-    if (a.active !== b.active) return a.active ? -1 : 1;
-    const seasonDiff = (b.lastSeasonPlayed ?? 0) - (a.lastSeasonPlayed ?? 0);
-    if (seasonDiff !== 0) return seasonDiff;
-    const gpDiff = (b.gamesPlayed ?? 0) - (a.gamesPlayed ?? 0);
-    if (gpDiff !== 0) return gpDiff;
-    return (a.fullName ?? '').localeCompare(b.fullName ?? '');
-  });
-
-const findStatBlock = (person, group, type) =>
-  person.stats?.find(
-    (s) => s.group?.displayName?.toLowerCase() === group && s.type?.displayName === type,
-  )?.splits?.[0]?.stat;
-
-const isPitcherPerson = (person) => person?.primaryPosition?.abbreviation === 'P';
-
-const extractStatPreview = (person) => {
-  const kind = isPitcherPerson(person) ? 'pitching' : 'hitting';
-  const statType = person.active ? 'season' : 'career';
-  const label = person.active ? String(CURRENT_SEASON) : 'Career';
-  let stat = findStatBlock(person, kind, statType);
-  if (!stat && person.active) stat = findStatBlock(person, kind, 'career');
-  if (!stat && kind === 'pitching') stat = findStatBlock(person, 'hitting', statType);
-  if (!stat) {
-    return kind === 'pitching'
-      ? { label, kind, era: '—', record: '—', strikeOuts: '—', whip: '—' }
-      : { label, kind, avg: '—', homeRuns: '—', rbi: '—', ops: '—' };
-  }
-  if (kind === 'pitching') {
-    return {
-      label,
-      kind,
-      era: stat.era ?? '—',
-      record: stat.wins != null || stat.losses != null ? `${stat.wins ?? 0}-${stat.losses ?? 0}` : '—',
-      strikeOuts: stat.strikeOuts ?? '—',
-      whip: stat.whip ?? '—',
-    };
-  }
-  return {
-    label,
-    kind,
-    avg: stat.avg ?? '—',
-    homeRuns: stat.homeRuns ?? '—',
-    rbi: stat.rbi ?? '—',
-    ops: stat.ops ?? '—',
-  };
-};
+}
 
 const getPrimaryMlbTeamFromPersonStats = (person) => {
   const teams = new Map();
@@ -273,27 +224,33 @@ const hasRetiredStatusCode = (person) =>
 const shouldUseMostPlayedTeam = (person) =>
   person?.active === false && !hasRetiredStatusCode(person);
 
-const mapSearchPerson = (person) => ({
-  ...(() => {
-    const retiredTeamOverride = retiredPlayerTeamOverride(person?.id);
-    const primaryMlbTeam = retiredTeamOverride ?? (shouldUseMostPlayedTeam(person) ? getPrimaryMlbTeamFromPersonStats(person) : null);
-    const displayTeam = primaryMlbTeam ?? person.currentTeam;
-    return {
-      id: person.id,
-      fullName: person.fullName,
-      team: displayTeam?.name ?? '—',
-      teamId: displayTeam?.id,
-      position: person.primaryPosition?.abbreviation ?? '',
-      headshot: playerHeadshotUrl(person.id),
-      active: person.active,
-      isCurrentMlb: isCurrentMlbPerson(person),
-      isMlb: isMlbPerson(person) || MLB_TEAM_ID_SET.has(Number(displayTeam?.id)),
-      lastSeasonPlayed: getLastSeasonPlayed(person),
-      gamesPlayed: getGamesPlayed(person),
-      statsPreview: extractStatPreview(person),
-    };
-  })(),
-});
+function mapSearchPerson(person) {
+  const retiredTeam = retiredPlayerTeamOverride(person.id);
+  const primary = shouldUseMostPlayedTeam(person) ? getPrimaryMlbTeamFromPersonStats(person) : null;
+  const displayTeam = retiredTeam ?? primary ?? person.currentTeam;
+  return {
+    id: Number(person.id),
+    fullName: person.fullName,
+    team: displayTeam?.name ?? '—',
+    teamId: displayTeam?.id,
+    position: person.primaryPosition?.abbreviation ?? '',
+    headshot: playerHeadshotUrl(person.id),
+    active: person.active,
+    statsPreview: extractStatPreview(person),
+    previewError: false,
+  };
+}
+
+async function previewBatch(group, signal) {
+  try {
+    const people = await fetchPreviewPeople(group.map(({ id }) => id), signal);
+    return people.map((person, index) => person?.fullName
+      ? mapSearchPerson(person)
+      : { id: group[index].id, previewError: true });
+  } catch (error) {
+    return group.map(({ id }) => ({ id, previewError: true, rateLimited: error.status === 429 }));
+  }
+}
 
 const STAT_PREVIEW_COLS_BY_KIND = {
   hitting: [
@@ -381,12 +338,12 @@ function StatPreviewStrip({ preview }) {
   if (!preview) return null;
   const columns = STAT_PREVIEW_COLS_BY_KIND[preview.kind] ?? STAT_PREVIEW_COLS_BY_KIND.hitting;
   return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mt-2 ">
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1.5 leading-4">
       <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
         {preview.label}
       </span>
       {columns.map(({ key, label }) => (
-        <span key={key} className="text-[11px] sm:text-xs tabular-nums">
+        <span key={key} className="text-[11px] sm:text-xs tabular-nums whitespace-nowrap">
           <span className="text-slate-500 mr-1">{label}</span>
           <span className="text-slate-200 font-medium">{preview[key] ?? '—'}</span>
         </span>
@@ -395,59 +352,33 @@ function StatPreviewStrip({ preview }) {
   );
 }
 
-/** Shared watermark behind player photos — identical layout in light & dark. */
-const WATCHLIST_WATERMARK_CLASS =
-  'absolute top-14 left-1/2 w-[200px] h-[200px] max-w-none -translate-x-1/2 -translate-y-1/2 object-contain pointer-events-none';
-
 function PlayerSearchRow({ player, isWatched, isWatchAnimating, onToggleWatch }) {
   const { isDark } = useTheme();
-  // Cap logos share the same SVG canvas (size matches). Light = cap-on-light (full color);
-  // dark = cap-on-dark. Small inline logo can use full-color mark in light mode.
-  const watermarkSrc = player.teamId
-    ? teamLogoUrl(player.teamId, { preferDark: isDark })
-    : '';
   const inlineLogoSrc = player.teamId
     ? teamLogoUrl(player.teamId, isDark ? { preferDark: true } : { forceRegular: true })
     : '';
 
   return (
     <div className="relative flex items-start gap-3 px-4 py-3 border-b border-slate-800/50 hover:bg-slate-800/25 transition-colors">
-      <Link to={`/player/${player.id}`} className="flex items-end gap-3 flex-1 min-w-0">
-        <div className="relative w-24 h-22 flex-shrink-0 overflow-hidden">
-          {player.teamId && (
-            <img
-              src={watermarkSrc}
-              alt=""
-              className={`${WATCHLIST_WATERMARK_CLASS} ${isDark ? 'opacity-30' : 'opacity-100'}`}
-              onError={(e) => {
-                // Same size fallback: full-color mark if themed cap is missing
-                const img = e.currentTarget;
-                if (!img.dataset.fallback && player.teamId) {
-                  img.dataset.fallback = '1';
-                  img.src = teamLogoUrl(player.teamId, { forceRegular: true });
-                  return;
-                }
-                img.style.display = 'none';
-              }}
-            />
-          )}
+      <Link to={`/player/${player.id}`} className="flex items-start gap-3 flex-1 min-w-0 min-h-24">
+        <div className="relative w-16 min-[360px]:w-20 sm:w-24 h-24 flex-shrink-0 overflow-hidden">
           <img
-            src={playerHeadshotUrl(player.id)}
+            loading="lazy" decoding="async" src={playerHeadshotUrl(player.id)}
             alt=""
-            className="relative z-10 w-21 h-21 top-2 object-contain"
+            className="relative z-10 h-24 w-full object-contain"
             onError={(e) => { e.currentTarget.src = FALLBACK_HEADSHOT; }}
           />
         </div>
 
         <div className="flex-1 min-w-0">
-          <div className="font-semibold text-sm truncate hover:text-accent-400 transition-colors">
+          <div className="font-semibold text-sm leading-8 truncate pr-20 hover:text-accent-400 transition-colors" title={player.fullName}>
             {player.fullName}
           </div>
 
           <div className="flex items-center gap-1.5 mt-0.5 text-xs text-slate-400">
             {player.teamId && (
               <img
-                src={inlineLogoSrc}
+                loading="lazy" decoding="async" src={inlineLogoSrc}
                 alt=""
                 className="w-4 h-4 object-contain flex-shrink-0"
                 onError={(e) => { e.currentTarget.style.display = 'none'; }}
@@ -459,7 +390,9 @@ function PlayerSearchRow({ player, isWatched, isWatchAnimating, onToggleWatch })
             )}
           </div>
 
-          <StatPreviewStrip preview={player.statsPreview} />
+          {player.previewError
+            ? <span className="text-xs text-slate-400">Preview unavailable</span>
+            : <StatPreviewStrip preview={player.statsPreview} />}
         </div>
       </Link>
 
@@ -467,7 +400,7 @@ function PlayerSearchRow({ player, isWatched, isWatchAnimating, onToggleWatch })
         type="button"
         onClick={() => onToggleWatch(player)}
         className={[
-          'absolute right-3 text-xs px-3 py-1.5 font-semibold rounded-xl flex items-center gap-1 border transition-all active:scale-[0.98] flex-shrink-0 mt-0.5',
+          'absolute right-3 text-xs px-2 py-1.5 font-semibold rounded-xl flex items-center gap-1 border transition-all active:scale-[0.98] flex-shrink-0 mt-0.5',
           isWatchAnimating ? 'watch-pop' : '',
           isWatched
             ? isDark
@@ -702,6 +635,7 @@ function MoverPlayerCard({ player, onPlayerClick }) {
                 </Link>
                 <div className="text-[10px] uppercase tracking-wider text-slate-500 mt-0.5">
                   Role-adjusted {previousYear} → {impactYear}
+                  {player.limitedMetrics && <span className="block text-amber-400">Limited advanced data</span>}
                 </div>
               </div>
               <div className={`flex-shrink-0 px-2.5 py-1 rounded-xl border text-center ${tone.badge}`}>
@@ -770,12 +704,9 @@ function MoverPlayerCard({ player, onPlayerClick }) {
       <div className="p-4 sm:p-5">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3">
           {heroStats.map((k) => {
-            const prev = Number(player.statsPrev?.[k] ?? 0);
-            const curr = Number(player.statsCurrent?.[k] ?? 0);
-
-            const isLowerBetter = LOWER_IS_BETTER.has(k);
-            const improved = isLowerBetter ? curr < prev : curr > prev;
-            const declined = isLowerBetter ? curr > prev : curr < prev;
+            const { text, improved, declined } = statChange(
+              player.statsPrev?.[k], player.statsCurrent?.[k], LOWER_IS_BETTER.has(k),
+            );
 
             return (
               <div
@@ -827,11 +758,7 @@ function MoverPlayerCard({ player, onPlayerClick }) {
                           improved ? 'text-emerald-400' : declined ? 'text-red-400' : 'text-slate-500'
                         }`}
                       >
-                        {improved
-                          ? `+${(curr - prev).toFixed(isLowerBetter ? 2 : 3)}`
-                          : declined
-                          ? `${(curr - prev).toFixed(isLowerBetter ? 2 : 3)}`
-                          : '±0.000'}
+                        {text}
                       </div>
                     </div>
                   </div>
@@ -854,17 +781,16 @@ export default function StatsApp() {
   const [isSearchEnriching, setIsSearchEnriching] = useState(false);
   const [searchMessage, setSearchMessage] = useState('');
   const [error, setError] = useState(null);
-  const searchSeqRef = useRef(0);
+  const searchRef = useRef(null);
+  const hotColdRef = useRef(null);
+  const [submittedName, setSubmittedName] = useState('');
+  const [hotColdError, setHotColdError] = useState(null);
+  const [hotColdRange, setHotColdRange] = useState(null);
   const [activeTab, setActiveTab] = useState(initialReturnState?.activeTab ?? 'search');
   const [rosterImpactView, setRosterImpactView] = useState(initialReturnState?.rosterImpactView ?? 'exodus');
 
-  const [watchlist, setWatchlist] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('mlbWatchlist') ?? '[]');
-    } catch {
-      return [];
-    }
-  });
+  const { watchlist, setWatchlist, refreshWatchlist, upsertWatchlistEntry, removeFromWatchlist, storageError, resetStorage } = useWatchlist();
+  const [initialWatchlist] = useState(watchlist);
   const [watchAnimId, setWatchAnimId] = useState(null);
 
   const [formerTeamId, setFormerTeamId] = useState(() => restoredNumber(initialReturnState?.formerTeamId, 140));
@@ -875,18 +801,19 @@ export default function StatsApp() {
   const isAnalyzing = analysis[rosterImpactView] === 'loading';
   useEffect(() => () => {
     for (const controller of Object.values(jobs.current)) controller.abort();
-    searchSeqRef.current++;
+    searchRef.current?.abort();
+    hotColdRef.current?.abort();
   }, []);
 
   const [acquisitionTeamId, setAcquisitionTeamId] = useState(() => restoredNumber(initialReturnState?.acquisitionTeamId, 140));
   const [acquisitionResults, setAcquisitionResults] = useState(() => restoredArray(initialReturnState?.acquisitionResults));
 
-  const [hotPlayers, setHotPlayers] = useState([]);
-  const [coldPlayers, setColdPlayers] = useState([]);
   const [hotColdSourcePlayers, setHotColdSourcePlayers] = useState([]);
-  const [hotColdTeamPlayers, setHotColdTeamPlayers] = useState([]);
   const [hotColdScope, setHotColdScope] = useState(initialReturnState?.hotColdScope ?? 'all');
   const [hotColdDays, setHotColdDays] = useState(initialReturnState?.hotColdDays ?? 10);
+  const { scoped: hotColdTeamPlayers, hot: hotPlayers, cold: coldPlayers } = useMemo(
+    () => buildHotColdLists(hotColdSourcePlayers, hotColdScope), [hotColdSourcePlayers, hotColdScope],
+  );
   const [isHotColdLoading, setIsHotColdLoading] = useState(false);
   const [shouldRestoreStatsScroll, setShouldRestoreStatsScroll] = useState(Boolean(initialReturnState?.restoreScroll));
 
@@ -899,116 +826,112 @@ export default function StatsApp() {
   });
 
   useEffect(() => {
-    localStorage.setItem('mlbWatchlist', JSON.stringify(watchlist));
-  }, [watchlist]);
-
-  useEffect(() => {
-    const refreshSavedWatchlist = async () => {
-      try {
-        const saved = JSON.parse(localStorage.getItem('mlbWatchlist') ?? '[]');
-        if (!saved.length) return;
-        const hydrate = encodeURIComponent(
-          `currentTeam,rosterEntries,stats(group=[hitting,pitching],type=[season,career,yearByYear],season=${CURRENT_SEASON})`,
-        );
-        const updated = await Promise.all(
-          saved.map(async (p) => {
-            try {
-              const res = await fetch(`https://statsapi.mlb.com/api/v1/people/${p.id}?hydrate=${hydrate}`);
-              const person = (await res.json()).people?.[0];
-              return person ? mapSearchPerson(person) : p;
-            } catch {
-              return p;
-            }
-          }),
-        );
-        setWatchlist(updated);
-      } catch {
-        /* ignore */
+    if (!initialWatchlist.length) return;
+    const controller = new AbortController();
+    const refresh = async () => {
+      for (let i = 0; i < initialWatchlist.length; i += PREVIEW_BATCH_SIZE) {
+        const details = await previewBatch(initialWatchlist.slice(i, i + PREVIEW_BATCH_SIZE), controller.signal);
+        if (controller.signal.aborted) return;
+        refreshWatchlist(details);
+        if (details.some((item) => item.rateLimited)) break;
       }
     };
-    refreshSavedWatchlist();
-  }, []);
+    void refresh();
+    return () => controller.abort();
+  }, [initialWatchlist, refreshWatchlist]);
 
-  const searchPlayers = async (nameOverride) => {
-    const name = (nameOverride ?? playerName).trim();
-    if (!name) return;
-    const seq = searchSeqRef.current + 1;
-    searchSeqRef.current = seq;
-    setIsLoading(true);
+  const editSearch = (name) => {
+    setPlayerName(name);
+    if (name.trim() === submittedName) return;
+    searchRef.current?.abort();
+    setSubmittedName('');
+    setSearchResults([]);
+    setSearchMessage('');
+    setIsLoading(false);
     setIsSearchEnriching(false);
-    setSearchMessage('Searching players...');
+    setError(null);
+  };
+
+  const loadPreviews = async (players, signal) => {
+    let failed = 0;
+    let next = 0;
+    let limited = false;
+    const worker = async () => {
+      while (!signal.aborted && !limited && next < players.length) {
+        const start = next;
+        next += PREVIEW_BATCH_SIZE;
+        const details = await previewBatch(players.slice(start, next), signal);
+        if (signal.aborted) return;
+        if (!limited && details.some((item) => item.rateLimited)) {
+          limited = true;
+          details.push(...players.slice(next).map(({ id }) => ({ id, previewError: true })));
+        }
+        // Merge by ID so out-of-order responses never move actionable links.
+        setSearchResults((rows) => refreshEntries(rows, details));
+        refreshWatchlist(details);
+        failed += details.filter((item) => item.previewError).length;
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (signal.aborted) return;
+    setSearchMessage('');
+    if (failed) setError(`${failed} unavailable`);
+  };
+
+  const retryPreviews = async () => {
+    const { signal } = searchRef.current;
+    setIsSearchEnriching(true);
+    setError(null);
+    try {
+      await loadPreviews(searchResults.filter((row) => row.previewError), signal);
+    } finally {
+      if (!signal.aborted) setIsSearchEnriching(false);
+    }
+  };
+
+  const searchPlayers = async () => {
+    const name = playerName.trim();
+    if (!name || ((isLoading || isSearchEnriching) && name === submittedName)) return;
+    searchRef.current?.abort();
+    const controller = new AbortController();
+    searchRef.current = controller;
+    const { signal } = controller;
+    setSubmittedName(name);
+    setIsLoading(true);
+    setSearchMessage('Searching players…');
     setError(null);
     setSearchResults([]);
     try {
-      const hydrate = encodeURIComponent(
-        `currentTeam,rosterEntries,stats(group=[hitting,pitching],type=[season,career,yearByYear],season=${CURRENT_SEASON})`,
-      );
-
-      const ALL_SPORTS = '1,11,12,13,14,16,23';
-
-
-      const searchRes = await fetch(
-        `https://statsapi.mlb.com/api/v1/people/search?names=${encodeURIComponent(name)}&sportIds=${ALL_SPORTS}&hydrate=currentTeam`,
-      );
-      if (!searchRes.ok) throw new Error(`HTTP ${searchRes.status}`);
-      const searchData = await searchRes.json();
-      if (!searchData.people?.length) throw new Error(`No players found matching "${name}"`);
-
-      const sortedPeople = sortSearchResults(searchData.people);
-      if (seq !== searchSeqRef.current) return;
-      setSearchResults(sortMappedSearchResults(sortedPeople.map(mapSearchPerson)));
+      const data = await fetchStatsApiJson('/api/v1/people/search', {
+        query: { names: name, sportIds: '1,11,12,13,14,16,23', hydrate: 'currentTeam' },
+        ttl: 60_000,
+        validate: (data) => Array.isArray(data?.people),
+        signal,
+      });
+      if (signal.aborted) return;
+      if (!Array.isArray(data.people)) throw new Error('Invalid player response');
+      const people = data.people.filter((p) => p?.id && typeof p.fullName === 'string');
+      const sorted = sortSearchResults([...new Map(people.map((p) => [p.id, p])).values()], name);
+      if (!sorted.length) {
+        setSearchMessage(`No players found for “${name}”. Try part of the name.`);
+        return;
+      }
+      setSearchResults(sorted.map(mapSearchPerson));
       setIsLoading(false);
       setIsSearchEnriching(true);
-      setSearchMessage(`Found ${sortedPeople.length} player${sortedPeople.length !== 1 ? 's' : ''}. Loading stat previews...`);
-
-      let completed = 0;
-      for (let i = 0; i < sortedPeople.length && seq === searchSeqRef.current; i += 6) {
-        await Promise.allSettled(
-          sortedPeople.slice(i, i + 6).map(async (p) => {
-            try {
-              const res = await fetch(`https://statsapi.mlb.com/api/v1/people/${p.id}?hydrate=${hydrate}`);
-              if (!res.ok) throw new Error(`HTTP ${res.status}`);
-              const person = (await res.json()).people?.[0];
-              if (!person || seq !== searchSeqRef.current) return;
-              const mapped = mapSearchPerson(person);
-              setSearchResults((current) =>
-                sortMappedSearchResults(current.map((row) => (row.id === mapped.id ? { ...row, ...mapped } : row))),
-              );
-              setWatchlist((current) =>
-                current.map((row) => (row.id === mapped.id ? { ...row, ...mapped } : row)),
-              );
-            } finally {
-              completed += 1;
-              if (seq === searchSeqRef.current) {
-                setSearchMessage(
-                  completed < sortedPeople.length
-                    ? `Loading stat previews ${completed}/${sortedPeople.length}...`
-                    : '',
-                );
-              }
-            }
-          }),
-        );
-      }
+      setSearchMessage('');
+      await loadPreviews(sorted, signal);
     } catch (err) {
-      if (seq === searchSeqRef.current) {
-        setError(err.message);
-        setSearchMessage('');
-      }
+      if (signal.aborted) return;
+      setError(requestErrorMessage(err, 'players'));
+      setSearchMessage('');
     } finally {
-      if (seq === searchSeqRef.current) {
+      if (!signal.aborted) {
         setIsLoading(false);
         setIsSearchEnriching(false);
       }
     }
   };
-
-  const addToWatchlist = (player) => {
-    if (watchlist.some((p) => p.id === player.id)) return;
-    setWatchlist([player, ...watchlist]);
-  };
-
-  const removeFromWatchlist = (id) => setWatchlist(watchlist.filter((p) => p.id !== id));
 
   const toggleWatchlist = (player) => {
     if (!player?.id) return;
@@ -1017,42 +940,35 @@ export default function StatsApp() {
       removeFromWatchlist(player.id);
       return;
     }
-    addToWatchlist(player);
+    upsertWatchlistEntry(player);
     setWatchAnimId(player.id);
     window.setTimeout(() => setWatchAnimId(null), 250);
   };
 
   const fetchHotCold = async (days = hotColdDays) => {
+    hotColdRef.current?.abort();
+    const controller = new AbortController();
+    hotColdRef.current = controller;
+    const { signal } = controller;
+    const range = recentDates(days);
+    setHotColdRange(range);
     setIsHotColdLoading(true);
-    setHotPlayers([]);
-    setColdPlayers([]);
+    setHotColdError(null);
     setHotColdSourcePlayers([]);
-    setHotColdTeamPlayers([]);
     try {
-      const today = new Date();
-      const startDate = new Date(today);
-      startDate.setDate(today.getDate() - days);
-      const fmt = (d) => d.toISOString().split('T')[0];
-      const dateRange = `startDate=${fmt(startDate)}&endDate=${fmt(today)}`;
-
-      // Use byDateRange stats for a true "cold" list (not just bottom of a top-50 leaders list).
-      const res = await fetch(
-        `https://statsapi.mlb.com/api/v1/stats?stats=byDateRange&group=hitting&sportIds=1&playerPool=all&limit=5000&hydrate=person,team&${dateRange}`
-      );
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const splits = data.stats?.[0]?.splits ?? [];
-
-      const { scoped, hot, cold } = buildHotColdLists(splits, hotColdScope);
-
-      setHotColdSourcePlayers(splits);
-      setHotColdTeamPlayers(isHotColdTeamScope(hotColdScope) ? scoped : []);
-      setHotPlayers(hot);
-      setColdPlayers(cold);
+      const data = await fetchStatsApiJson('/api/v1/stats', {
+        query: {
+          stats: 'byDateRange', group: 'hitting', sportIds: 1, playerPool: 'all',
+          limit: 5000, hydrate: 'person,team', ...range,
+        },
+        signal,
+      });
+      if (!Array.isArray(data.stats)) throw new Error('Invalid stats');
+      if (!signal.aborted) setHotColdSourcePlayers(data.stats[0]?.splits ?? []);
     } catch (err) {
-      console.error(err);
+      if (!signal.aborted) setHotColdError(requestErrorMessage(err, 'Hot & Cold'));
     } finally {
-      setIsHotColdLoading(false);
+      if (!signal.aborted) setIsHotColdLoading(false);
     }
   };
 
@@ -1162,6 +1078,7 @@ export default function StatsApp() {
           teamName: team.name,
           abbr: team.abbr,
           logo: `https://www.mlbstatic.com/team-logos/team-cap-on-dark/${team.id}.svg`,
+          limitedMetrics: [...addedPlayers, ...lostPlayers].some((player) => player.limitedMetrics),
           addedCount: addedPlayers.length,
           lostCount: lostPlayers.length,
           addedValue: Number(addedValue.toFixed(1)),
@@ -1190,15 +1107,18 @@ export default function StatsApp() {
     fetchHotCold(days);
   };
 
-  const handleHotColdScopeChange = (scope) => {
-    setHotColdScope(scope);
-    const { scoped, hot, cold } = buildHotColdLists(hotColdSourcePlayers, scope);
-    setHotColdTeamPlayers(isHotColdTeamScope(scope) ? scoped : []);
-    setHotPlayers(hot);
-    setColdPlayers(cold);
-  };
+  function pauseRosterAnalysis() {
+    jobs.current[rosterImpactView]?.abort();
+    if (isRankingLoading) {
+      setIsRankingLoading(false);
+      setMissingTeams(mlbTeams.filter((t) => !impactRankings.some((row) => row.teamId === t.id)));
+    } else if (analysis[rosterImpactView] === 'loading') {
+      status('idle');
+    }
+  }
 
   const handleTabChange = (tab) => {
+    if (activeTab === 'roster-impact' && tab !== activeTab) pauseRosterAnalysis();
     setActiveTab(tab);
     if (tab === 'hotcold' && hotColdSourcePlayers.length === 0 && !isHotColdLoading) {
       fetchHotCold(hotColdDays);
@@ -1299,20 +1219,20 @@ export default function StatsApp() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (playerName.trim()) searchPlayers();
-                e.currentTarget.querySelector('input')?.blur();
               }}
             >
               <input
                 type="search"
                 enterKeyHint="search"
                 value={playerName}
-                onChange={(e) => setPlayerName(e.target.value)}
+                aria-label="Player name"
+                onChange={(e) => editSearch(e.target.value)}
                 className={`flex-1 bg-slate-800 border border-slate-600 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-accent-500 transition-colors`}
                 placeholder="Search players…"
               />
               <button
                 type="submit"
-                disabled={isLoading || !playerName.trim()}
+                disabled={isLoading || isSearchEnriching || !playerName.trim()}
                 aria-label="Search players"
                 className={`w-11 h-11 flex items-center justify-center bg-accent-500 hover:bg-accent-600 disabled:opacity-50 disabled:cursor-not-allowed text-white rounded-2xl transition-all active:scale-95 flex-shrink-0`}
               >
@@ -1325,24 +1245,35 @@ export default function StatsApp() {
             </form>
           </div>
 
-          {error && (
-            <div className="bg-red-900/20 border border-red-500/30 rounded-3xl p-6 text-center text-red-400">
-              {error}
+          {error && !searchResults.length && (
+            <div role="alert" className="bg-red-900/20 border border-red-500/30 rounded-3xl p-6 text-center text-red-400">
+              {error} <button className="underline" onClick={searchPlayers}>Retry</button>
             </div>
           )}
 
-          {(isLoading || isSearchEnriching || searchMessage) && (
+          {!searchResults.length && (isLoading || searchMessage) && (
             <div className="rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3 text-sm text-slate-400 flex items-center gap-3">
-              {(isLoading || isSearchEnriching) && <BaseballSpinner size="xs" inline />}
-              <span>{searchMessage || 'Loading...'}</span>
+              {isLoading && <BaseballSpinner size="xs" inline />}
+              <span role="status">{searchMessage || 'Loading...'}</span>
             </div>
           )}
 
           {searchResults.length > 0 && (
             <div className="bg-slate-900 border border-slate-700 rounded-3xl overflow-hidden">
-              <div className="px-4 py-3 border-b border-slate-800 text-xs text-slate-500">
-                {searchResults.length} player{searchResults.length !== 1 ? 's' : ''} found · active players first
-                {isSearchEnriching ? ' · stat previews updating' : ''}
+              <div className="flex h-11 items-center gap-2 border-b border-slate-800 px-4 text-xs text-slate-400" role="status">
+                <span className="flex-1 truncate">
+                  {searchResults.length} player{searchResults.length !== 1 ? 's' : ''} found for “{submittedName}”
+                </span>
+                {isSearchEnriching && (
+                  <span className="flex shrink-0 items-center gap-1">
+                    <BaseballSpinner size="xs" inline /> Loading previews
+                  </span>
+                )}
+                {error && (
+                  <button type="button" onClick={retryPreviews} className="shrink-0 underline">
+                    Retry previews ({error})
+                  </button>
+                )}
               </div>
               {searchResults.map((player) => (
                 <PlayerSearchRow
@@ -1356,6 +1287,7 @@ export default function StatsApp() {
             </div>
           )}
 
+          <WatchlistWarning error={storageError} onReset={resetStorage} />
           <WatchlistSection
             watchlist={watchlist}
             watchAnimId={watchAnimId}
@@ -1373,12 +1305,13 @@ export default function StatsApp() {
               <h3 className="font-semibold text-lg">Who's Hot & Who's Cold</h3>
               <p className="text-sm text-slate-400 mt-0.5">
                 Based on OPS over the last {hotColdDays} days
+                {hotColdRange && ` · ${hotColdRange.startDate} – ${hotColdRange.endDate}`}
               </p>
             </div>
             <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
               <Select
                 value={hotColdScope}
-                onChange={handleHotColdScopeChange}
+                onChange={setHotColdScope}
                 options={HOT_COLD_SCOPE_OPTIONS}
                 size="sm"
                 className="w-full sm:w-56 flex-shrink-0"
@@ -1395,9 +1328,14 @@ export default function StatsApp() {
             </div>
           </div>
 
+          {hotColdError && (
+            <div role="alert" className="py-6 text-center text-sm">
+              {hotColdError} <button className="underline" onClick={() => fetchHotCold()}>Retry</button>
+            </div>
+          )}
           {isHotColdLoading && <LoadingSpinner size="lg" py="py-16" />}
 
-          {!isHotColdLoading && isHotColdTeamView && (
+          {!isHotColdLoading && !hotColdError && isHotColdTeamView && (
             <div className="bg-slate-900 border border-slate-700 rounded-3xl overflow-hidden pb-2">
               <div className="px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-red-500/10 via-slate-900 to-sky-300/10">
                 <div className="font-semibold text-lg flex items-center gap-2">
@@ -1428,7 +1366,7 @@ export default function StatsApp() {
             </div>
           )}
 
-          {!isHotColdLoading && !isHotColdTeamView && (
+          {!isHotColdLoading && !hotColdError && !isHotColdTeamView && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 ">
               <div className="bg-slate-900 border border-orange-500/30 rounded-3xl overflow-hidden pb-4">
                 <div className="px-5 py-4 border-b border-slate-800 bg-gradient-to-r from-orange-500/10 to-transparent ">
@@ -1492,7 +1430,10 @@ export default function StatsApp() {
           <div className="flex bg-slate-800 border border-slate-700 rounded-2xl p-1 w-full sm:w-fit mb-6">
             <SegmentedControl
               value={rosterImpactView}
-              onChange={setRosterImpactView}
+              onChange={(view) => {
+                if (view !== rosterImpactView) pauseRosterAnalysis();
+                setRosterImpactView(view);
+              }}
               variant="pill"
               size="sm"
               className="w-full sm:w-auto"
@@ -1610,11 +1551,7 @@ export default function StatsApp() {
               {isRankingLoading ? 'Analyzing all 30 teams…' : 'Calculate League-Wide Impact Rankings'}
             </button>
 
-            {isRankingLoading && <button className="ml-3 underline" onClick={() => {
-              jobs.current.rankings.abort();
-              setIsRankingLoading(false);
-              setMissingTeams(mlbTeams.filter(t => !impactRankings.some(row => row.teamId === t.id)));
-            }}>Cancel</button>}
+            {isRankingLoading && <button className="ml-3 underline" onClick={pauseRosterAnalysis}>Cancel</button>}
             {!isRankingLoading && missingTeams.length > 0 && <p role="status">
               {impactRankings.length} of {mlbTeams.length} teams included. <button className="underline" onClick={() => analyzeImpactRankings(true)}>Retry missing teams</button>
             </p>}
@@ -1684,6 +1621,7 @@ export default function StatsApp() {
                         <td className={statCell('text-center')}>
                           <span className={`inline-flex items-center justify-center rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider whitespace-nowrap ${team.trendClassName}`}>
                             {team.trendLabel}
+                            {team.limitedMetrics && <span className="block text-amber-400">Limited data</span>}
                           </span>
                         </td>
                       </tr>

@@ -1,7 +1,10 @@
+import { readLeaderPages } from '../utils/leaderPages';
+import { rankTeams, rankRowsByStat } from '../utils/leaderRanks';
+import { fetchJson, requestErrorMessage } from '../lib/mlb/client';
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { restoreListScroll, saveListScroll } from '../utils/listScrollRestore';
-import { mlbTeams, playerHeadshotUrl, teamLogoUrl, FALLBACK_HEADSHOT } from '../utils/mlbHelpers';
+import { playerHeadshotUrl, teamLogoUrl, FALLBACK_HEADSHOT } from '../utils/mlbHelpers';
 import TeamAbbrCell from '../components/TeamAbbrCell';
 import TeamLogoImg from '../components/TeamLogoImg';
 import {
@@ -47,31 +50,7 @@ const LIMIT_OPTIONS = [
 ];
 const COMPLETE_PLAYER_LIMIT = 5000;
 const COMPLETE_PLAYER_PAGE_LIMIT = 1000;
-const COMPLETE_PLAYER_ROWS_STEP = 250;
-const RATE_STAT_SAMPLE_MINIMUMS = {
-  season: {
-    batting: 502,
-    pitchingIpOuts: 486,
-    fieldingChances: 100,
-  },
-  allTime: {
-    batting: 1000,
-    pitchingIpOuts: 1500,
-    fieldingChances: 500,
-  },
-};
-const BATTING_RATE_SORT_COLS = new Set(['avg', 'obp', 'slg', 'ops']);
-const PITCHING_RATE_SORT_COLS = new Set([
-  'era',
-  'whip',
-  'avg',
-  'strikeoutsPer9Inn',
-  'strikeoutWalkRatio',
-  'walksPer9Inn',
-  'hitsPer9Inn',
-]);
-const FIELDING_RATE_SORT_COLS = new Set(['fielding']);
-
+const COMPLETE_PLAYER_ROWS_STEP = 100;
 const POSITION_OPTIONS = [
   { value: 'all', label: 'All Positions' },
   { value: 'P', label: 'Pitcher' },
@@ -150,7 +129,6 @@ const FIELDING_CATS = [
   { key: 'chances', label: 'Total Chances', abbr: 'TC', format: 'int' },
 ];
 
-const AL_TEAM_IDS = new Set([108, 110, 111, 114, 116, 117, 118, 133, 136, 139, 140, 141, 142, 145, 147]);
 
 const TEAM_BATTING_COLS = [
   { key: 'gamesPlayed', label: 'GP', format: 'int' },
@@ -295,21 +273,10 @@ function completeStatsSportQuery(leagueLevel) {
   return leadersSportQuery(leagueLevel).replace(/sportId=/g, 'sportIds=');
 }
 
-async function fetchTeamsForLevel(leagueLevel, seasonParam) {
-  if (leagueLevel === 'mlb') {
-    return mlbTeams.map((t) => ({
-      id: t.id,
-      name: t.name,
-      abbr: t.abbr,
-      leagueId: AL_TEAM_IDS.has(t.id) ? 103 : 104,
-    }));
-  }
-
+async function fetchTeamsForLevel(leagueLevel, seasonParam, signal) {
   const league = LEAGUE_LEVEL_BY_VALUE[leagueLevel] ?? LEAGUE_LEVEL_BY_VALUE.mlb;
   const teamSeason = seasonParam === 'all' ? String(CURRENT_YEAR) : seasonParam;
-  const res = await fetch(`https://statsapi.mlb.com/api/v1/teams?${league.sportQuery}&season=${teamSeason}`);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const data = await res.json();
+  const data = await fetchJson(`https://statsapi.mlb.com/api/v1/teams?${league.sportQuery}&season=${teamSeason}`, { signal, ttl: 300000, validate: (d) => d?.teams?.length > 0 });
   return (data.teams ?? []).map((t) => ({
     id: t.id,
     name: t.name,
@@ -438,7 +405,7 @@ const GROUP_CATS = {
 const MEDAL = ['🥇', '🥈', '🥉'];
 
 const formatValue = (val, fmt) => {
-  if (val == null || val === '') return '–';
+  if (val == null || String(val).trim() === '' || !Number.isFinite(Number(val))) return '–';
   if (fmt === 'int') return String(parseInt(val, 10));
   if (fmt === '3dec') {
     const f = parseFloat(val).toFixed(3);
@@ -459,89 +426,6 @@ const normalizeStatKeys = (stat = {}) => ({
   sluggingPercentage: stat.sluggingPercentage ?? stat.slg,
 });
 
-const parseSortValue = (stat, key) => {
-  const raw = stat?.[key];
-  if (raw == null || raw === '') return 0;
-  if (key === 'inningsPitched') {
-    const s = String(raw);
-    const [whole, frac = '0'] = s.split('.');
-    return parseInt(whole, 10) * 3 + parseInt(frac, 10);
-  }
-  const n = parseFloat(String(raw).replace(/^\./, '0.'));
-  return Number.isNaN(n) ? 0 : n;
-};
-
-const parseOutsFromInnings = (innings) => {
-  if (innings == null || innings === '') return 0;
-  const [whole, frac = '0'] = String(innings).split('.');
-  return (parseInt(whole, 10) || 0) * 3 + (parseInt(frac, 10) || 0);
-};
-
-const rankTeams = (rows, sortCol, sortDir) => {
-  const sorted = [...rows].sort((a, b) => {
-    const av = parseSortValue(a.stat, sortCol);
-    const bv = parseSortValue(b.stat, sortCol);
-    return sortDir === 'asc' ? av - bv : bv - av;
-  });
-
-  let rank = 0;
-  let prevVal = null;
-  return sorted.map((row, i) => {
-    const val = parseSortValue(row.stat, sortCol);
-    if (i === 0 || val !== prevVal) {
-      rank = i + 1;
-      prevVal = val;
-    }
-    return { ...row, rank };
-  });
-};
-
-const rateSampleEligible = (row, sortCol, seasonParam) => {
-  const stat = row.stat ?? {};
-  const minimums = seasonParam === 'all'
-    ? RATE_STAT_SAMPLE_MINIMUMS.allTime
-    : RATE_STAT_SAMPLE_MINIMUMS.season;
-
-  if (BATTING_RATE_SORT_COLS.has(sortCol)) {
-    const sample = parseInt(stat.plateAppearances ?? stat.atBats ?? 0, 10) || 0;
-    return sample >= minimums.batting;
-  }
-
-  if (PITCHING_RATE_SORT_COLS.has(sortCol)) {
-    return parseOutsFromInnings(stat.inningsPitched) >= minimums.pitchingIpOuts;
-  }
-
-  if (FIELDING_RATE_SORT_COLS.has(sortCol)) {
-    const sample = parseInt(stat.chances ?? 0, 10) || 0;
-    return sample >= minimums.fieldingChances;
-  }
-
-  return true;
-};
-
-const rankRowsByStat = (rows, sortCol, sortDir, seasonParam = DEFAULT_SEASON) => {
-  const sorted = [...rows].sort((a, b) => {
-    const aEligible = rateSampleEligible(a, sortCol, seasonParam);
-    const bEligible = rateSampleEligible(b, sortCol, seasonParam);
-    if (aEligible !== bEligible) return aEligible ? -1 : 1;
-
-    const av = parseSortValue(a.stat, sortCol);
-    const bv = parseSortValue(b.stat, sortCol);
-    return sortDir === 'asc' ? av - bv : bv - av;
-  });
-
-  let rank = 0;
-  let prevVal = null;
-  return sorted.map((row, i) => {
-    const val = parseSortValue(row.stat, sortCol);
-    if (i === 0 || val !== prevVal) {
-      rank = i + 1;
-      prevVal = val;
-    }
-    return { ...row, rank };
-  });
-};
-
 const rerankLeaderCards = (rows) => {
   let rank = 0;
   let prevVal = null;
@@ -556,6 +440,8 @@ const rerankLeaderCards = (rows) => {
 };
 
 const getPlayerPosition = (row) =>
+  row.stat?.position?.abbreviation ??
+  row.fieldingPosition ??
   row.player?.primaryPosition?.abbreviation ??
   row.person?.primaryPosition?.abbreviation ??
   row.position?.abbreviation ??
@@ -631,6 +517,7 @@ function TeamIdentity({ team, onClick }) {
 }
 
 function PlayerIdentity({ player, team, onPlayerClick, onTeamClick }) {
+  if (!player?.id) return <span>Unknown player</span>;
   return (
     <div className="flex min-w-0 items-center gap-1.5">
       {team?.id && (
@@ -667,92 +554,78 @@ function LeagueLogo({ filter }) {
   );
 }
 
-async function loadLeaderRows(request, active) {
-  const { statGroup, season: seasonParam, league: leagueLevel, category: leaderCategory, limit: resultLimit, playerSortCol: sortCol, playerSortDir: sortDir } = request;
+async function loadLeaderRows(request, signal, pending, progress) {
+  const { statGroup, season: seasonParam, league: leagueLevel, category: leaderCategory, limit: resultLimit, playerPool } = request;
   if (request.mode === 'quick') {
     const leagueId = leagueLevel !== 'mlb' ? null : ({ AL: 103, NL: 104 })[request.leagueFilter];
-      const url = seasonParam === 'all'
-        ? `https://statsapi.mlb.com/api/v1/stats/leaders?leaderCategories=${leaderCategory}&statGroup=${statGroup}&leaderGameTypes=R&limit=${resultLimit}${leagueId ? '&leagueIds=' + leagueId : ''}&${leadersSportQuery(leagueLevel)}&statType=career&hydrate=person,team(league)`
-        : `https://statsapi.mlb.com/api/v1/stats/leaders?leaderCategories=${leaderCategory}&season=${seasonParam}&statGroup=${statGroup}&leaderGameTypes=R&limit=${resultLimit}${leagueId ? '&leagueIds=' + leagueId : ''}&${leadersSportQuery(leagueLevel)}&hydrate=person,team(league)`;
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const list = (data.leagueLeaders?.[0]?.leaders ?? []).map((leader) => ({
-        ...leader,
-        player: leader.player ?? leader.person,
-        person: leader.person ?? leader.player,
-        leagueId: leader.team?.league?.id ?? leader.league?.id,
-        stat: normalizeStatKeys(leader.stat ?? {}),
-      }));
+    const url = seasonParam === 'all'
+      ? `https://statsapi.mlb.com/api/v1/stats/leaders?leaderCategories=${leaderCategory}&statGroup=${statGroup}&leaderGameTypes=R&limit=${resultLimit}${leagueId ? '&leagueIds=' + leagueId : ''}&${leadersSportQuery(leagueLevel)}&statType=career&hydrate=person,team(league)`
+      : `https://statsapi.mlb.com/api/v1/stats/leaders?leaderCategories=${leaderCategory}&season=${seasonParam}&statGroup=${statGroup}&leaderGameTypes=R&limit=${resultLimit}${leagueId ? '&leagueIds=' + leagueId : ''}&${leadersSportQuery(leagueLevel)}&hydrate=person,team(league)`;
+    const data = await fetchJson(url, { signal, validate: (d) => Array.isArray(d.leagueLeaders) });
+    const list = (data.leagueLeaders?.[0]?.leaders ?? []).map((leader) => ({
+      ...leader,
+      player: leader.player ?? leader.person,
+      person: leader.person ?? leader.player,
+      leagueId: leader.team?.league?.id ?? leader.league?.id,
+      stat: normalizeStatKeys(leader.stat ?? {}),
+    }));
 
     return list;
   }
   if (request.mode === 'team') {
-      const teams = await fetchTeamsForLevel(leagueLevel, seasonParam);
-      const rows = await Promise.all(
-        teams.map(async (t) => {
-          const statsType = seasonParam === 'all' ? 'career' : 'season';
-          const seasonPart = seasonParam === 'all' ? '' : `&season=${seasonParam}`;
-          const res = await fetch(
-            `https://statsapi.mlb.com/api/v1/teams/${t.id}/stats?stats=${statsType}${seasonPart}&group=${statGroup}`,
-          );
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          const split = data.stats?.[0]?.splits?.[0];
-          return {
-            team: { id: t.id, name: t.name, abbr: t.abbr, abbreviation: t.abbr },
-            leagueId: t.leagueId,
-            stat: split?.stat ?? {},
-          };
-        }),
-      );
-
-    return rows;
+    const teams = await fetchTeamsForLevel(leagueLevel, seasonParam, signal);
+    const query = seasonParam === 'all' ? 'stats=career' : 'stats=season&season=' + seasonParam;
+    const base = 'https://statsapi.mlb.com/api/v1/teams';
+    const stats = new Map();
+    // All fields verified against the individual 2026 MLB endpoints.
+    if (leagueLevel === 'mlb' && seasonParam === '2026') {
+      const data = await fetchJson(base + '/stats?' + query + '&group=' + statGroup +
+        '&sportIds=1&gameType=R&limit=100', { signal });
+      for (const split of data.stats?.[0]?.splits ?? []) {
+        if (split.stat) stats.set(split.team?.id, split.stat);
+      }
+    }
+    const missing = teams.filter((team) => !stats.has(team.id));
+    for (let i = 0; i < missing.length; i += 5) {
+      await Promise.all(missing.slice(i, i + 5).map(async ({ id }) => {
+        const data = await fetchJson(base + '/' + id + '/stats?' + query + '&group=' + statGroup,
+          { signal, ttl: 60000, validate: (d) => Array.isArray(d.stats) });
+        stats.set(id, data.stats[0]?.splits?.[0]?.stat ?? {});
+      }));
+    }
+    return teams.map((team) => ({
+      team: { ...team, abbreviation: team.abbr }, leagueId: team.leagueId, stat: stats.get(team.id),
+    }));
   }
   const isAllTime = seasonParam === 'all';
-      const statsType = isAllTime ? 'career' : 'season';
-      const seasonPart = isAllTime ? '' : `&season=${seasonParam}`;
-      const playerPool = !isAllTime && QUALIFIED_PLAYER_SORT_COLS.has(sortCol) ? 'qualified' : 'all';
-      const sortPart = !isAllTime && sortCol ? `&sortStat=${sortCol}&order=${sortDir}` : '';
-      const pageLimit = isAllTime ? COMPLETE_PLAYER_PAGE_LIMIT : COMPLETE_PLAYER_LIMIT;
-      const baseUrl = `https://statsapi.mlb.com/api/v1/stats?stats=${statsType}&group=${statGroup}${seasonPart}&${completeStatsSportQuery(leagueLevel)}&playerPool=${playerPool}&limit=${pageLimit}${sortPart}&hydrate=person,team(league)`;
-      const splits = [];
-      let offset = 0, pages = 0;
-      let totalSplits = null;
-
-      do {
-        if (!active()) return [];
-        if (++pages > 100) throw new Error('Incomplete career stats. Please retry.');
-        const url = isAllTime ? `${baseUrl}&offset=${offset}` : baseUrl;
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        const statBlock = data.stats?.[0] ?? {};
-        const pageSplits = statBlock.splits ?? [];
-        if (!pageSplits.length && offset < (statBlock.totalSplits ?? totalSplits)) {
-          throw new Error('Incomplete career stats. Please retry.');
-        }
-        splits.push(...pageSplits);
-        totalSplits = statBlock.totalSplits ?? pageSplits.length;
-        offset += pageSplits.length;
-        if (!isAllTime) break;
-      } while (offset < totalSplits && offset > 0);
-
-      const rows = splits.map((split) => ({
-        ...split,
-        player: split.player ?? split.person,
-        person: split.person ?? split.player,
-        leagueId: split.team?.league?.id,
-        stat: normalizeStatKeys(split.stat ?? {}),
-      }));
-
-  return rows;
+  const statsType = isAllTime ? 'career' : 'season';
+  const seasonPart = isAllTime ? '' : `&season=${seasonParam}`;
+  const pageLimit = isAllTime ? COMPLETE_PLAYER_PAGE_LIMIT : COMPLETE_PLAYER_LIMIT;
+  const fields = [
+    'stats,totalSplits,splits,season,team,league,sport,id,name,player,person,fullName,birthCountry',
+    'position,primaryPosition,abbreviation,code,stat,plateAppearances',
+    ...PLAYER_STAT_COLS[statGroup].map((column) => column.key),
+  ].join(',');
+  const order = isAllTime && statGroup !== 'hitting' ? '&sortStat=gamesPlayed&order=desc' : '';
+  const baseUrl = `https://statsapi.mlb.com/api/v1/stats?stats=${statsType}&group=${statGroup}${seasonPart}&${completeStatsSportQuery(leagueLevel)}&playerPool=${playerPool}&limit=${pageLimit}&hydrate=person,team(league)${order}&fields=${fields}`;
+  const splits = await readLeaderPages(baseUrl, pending, signal, progress);
+  return splits.map((split) => ({
+    ...split,
+    player: split.player ?? split.person,
+    person: split.person ?? split.player,
+    leagueId: split.team?.league?.id,
+    fieldingPosition: statGroup === 'fielding' ? split.position?.abbreviation : null,
+    stat: normalizeStatKeys(split.stat ?? {}),
+  }));
 }
 
 export default function StatLeaders() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const cache = useRef({});
+  const cache = useRef(new Map());
+  const pending = useRef(null);
+  const activeLoad = useRef(null);
+  const [progress, setProgress] = useState('');
   const initial = parseStatLeadersState(searchParams);
 
   const [playerOrTeam, setPlayerOrTeam] = useState(initial.playerOrTeam);
@@ -774,9 +647,11 @@ export default function StatLeaders() {
   const [teamMode, setTeamMode] = useState(initial.teamMode);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [attempt, setAttempt] = useState(0);
   const [limit, setLimit] = useState(initial.limit);
   const [playerMode, setPlayerMode] = useState(initial.playerMode);
-  const [completePlayerDisplayLimit, setCompletePlayerDisplayLimit] = useState(COMPLETE_PLAYER_ROWS_STEP);
+  const page = Math.max(1, parseInt(searchParams.get('page'), 10) || 1);
+  const [displayLimit, setCompletePlayerDisplayLimit] = useState(page * COMPLETE_PLAYER_ROWS_STEP);
 
   const syncToUrl = useCallback((overrides = {}, options = {}) => {
     setSearchParams(
@@ -833,14 +708,17 @@ export default function StatLeaders() {
   const allCats = GROUP_CATS[group] ?? HITTING_CATS;
 
   // Publish only the current selection, including cache hits and history navigation.
+  const playerPool = season !== 'all' && QUALIFIED_PLAYER_SORT_COLS.has(playerSortCol) ? 'qualified' : 'all';
   const request = useMemo(() => {
     if (isTeam) return { mode: 'team', statGroup: teamGroup, season, league: leadersLeague };
-    if (isCompletePlayer) return { mode: 'complete', statGroup: group, season, league: leadersLeague, playerSortCol, playerSortDir };
+    if (isCompletePlayer) return { mode: 'complete', statGroup: group, season, league: leadersLeague, playerPool };
     return { mode: 'quick', statGroup: group, season, league: leadersLeague, category, limit, leagueFilter };
-  }, [isTeam, isCompletePlayer, teamGroup, season, leadersLeague, group, playerSortCol, playerSortDir, category, limit, leagueFilter]);
+  }, [isTeam, isCompletePlayer, teamGroup, season, leadersLeague, group, playerPool, category, limit, leagueFilter]);
 
   useEffect(() => {
     let current = true;
+    const controller = new AbortController();
+    activeLoad.current = controller;
     const key = JSON.stringify(request);
     const apply = isTeam ? setTeamStats : isCompletePlayer ? setCompletePlayerRows : setLeaders;
     async function load() {
@@ -848,29 +726,56 @@ export default function StatLeaders() {
       apply([]);
       setIsLoading(true);
       try {
-        const rows = cache.current[key] ?? await loadLeaderRows(request, () => current);
+        setProgress('');
+        const cached = cache.current.get(key);
+        const fresh = cached?.expires > Date.now();
+        const rows = fresh ? cached.rows : await loadLeaderRows(request, controller.signal, pending,
+          (count, total) => setProgress(total ? count + ' of ' + total + ' loaded' : 'Loading players'));
+        controller.signal.throwIfAborted();
         if (current) {
-          cache.current[key] = rows;
+          if (!fresh) {
+            cache.current.set(key, { rows, expires: Date.now() + 60000 });
+            if (cache.current.size > 4) cache.current.delete(cache.current.keys().next().value);
+          }
           apply(rows);
         }
       } catch (err) {
-        if (current) setError(err.message);
+        if (current) {
+          if (controller.signal.aborted) setError('Loading canceled.');
+          else if (err.name === 'IncompleteLeaders') setError('MLB returned incomplete rankings. Retry to reload the full list.');
+          else setError(requestErrorMessage(err, 'leaders'));
+        }
       } finally {
         if (current) setIsLoading(false);
       }
     }
     load();
-    return () => { current = false; };
-  }, [request, isTeam, isCompletePlayer]);
+    const resume = () => {
+      if (!document.hidden && cache.current.get(key)?.expires <= Date.now()) {
+        setAttempt((n) => n + 1);
+      }
+    };
+    document.addEventListener('visibilitychange', resume);
+    return () => {
+      current = false;
+      controller.abort();
+      document.removeEventListener('visibilitychange', resume);
+    };
+  }, [request, isTeam, isCompletePlayer, attempt]);
 
   useEffect(() => {
-    localStorage.setItem(LEAGUE_LEVEL_STORAGE_KEY, leadersLeague);
+    try {
+      localStorage.setItem(LEAGUE_LEVEL_STORAGE_KEY, leadersLeague);
+    } catch {
+      // Keep the selected league for this session if storage is unavailable.
+    }
   }, [leadersLeague]);
 
   useEffect(() => {
     const onStorage = (event) => {
       if (event.key !== LEAGUE_LEVEL_STORAGE_KEY) return;
       if (!LEAGUE_LEVEL_VALUES.has(event.newValue)) return;
+      setCompletePlayerDisplayLimit(COMPLETE_PLAYER_ROWS_STEP);
       setLeadersLeague(event.newValue);
       if (event.newValue !== 'mlb') setLeagueFilter('all');
     };
@@ -899,7 +804,8 @@ export default function StatLeaders() {
       setTeamMode(next.teamMode);
       setPlayerMode(next.playerMode);
 
-      setCompletePlayerDisplayLimit(COMPLETE_PLAYER_ROWS_STEP);
+      const restoredPage = Math.max(1, parseInt(new URLSearchParams(window.location.search).get('page'), 10) || 1);
+      setCompletePlayerDisplayLimit(restoredPage * COMPLETE_PLAYER_ROWS_STEP);
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -1082,18 +988,20 @@ export default function StatLeaders() {
   const selectedCountryLabel =
     countryOptions.find((option) => option.value === normalizeCountryName(countryFilter))?.label ?? ALL_COUNTRIES_OPTION.label;
 
-  const rankedTeamStats = rankTeams(filteredTeamStats, teamSortCol, teamSortDir);
-const rankedCompletePlayers = useMemo(
-    () => rankRowsByStat(filteredCompletePlayers, playerSortCol, playerSortDir, season),
-    [filteredCompletePlayers, playerSortCol, playerSortDir, season],
+  const rankedTeamStats = !isCompleteTeam ? [] : rankTeams(filteredTeamStats, teamSortCol, teamSortDir);
+  const rankedCompletePlayers = useMemo(
+    () => rankRowsByStat(filteredCompletePlayers, playerSortCol, playerSortDir, season === 'all' ? season : null, group),
+    [filteredCompletePlayers, playerSortCol, playerSortDir, season, group],
   );
-  const visibleRankedCompletePlayers = rankedCompletePlayers.slice(0, completePlayerDisplayLimit);
-  const hasMoreCompletePlayers = visibleRankedCompletePlayers.length < rankedCompletePlayers.length;
-  const teamLeaderCards = teamCols
+  const lastPage = Math.max(1, Math.ceil(rankedCompletePlayers.length / COMPLETE_PLAYER_ROWS_STEP));
+  const completePlayerDisplayLimit = Math.min(displayLimit, lastPage * COMPLETE_PLAYER_ROWS_STEP);
+  const visibleRankedCompletePlayers = rankedCompletePlayers.slice(completePlayerDisplayLimit - COMPLETE_PLAYER_ROWS_STEP, completePlayerDisplayLimit);
+  const hasMoreCompletePlayers = COMPLETE_PLAYER_ROWS_STEP < rankedCompletePlayers.length;
+  const teamLeaderCards = !isTeam || teamMode !== 'leaders' ? [] : teamCols
     .filter((col) => !['gamesPlayed', 'gamesStarted', 'atBats'].includes(col.key))
     .map((col) => {
       const ranked = rankTeams(filteredTeamStats, col.key, col.lowerBetter ? 'asc' : 'desc');
-      return { col, leaders: ranked.slice(0, 5) };
+      return { col, leaders: ranked.filter((row) => row.rank != null).slice(0, 5) };
     })
     .filter((item) => item.leaders.length > 0);
 
@@ -1237,6 +1145,7 @@ const rankedCompletePlayers = useMemo(
             </h2>
             <div className="text-xs text-slate-500 mt-0.5">
               {seasonSubLabel}
+              {isCompletePlayer && season !== 'all' && (playerPool === 'qualified' ? ' · Qualified' : ' · All players')}
               {isTeam
                 ? ` · ${teamGroupLabel} · ${teamMode === 'complete' ? 'full table' : 'quick view'}`
                 : playerMode === 'complete'
@@ -1259,8 +1168,13 @@ const rankedCompletePlayers = useMemo(
           </div>
         </div>
 
+        {isLoading && isCompletePlayer && (
+          <div role="status" className="py-3 text-center text-sm">{progress} <button className="underline" onClick={() => activeLoad.current?.abort()}>Cancel</button></div>
+        )}
         {!isLoading && error && (
-          <div className="p-8 text-center text-red-400 text-sm">{error}</div>
+          <div role="alert" className="p-8 text-center text-red-400 text-sm">
+            {error} <button className="underline" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
+          </div>
         )}
 
         {isTeam && teamMode === 'leaders' && !isLoading && !error && teamLeaderCards.length > 0 && (
@@ -1372,7 +1286,7 @@ const rankedCompletePlayers = useMemo(
                       navigate(`/team/${row.team?.id}`);
                     }}
                   >
-                    <td className={`${stickyRankCell('bg-slate-900')} font-mono text-xs text-slate-500`}>{row.rank}</td>
+                    <td className={`${stickyRankCell('bg-slate-900')} font-mono text-xs text-slate-500`}>{row.rank ?? '—'}</td>
                     <td className={stickyTeamCellAfterRank('bg-slate-900')}>
                       <TeamAbbrCell
                         team={row.team}
@@ -1448,13 +1362,13 @@ const rankedCompletePlayers = useMemo(
                 </tr>
               </thead>
               <tbody>
-                {visibleRankedCompletePlayers.map((row) => (
+                {visibleRankedCompletePlayers.map((row, index) => (
                   <tr
-                    key={`${row.player?.id ?? row.person?.id}-${row.team?.id ?? 'team'}-${row.season ?? season}`}
+                    key={`${row.player?.id || 'unknown-' + index}-${row.team?.id ?? 'team'}-${row.season ?? season}-${row.position?.code ?? ''}`}
                     className="group border-b border-slate-800/40 hover:bg-slate-800/25 transition-colors"
                   >
                     <td className={`${stickyRankCell('bg-slate-900')} font-mono text-xs text-slate-500`}>
-                      {row.rank}
+                      {row.rank ?? '—'}
                     </td>
                     <td className={stickyPlayerCellAfterRank('bg-slate-900')}>
                       <PlayerIdentity
@@ -1485,16 +1399,21 @@ const rankedCompletePlayers = useMemo(
             </table>
             {hasMoreCompletePlayers && (
               <div className="sticky bottom-0 z-30 flex items-center justify-center border-t border-slate-800 bg-slate-900/95 px-4 py-3 backdrop-blur">
-                <button
-                  type="button"
-                  onClick={() => setCompletePlayerDisplayLimit((n) => n + COMPLETE_PLAYER_ROWS_STEP)}
-                  className={`rounded-2xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-bold text-accent-300 transition-colors hover:border-accent-500/50 hover:bg-slate-800/80`}
-                >
-                  Show more
-                  <span className="ml-2 text-xs font-semibold text-slate-500">
-                    {visibleRankedCompletePlayers.length} of {rankedCompletePlayers.length}
-                  </span>
-                </button>
+                {[-1, 1].map((delta) => (
+                  <button key={delta} type="button" className="px-3 py-2 disabled:opacity-40"
+                    disabled={delta < 0 ? completePlayerDisplayLimit <= COMPLETE_PLAYER_ROWS_STEP : completePlayerDisplayLimit >= rankedCompletePlayers.length}
+                    onClick={(event) => {
+                      event.currentTarget.parentElement.parentElement.scrollTop = 0;
+                      const nextLimit = completePlayerDisplayLimit + delta * COMPLETE_PLAYER_ROWS_STEP;
+                      setCompletePlayerDisplayLimit(nextLimit);
+                      const params = new URLSearchParams(searchParams);
+                      params.set('page', String(nextLimit / COMPLETE_PLAYER_ROWS_STEP));
+                      setSearchParams(params, { replace: true });
+                    }}>
+                    {delta < 0 ? 'Previous' : 'Next'}
+                  </button>
+                ))}
+                {completePlayerDisplayLimit - COMPLETE_PLAYER_ROWS_STEP + 1}-{Math.min(completePlayerDisplayLimit, rankedCompletePlayers.length)} of {rankedCompletePlayers.length}
               </div>
             )}
           </div>
@@ -1571,10 +1490,8 @@ const rankedCompletePlayers = useMemo(
         Data from MLB Stats API ·{' '}
         <code className="font-mono">
           {isTeam
-            ? `/v1/teams/{teamId}/stats?stats=${season === 'all' ? 'career' : 'season'}&group=${teamGroup}${season === 'all' ? '' : `&season=${season}`}`
-            : season === 'all'
-              ? `/v1/stats/leaders?leaderCategories=${category}&statType=career`
-              : `/v1/stats/leaders?leaderCategories=${category}&season=${season}`}
+            ? leadersLeague === 'mlb' && season === '2026' ? '/v1/teams/stats' : '/v1/teams/{teamId}/stats'
+            : isCompletePlayer ? '/v1/stats' : '/v1/stats/leaders'}
         </code>
       </div>
     </div>

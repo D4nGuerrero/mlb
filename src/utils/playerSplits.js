@@ -1,3 +1,21 @@
+import { fetchJson } from '../lib/mlb/client.js';
+import { recentDates } from './dateRange.js';
+
+export const NON_MLB_SPORTS = {
+  11: 'Triple-A', 12: 'Double-A', 13: 'High-A', 14: 'Single-A', 16: 'Rookie',
+  17: 'Winter leagues', 23: 'Independent leagues', 31: 'NPB', 32: 'KBO', 51: 'International',
+};
+
+export function splitSports(yearlyStats, season, group) {
+  const block = yearlyStats?.find((row) =>
+    row.type?.displayName === 'yearByYear' && row.group?.displayName === group);
+  const ids = (block?.splits ?? [])
+    .filter((row) => Number(row.season) === Number(season))
+    .map((row) => Number(row.sport?.id))
+    .filter((sportId) => NON_MLB_SPORTS[sportId]);
+  return [...new Set(ids)];
+}
+
 const MONTH_NAMES = {
   1: 'January',
   2: 'February',
@@ -103,18 +121,6 @@ const PITCHING_STAT_SPLIT_CODES = [
   ...COUNT_ROWS,
 ].map((r) => r.code).join(',');
 
-function formatDate(d) {
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${m}/${day}/${d.getFullYear()}`;
-}
-
-async function fetchJson(url) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
-}
-
 function numberValue(value) {
   const n = Number(value);
   return Number.isFinite(n) ? n : 0;
@@ -151,36 +157,41 @@ function mapCodeRows(rows, splitMap, group = 'hitting') {
     .filter(Boolean);
 }
 
-export async function fetchPlayerSplitSections(playerId, season, level = 'mlb', group = 'hitting') {
+function scopedRows(data, sportId, season, group, type) {
+  if (!Array.isArray(data?.stats)) throw new Error('Invalid splits response');
+  return data.stats.filter((block) => block.group?.displayName === group && block.type?.displayName === type)
+    .flatMap((block) => block.splits ?? [])
+    .filter((row) => Number(row.sport?.id) === sportId
+      && (row.season == null ? type === 'byDateRange' : Number(row.season) === Number(season))
+      && (!row.gameType || row.gameType === 'R'));
+}
+
+export async function fetchPlayerSplitSections(playerId, season, sportId, group, signal) {
+  if (sportId !== 1 && !NON_MLB_SPORTS[sportId]) return [];
   const safeGroup = group === 'pitching' ? 'pitching' : 'hitting';
-  const sportParam = level === 'mlb' ? '&sportId=1' : '';
   const base = `https://statsapi.mlb.com/api/v1/people/${playerId}/stats`;
   const splitCodes = safeGroup === 'pitching' ? PITCHING_STAT_SPLIT_CODES : STAT_SPLIT_CODES;
-
-  const statSplitsUrl = `${base}?stats=statSplits&sitCodes=${splitCodes}&season=${season}&group=${safeGroup}&gameType=R${sportParam}`;
-  const byMonthUrl = `${base}?stats=byMonth&season=${season}&group=${safeGroup}&gameType=R${sportParam}`;
+  const request = async (stats, params) => {
+    const query = new URLSearchParams({ stats, ...params, group: safeGroup, gameType: 'R', sportId });
+    const data = await fetchJson(`${base}?${query}`, { signal });
+    return scopedRows(data, sportId, season, safeGroup, stats);
+  };
 
   const today = new Date();
-  const ranges = [7, 15, 30].map((days) => {
-    const start = new Date(today);
-    start.setDate(today.getDate() - days);
-    return {
-      days,
-      label: `Last ${days} Days`,
-      url: `${base}?stats=byDateRange&group=${safeGroup}&startDate=${formatDate(start)}&endDate=${formatDate(today)}&gameType=R${sportParam}`,
-    };
-  });
+  const ranges = Number(season) === today.getFullYear() ? [7, 15, 30].map((days) => {
+    const dates = recentDates(days, today);
+    return { days, dates, label: `Last ${days} Days (${dates.startDate} – ${dates.endDate})` };
+  }).filter(({ dates }) => dates.startDate.startsWith(String(season))) : [];
 
-  const [statSplitsData, byMonthData, ...rangeData] = await Promise.all([
-    fetchJson(statSplitsUrl),
-    fetchJson(byMonthUrl),
-    ...ranges.map((r) => fetchJson(r.url)),
+  const [codeSplits, months, ...rangeData] = await Promise.all([
+    request('statSplits', { sitCodes: splitCodes, season }),
+    request('byMonth', { season }),
+    ...ranges.map((range) => request('byDateRange', range.dates)),
   ]);
 
-  const codeSplits = statSplitsData.stats?.[0]?.splits ?? [];
   const splitMap = new Map(codeSplits.map((sp) => [sp.split?.code, sp]));
 
-  const monthRows = (byMonthData.stats?.[0]?.splits ?? [])
+  const monthRows = months
     .map((sp) => {
       const monthNum = sp.month ?? sp.split?.month;
       const label = MONTH_NAMES[monthNum] ?? `Month ${monthNum}`;
@@ -196,7 +207,8 @@ export async function fetchPlayerSplitSections(playerId, season, level = 'mlb', 
   const dayMonthRows = [
     ...monthRows,
     ...ranges.map((r, i) => {
-      const stat = rangeData[i]?.stats?.[0]?.splits?.[0]?.stat;
+      const rows = rangeData[i];
+      const stat = (rows.length === 1 ? rows[0] : rows.find((row) => !row.team))?.stat;
       return mapStatRow(r.label, stat, `last-${r.days}`, safeGroup);
     }).filter(Boolean),
   ];
@@ -212,5 +224,6 @@ export async function fetchPlayerSplitSections(playerId, season, level = 'mlb', 
     sections.splice(3, 0, { title: 'BATTING ORDER', rows: mapCodeRows(BATTING_ORDER_ROWS, splitMap, safeGroup) });
   }
 
-  return sections.filter((section) => section.rows.length > 0);
+  return sections.filter((section) => section.rows.length > 0).map((section) =>
+    sportId === 1 ? section : { ...section, title: `${NON_MLB_SPORTS[sportId]} · ${section.title}` });
 }

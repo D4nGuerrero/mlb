@@ -1,18 +1,24 @@
-import { useState } from 'react';
+import { useEffect } from 'react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 
-export default function PwaUpdateToast() {
-  const [dismissed, setDismissed] = useState(false);
+export default function PwaUpdateToast({ bottomNav }) {
   const {
-    offlineReady: [offlineReady],
-    needRefresh: [needRefresh],
+    offlineReady: [offlineReady, setOfflineReady],
+    needRefresh: [needRefresh, setNeedRefresh],
     updateServiceWorker,
   } = useRegisterSW();
 
-  if (dismissed || (!offlineReady && !needRefresh)) return null;
+  useEffect(() => {
+    if (!offlineReady) return;
+    const timer = setTimeout(() => setOfflineReady(false), 6000);
+    return () => clearTimeout(timer);
+  }, [offlineReady, setOfflineReady]);
+
+  if (!offlineReady && !needRefresh) return null;
 
   return (
-    <div className="fixed bottom-4 left-1/2 z-[90] w-[min(92vw,460px)] -translate-x-1/2 rounded-2xl border border-amber-400/30 bg-slate-950/92 px-4 py-3 shadow-2xl backdrop-blur-xl">
+    <div role="status" style={{ bottom: `calc(${bottomNav ? '4.75rem' : '1rem'} + env(safe-area-inset-bottom, 0px))` }}
+      className="fixed left-1/2 z-[55] w-[min(92vw,460px)] -translate-x-1/2 rounded-2xl border border-amber-400/30 bg-slate-950/92 px-4 py-3 shadow-2xl backdrop-blur-xl">
       <div className="flex items-start gap-3">
         <div className="mt-0.5 flex h-9 w-9 items-center justify-center rounded-full bg-amber-400/15 text-amber-300">
           <i className={`fa-solid ${needRefresh ? 'fa-rotate' : 'fa-wifi'} text-sm`} aria-hidden />
@@ -38,7 +44,7 @@ export default function PwaUpdateToast() {
             )}
             <button
               type="button"
-              onClick={() => setDismissed(true)}
+              onClick={() => { setOfflineReady(false); setNeedRefresh(false); }}
               className="rounded-full border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-slate-500"
             >
               Dismiss

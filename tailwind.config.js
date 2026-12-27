@@ -2,34 +2,7 @@
 export default {
   darkMode: 'class',
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
-  safelist: [
-    // Runtime accent utilities (Settings → accent color)
-    {
-      pattern:
-        /^(text|bg|border|ring|from|to|via|shadow|decoration)-accent-(200|300|400|500|600|950)$/,
-      variants: ['hover', 'focus', 'group-hover'],
-    },
-    {
-      pattern:
-        /^(bg|border|text|ring|from|shadow|decoration)-accent-(200|300|400|500|600|950)\/(5|10|15|20|25|30|35|40|50|60|80)$/,
-      variants: ['hover', 'group-hover'],
-    },
-    'bg-accent-500/[0.04]',
-    'bg-accent-500/[0.06]',
-    'from-accent-500/[0.10]',
-    'from-accent-500/[0.12]',
-    // Settings swatches + misc palette classes
-    {
-      pattern:
-        /^(text|bg|border|ring|from|to|via)-(emerald|blue|sky|violet|rose|amber|cyan)-(200|300|400|500|600)$/,
-      variants: ['hover', 'focus'],
-    },
-    {
-      pattern:
-        /^(bg|border|text|ring|from)-(emerald|blue|sky|violet|rose|amber|cyan)-(200|300|400|500|600)\/(5|10|15|20|25|30|35|40|50|60|80)$/,
-      variants: ['hover'],
-    },
-  ],
+  // Accent classes are literal utilities. Settings changes CSS variables.
   theme: {
     extend: {
       fontFamily: {
